@@ -2190,6 +2190,14 @@ test("calendar: drag an all-day chip to another day; Month moves a timed one, ke
   same((await calls("save_event")).map(a => [a.fields.start, a.fields.end]), [[await p.evaluate(d => isoFromDay(d) + "T09:00:00", next), await p.evaluate(d => isoFromDay(d) + "T10:00:00", next)]], "same hour, the next day");
 });
 
+test("Month opens at its first week after Week was scrolled to the working hours", { fake: true, tz: true }, async ({ p }) => {
+  await p.evaluate(() => { calFocus = new Date(); setView("calendar"); calView = "week"; render(); }); await wait(800);
+  const weekTop = await p.evaluate(() => { const c = document.getElementById("cal"); c.scrollTop = 400; return c.scrollTop; });
+  expect(weekTop > 0, "the week grid scrolls", weekTop);
+  const monthTop = await p.evaluate(() => { calView = "month"; render(); return document.getElementById("cal").scrollTop; });
+  same(monthTop, 0, "Month starts at the top");
+});
+
 test("calendar: an event over two days moves as a whole; a series occurrence asks this one or all (#101)", { fake: true, tz: true, setup: () => { window.__span = true; } }, async ({ p, calls, clear }) => {
   await p.evaluate(() => { calFocus = new Date(Date.now() + 86400000); setView("calendar"); calView = "week"; render(); }); await wait(1000);
   const hourPx = await p.evaluate(() => document.querySelector('.daycol[data-slot="time"]').getBoundingClientRect().height / 24);

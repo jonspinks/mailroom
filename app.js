@@ -13412,7 +13412,11 @@ function renderCalendar() {
       return `<div class="month-day${outside ? " outside" : ""}${today ? " today" : ""}" data-slot="month" data-day="${day}"><span class="num">${date.getDate()}</span>${chips}</div>`;
     }).join("");
     document.querySelector(".calendar").style.setProperty("--month-weeks", String(dates.length / 7));
+    // Week and Day leave #cal scrolled to the working hours; Month opens at
+    // its first week, not at that offset. A repaint within Month keeps its place.
+    const fromGrid = !!cal.querySelector(".timegrid");
     cal.innerHTML = `<div class="month">${heads}${cells}</div>`;
+    if (fromGrid) cal.scrollTop = 0;
     bindCalendarClicks(cal);
     return;
   }
