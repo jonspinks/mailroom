@@ -4725,6 +4725,14 @@ test("Cc and Bcc rows in the compose window are not labels either", { fake: true
   same(await p.evaluate(() => ["#compose-cc", "#compose-bcc"].map(sel => !!document.querySelector(sel).closest("label"))), [false, false], "pop rows are divs");
 });
 
+test("the event window's close button works while a compose is open in the pane", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => openCompose()); await wait(300);
+  await p.evaluate(() => openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 })); await wait(300);
+  await p.click("#event-form #cancel"); await wait(200);
+  expect(!(await p.$("#event-form")), "the event window closed");
+  expect(await p.evaluate(() => { const b = document.querySelector("#compose-form #cancel"); return !!b && b.onclick !== closePop; }), "the compose's Discard keeps its own handler");
+});
+
 // ---------------------------------------------------------------- runner
 
 const { server, url } = await serve();

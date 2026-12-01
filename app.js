@@ -462,7 +462,7 @@ function openAddCalendar() {
       </div>
     </div>`;
   document.getElementById("backdrop").onclick = closeAddCalendar;
-  document.getElementById("cancel").onclick = closeAddCalendar;
+  popRoot.querySelector("#cancel").onclick = closeAddCalendar;
   document.addEventListener("keydown", addCalKey);
   function paint() {
     popRoot.querySelectorAll("[data-add-cal-page]").forEach(btn => {
@@ -2661,7 +2661,7 @@ function confirmRemoveAccount(id) {
       </div>
     </form>`;
   document.getElementById("backdrop").onclick = closePop;
-  document.getElementById("cancel").onclick = closePop;
+  popRoot.querySelector("#cancel").onclick = closePop;
   document.getElementById("remove-account").onsubmit = (e) => {
     e.preventDefault();
     closePop();
@@ -5015,7 +5015,7 @@ function openContactForm(existing) {
       </div>
     </form>`;
   document.getElementById("backdrop").onclick = closePop;
-  document.getElementById("cancel").onclick = closePop;
+  popRoot.querySelector("#cancel").onclick = closePop;
   const form = document.getElementById("contact-form");
   const nameInput = form.querySelector("[name=name]");
   nameInput.focus();
@@ -10496,7 +10496,7 @@ function openDownloadPicker(msg) {
   };
   form.querySelectorAll("[data-download-file]").forEach(box => { box.onchange = sync; });
   document.getElementById("backdrop").onclick = closePop;
-  document.getElementById("cancel").onclick = closePop;
+  popRoot.querySelector("#cancel").onclick = closePop;
   form.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     ev.preventDefault();
@@ -21334,7 +21334,7 @@ function openEventForm(seed) {
       </div>
     </form>`;
   document.getElementById("backdrop").onclick = closePop;
-  document.getElementById("cancel").onclick = closePop;
+  popRoot.querySelector("#cancel").onclick = closePop;
   const storedMeeting = () => events.find(item => item.id === seed.id) || allday.find(item => item.id === seed.id);
   const mailMode = (mode) => {
     const ev = storedMeeting();
@@ -21690,7 +21690,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.9";
+const APP_VERSION = "2.0.10";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
