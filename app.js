@@ -14211,19 +14211,10 @@ function openMeetingMail(ev, kind, mode) {
   const fromId = calendarAccountVisible(ev.account) ? ev.account : defaultAccountId();
   const bodyHtml = "<p><br></p><p>" + lines.join("<br>") + "</p>";
   const prefix = mode === "forward" ? "FW: " : "RE: ";
-  const titles = { forward: "Forward", all: "Reply all", reply: "Reply" };
-  const draft = { to, from: fromId, subject: prefix + ev.title, bodyHtml };
-  popRoot.innerHTML = `<div class="backdrop" id="backdrop"></div>` + composeMarkup({
-    mode: "dialog",
-    title: titles[mode] || "Reply",
-    fromId,
-    to,
-    subject: draft.subject,
-    bodyHtml,
-    kind: "new"
-  });
-  bindCompose(popRoot, { mode: "dialog", kind: "new", draft });
-  document.getElementById("backdrop").onclick = closePop;
+  // The same compose window as a popped-out message, so the calendar stays
+  // where it was and the form is the one used everywhere else.
+  closePop();
+  return openPopWindow({ kind: "new", msgId: "", from: fromId, to, cc: "", bcc: "", subject: prefix + ev.title, bodyHtml, attachments: [] });
 }
 
 function forwardEvent(ev, kind) {
@@ -18101,16 +18092,16 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
           <button type="button" class="linkish" id="show-bcc" tabindex="-1"${bccOn ? " hidden" : ""}>Bcc</button>
         </span>
       </div>
-      <label class="pop-row" id="cc-field"${ccOn ? "" : " hidden"}>
-        <span class="pop-label">Cc</span>
+      <div class="pop-row" id="cc-field"${ccOn ? "" : " hidden"}>
+        <label class="pop-label" for="compose-cc">Cc</label>
         <input name="cc" id="compose-cc" value="${esc(recipientFieldValue(cc || ""))}" autocomplete="off">
         <div class="suggest" id="cc-suggest" hidden></div>
-      </label>
-      <label class="pop-row" id="bcc-field"${bccOn ? "" : " hidden"}>
-        <span class="pop-label">Bcc</span>
+      </div>
+      <div class="pop-row" id="bcc-field"${bccOn ? "" : " hidden"}>
+        <label class="pop-label" for="compose-bcc">Bcc</label>
         <input name="bcc" id="compose-bcc" value="${esc(recipientFieldValue(bcc || ""))}" autocomplete="off">
         <div class="suggest" id="bcc-suggest" hidden></div>
-      </label>
+      </div>
       <label class="pop-row pop-subject">
         <input name="subject" id="compose-subject" value="${esc(subject || "")}" placeholder="Add a subject">
       </label>
@@ -18122,7 +18113,7 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
       </div>
     </form>`;
   }
-  const cls = mode === "inline" ? "inline-reply" : mode === "pop" ? "pop-form" : mode === "pane" ? "pane-compose" : "dialog compose";
+  const cls = mode === "inline" ? "inline-reply" : "pane-compose";
   const popOutButton = `<button class="icon-btn" type="button" id="pop-out" title="Pop out" aria-label="Pop out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.2 4.6H4.8v10.6h10.6V11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.6 9.4L15.6 4.4M12.2 4.4h3.4V7.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
   const commandBar = `<div class="compose-bar">
         <button class="primary" type="submit">Send</button>${sendLater}${sendOptions}${templatesButton}${signatureButton}
@@ -18130,16 +18121,8 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
         ${discardButton}
         ${popOutButton}
       </div>`;
-  const bar = mode === "inline" || mode === "pane"
-    ? commandBar
-    : mode === "dialog"
-      ? `<div class="compose-bar"><h2>${esc(title)}</h2><span class="compose-spacer"></span>${popOutButton}</div>`
-      : `<div class="compose-bar"><h2>${esc(title)}</h2></div>`;
-  const footer = mode === "inline" || mode === "pane" ? "" : `
-      <div class="dialog-actions">
-        <button class="ghost" type="button" id="cancel">Discard</button>
-        <button class="primary" type="submit">Send</button>${sendLater}${sendOptions}${templatesButton}${signatureButton}
-      </div>`;
+  // Inline and pane are the only in-window composes; the rest pop out.
+  const bar = commandBar;
   const address = `<label class="field">
         <span class="compose-label">From</span>
         <select name="from" id="compose-from">${fromOptions(fromId)}</select>
@@ -18154,16 +18137,16 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
           <button type="button" class="linkish" id="show-bcc" tabindex="-1"${bccOn ? " hidden" : ""}>Bcc</button>
         </span>`}
       </div>
-      <label class="field" id="cc-field"${ccOn ? "" : " hidden"}>
-        <span class="compose-label">Cc</span>
+      <div class="field" id="cc-field"${ccOn ? "" : " hidden"}>
+        <label class="compose-label" for="compose-cc">Cc</label>
         <input name="cc" id="compose-cc" value="${esc(recipientFieldValue(cc || ""))}" autocomplete="off">
         <div class="suggest" id="cc-suggest" hidden></div>
-      </label>
-      <label class="field" id="bcc-field"${bccOn ? "" : " hidden"}>
-        <span class="compose-label">Bcc</span>
+      </div>
+      <div class="field" id="bcc-field"${bccOn ? "" : " hidden"}>
+        <label class="compose-label" for="compose-bcc">Bcc</label>
         <input name="bcc" id="compose-bcc" value="${esc(recipientFieldValue(bcc || ""))}" autocomplete="off">
         <div class="suggest" id="bcc-suggest" hidden></div>
-      </label>
+      </div>
       <label class="field compose-subject">
         <span class="compose-label">Subject</span>
         <input name="subject" id="compose-subject" value="${esc(subject || "")}" placeholder="Add a subject">
@@ -18187,7 +18170,6 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
           ${kind === "reply" && includeHistory !== false ? historyMarkup(msgId, openHistory) : ""}
         </div>
       </div>
-      ${footer}
     </form>`;
 }
 
@@ -18401,6 +18383,41 @@ function closeComposeWindow() {
   window.close();
 }
 
+// Opens the compose window on a snapshot of a message being written. Every
+// compose that leaves the main window goes through here, so they all look
+// and behave the same.
+async function openPopWindow(snapshot, replyDraftState) {
+  try {
+    localStorage.setItem("outlook-mock-compose", JSON.stringify(snapshot));
+    if (replyDraftState) localStorage.setItem("outlook-mock-reply", JSON.stringify(replyDraftState));
+  } catch (e) {
+    toast("Could not pop out");
+    return false;
+  }
+  const query = popQuery(snapshot);
+  if (inDesktop()) {
+    try {
+      const pending = tauriInvoke("pop_compose", { query });
+      if (!pending || !pending.then) {
+        toast("Could not pop out");
+        return false;
+      }
+      await pending;
+    } catch (e) {
+      toast("Could not pop out");
+      return false;
+    }
+  } else {
+    const base = location.href.split("?")[0];
+    const child = window.open(base + "?" + query, "outlook-mock-compose", "popup=yes,width=760,height=740");
+    if (!child) {
+      toast("Could not pop out");
+      return false;
+    }
+  }
+  return true;
+}
+
 async function popOutCompose(form, ctx) {
   if (ctx && ctx.mode === "inline") captureReplyDraft();
   const snapshot = {
@@ -18427,36 +18444,7 @@ async function popOutCompose(form, ctx) {
   // message being answered or forwarded: its history shows, and it goes as
   // a real reply or forward with the original (2026-10-23).
   snapshot.originals = popOriginals(snapshot.msgId);
-  try {
-    localStorage.setItem("outlook-mock-compose", JSON.stringify(snapshot));
-    if (snapshot.kind === "reply" && ctx && ctx.draft) {
-      localStorage.setItem("outlook-mock-reply", JSON.stringify(ctx.draft));
-    }
-  } catch (e) {
-    toast("Could not pop out");
-    return;
-  }
-  const query = popQuery(snapshot);
-  if (inDesktop()) {
-    try {
-      const pending = tauriInvoke("pop_compose", { query });
-      if (!pending || !pending.then) {
-        toast("Could not pop out");
-        return;
-      }
-      await pending;
-    } catch (e) {
-      toast("Could not pop out");
-      return;
-    }
-  } else {
-    const base = location.href.split("?")[0];
-    const child = window.open(base + "?" + query, "outlook-mock-compose", "popup=yes,width=760,height=740");
-    if (!child) {
-      toast("Could not pop out");
-      return;
-    }
-  }
+  if (!(await openPopWindow(snapshot, snapshot.kind === "reply" && ctx ? ctx.draft : null))) return;
   if (ctx && ctx.mode === "inline") {
     replyDraft = null;
     renderReading();
@@ -21702,7 +21690,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.8";
+const APP_VERSION = "2.0.9";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

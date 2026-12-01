@@ -4690,6 +4690,41 @@ test("dates read the way people say them, with the whole date on the tooltip", {
   expect(/\d{4}/.test(r[3]), "the tooltip has the year", r[3]);
 });
 
+test("meeting Reply all opens the standard compose window, not a dialog", { fake: true }, async ({ p, calls }) => {
+  await p.evaluate(() => setView("calendar")); await wait(800);
+  await p.evaluate(() => {
+    const ev = events.find(e => e.organizer && e.organizer.email);
+    openMeetingMail(ev, "timed", "all");
+  }); await wait(300);
+  expect(!(await p.$("#compose-form")), "no compose form over the calendar");
+  const opened = (await calls("pop_compose")).map(c => c.query);
+  expect(opened.length === 1 && /compose=new/.test(opened[0]), "the compose window opened", opened);
+  const snap = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  expect(snap.to.includes("maya@example.org") && /^RE: /.test(snap.subject), "it carries the meeting's people and subject", snap);
+  same(await p.evaluate(() => view), "calendar", "the calendar stays open");
+});
+
+test("Cc and Bcc inputs are not inside a label (WebKit clicks the first chip's x)", { fake: true }, async ({ p }) => {
+  const check = () => p.evaluate(() => ["#compose-to", "#compose-cc", "#compose-bcc"].map(sel => {
+    const input = document.querySelector(sel);
+    const label = document.querySelector(`label[for="${input.id}"]`);
+    return [!!input.closest("label"), !!label && label.control === input];
+  }));
+  await p.evaluate(() => openCompose()); await wait(300);
+  same(await check(), [[false, true], [false, true], [false, true]], "pane compose: rows are divs, labels point at the inputs");
+  await p.click("#show-cc"); await wait(100);
+  await p.type("#compose-cc", "Ada"); await wait(400);
+  await p.click("#cc-suggest button"); await wait(300);
+  same(await p.evaluate(() => [...document.querySelectorAll("#cc-field .recip-token")].map(t => t.dataset.email)), ["ada@example.org"], "a picked Cc stays");
+  await p.click('label[for="compose-cc"]'); await wait(100);
+  same(await p.evaluate(() => document.querySelectorAll("#cc-field .recip-token").length), 1, "clicking the Cc label keeps the chip");
+});
+
+test("Cc and Bcc rows in the compose window are not labels either", { fake: true, label: "compose" }, async ({ p }) => {
+  await p.goto(p.url().split("?")[0] + "?compose=new", { waitUntil: "load" }); await wait(1200);
+  same(await p.evaluate(() => ["#compose-cc", "#compose-bcc"].map(sel => !!document.querySelector(sel).closest("label"))), [false, false], "pop rows are divs");
+});
+
 // ---------------------------------------------------------------- runner
 
 const { server, url } = await serve();
