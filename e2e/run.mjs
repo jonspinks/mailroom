@@ -4546,19 +4546,21 @@ test("opening a .ics file adds its events to the calendar you pick, at the right
 
 // ---- 1.9: quieter chrome ----
 
-test("the short folder list shows the Inbox and what has something in it; the rest wait under More folders", { fake: true, folders: "short" }, async ({ p }) => {
+test("the short folder list always shows Inbox, Drafts, Sent and Outbox; the rest wait under More folders", { fake: true, folders: "short" }, async ({ p }) => {
   const shown = () => p.$$eval("#folder-nav [data-acct][data-box], #folders [data-acct][data-box]", els => [...new Set(els.map(e => e.dataset.box))]);
   const first = await shown();
-  expect(first.includes("inbox"), "the Inbox is always there", first);
-  expect(!first.includes("sent") && !first.includes("trash") && !first.includes("f-jobs"), "empty and read folders are put away", first);
+  const accountCore = await p.evaluate(() => Object.keys(accounts).map(id => splitAccountFolders(id).core.filter(f => ["inbox", "drafts", "sent", "outbox"].includes(f)).length === ["inbox", "drafts", "sent", "outbox"].filter(f => visibleAccountFolders(id).includes(f)).length));
+  expect(accountCore.every(Boolean), "every account shows each of its core folders, empty or not", accountCore);
+  expect(first.includes("inbox") && first.includes("sent"), "the Inbox and Sent are always there", first);
+  expect(!first.includes("trash") && !first.includes("f-jobs"), "empty and read folders are put away", first);
   await p.click("[data-more-folders]"); await wait(200);
   const all = await shown();
-  expect(all.includes("sent") && all.includes("trash") && all.includes("f-jobs"), "More folders brings them back", all);
+  expect(all.includes("trash") && all.includes("f-jobs"), "More folders brings them back", all);
   const before = await shown();
-  await p.click('[data-acct][data-box="sent"]'); await wait(400);
+  await p.click('[data-acct][data-box="trash"]'); await wait(400);
   same(await shown(), before, "a folder opened from More folders stays where it was clicked");
   await p.click("[data-more-folders]"); await wait(200);
-  expect((await shown()).includes("sent"), "the folder you are in stays in view when the rest fold away");
+  expect((await shown()).includes("trash"), "the folder you are in stays in view when the rest fold away");
   await p.evaluate(() => showSettings("appearance")); await wait(300);
   await p.select("#folder-list", "full"); await wait(200);
   await p.evaluate(() => setView("mail")); await wait(300);

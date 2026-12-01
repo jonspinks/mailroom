@@ -2039,10 +2039,11 @@ function visibleAccountFolders(id) {
 const CORE_FOLDERS = new Set(["inbox", "drafts", "sent", "archive", "trash", "outbox"]);
 const moreFoldersOpen = new Set((() => { try { return JSON.parse(localStorage.getItem("mailroom-more-folders") || "[]"); } catch (e) { return []; } })());
 
-// The short folder list (the default) shows a folder only while there is a
-// reason to look at it: the Inbox, the folder you are in, anything with
-// unread mail, and Drafts or Outbox while something waits there. The full
-// list is the one Outlook shows, every everyday folder all the time.
+// The short folder list (the default) always shows the core folders (Inbox,
+// Drafts, Sent and Outbox) and any other folder only while there is a reason
+// to look at it: the folder you are in, or unread mail. The full list is the
+// one Outlook shows, every everyday folder all the time.
+const ALWAYS_SHOWN = new Set(["inbox", "drafts", "sent", "outbox"]);
 let folderList = (() => { try { return localStorage.getItem("mailroom-folder-list") === "full" ? "full" : "short"; } catch (e) { return "short"; } })();
 
 function folderUnread(acct, folder) {
@@ -2059,8 +2060,7 @@ function folderEarnsPlace(acct, folder) {
   // The folder you are in is lifted out of More folders only while that list
   // is folded away. Opened from the open list, it stays where it was clicked.
   if (folderPick !== "fav" && account === acct && box === folder && !moreFoldersOpen.has(acct)) return true;
-  if (folder === "inbox") return true;
-  if (folder === "drafts" || folder === "outbox") return folderBadge(acct, folder) > 0;
+  if (ALWAYS_SHOWN.has(folder)) return true;
   return folderUnread(acct, folder) > 0;
 }
 
@@ -16483,7 +16483,7 @@ function renderAppearanceSettings(body) {
           <option value="short"${folderList === "short" ? " selected" : ""}>Short: folders with something in them</option>
           <option value="full"${folderList === "full" ? " selected" : ""}>Full: every folder, as in Outlook</option>
         </select>
-        <span class="field-hint">Short keeps the Inbox, the folder you are in, folders with unread mail, and Drafts or Outbox while something waits there. The rest are one click away under More folders.</span>
+        <span class="field-hint">Short always keeps Inbox, Drafts, Sent and Outbox, plus the folder you are in and folders with unread mail. The rest are one click away under More folders.</span>
       </label>
     </section>
     <section class="notify-setting">
@@ -21690,7 +21690,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.10";
+const APP_VERSION = "2.0.11";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
