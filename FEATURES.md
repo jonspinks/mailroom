@@ -85,7 +85,7 @@ compares them with this list, and opens an issue for anything new.
 | Drag a message onto a category | **M** onto a category in Favorites |
 | Suggested folders in Move to | ✅ a "Suggested" group of the folders you move to most |
 | Search | ✅ mail, people and calendar in one box; dates in plain words; top results first; in Calendar the box lists matching events, then more from the server (a year back, two ahead), arrow keys move through them, and the last line searches mail |
-| Folder list | ✅ Short (the Inbox, the folder you are in, anything unread, Drafts and Outbox while something waits) or Full, as in Outlook (Settings > Appearance); hidden or shown per view, and folded by itself in a narrow window |
+| Folder list | ✅ Short (Inbox, Drafts, Sent and Outbox always, plus the folder you are in and anything unread) or Full, as in Outlook (Settings > Appearance); hidden or shown per view, and folded by itself in a narrow window |
 | Mail, Calendar and People | ✅ tabs at the top of the folder pane; a slim column when it is hidden |
 | Search folders | **M** |
 | Create, rename, delete folders | ✅ from the folder right-click menu, subfolders too; Outlook's own folders stay put (Gmail: labels) |
