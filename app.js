@@ -2056,7 +2056,9 @@ function folderUnread(acct, folder) {
 }
 
 function folderEarnsPlace(acct, folder) {
-  if (folderPick !== "fav" && account === acct && box === folder) return true;
+  // The folder you are in is lifted out of More folders only while that list
+  // is folded away. Opened from the open list, it stays where it was clicked.
+  if (folderPick !== "fav" && account === acct && box === folder && !moreFoldersOpen.has(acct)) return true;
   if (folder === "inbox") return true;
   if (folder === "drafts" || folder === "outbox") return folderBadge(acct, folder) > 0;
   return folderUnread(acct, folder) > 0;
@@ -21700,7 +21702,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.7";
+const APP_VERSION = "2.0.8";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
