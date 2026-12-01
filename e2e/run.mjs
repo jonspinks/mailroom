@@ -4554,7 +4554,9 @@ test("the short folder list shows the Inbox and what has something in it; the re
   await p.click("[data-more-folders]"); await wait(200);
   const all = await shown();
   expect(all.includes("sent") && all.includes("trash") && all.includes("f-jobs"), "More folders brings them back", all);
+  const before = await shown();
   await p.click('[data-acct][data-box="sent"]'); await wait(400);
+  same(await shown(), before, "a folder opened from More folders stays where it was clicked");
   await p.click("[data-more-folders]"); await wait(200);
   expect((await shown()).includes("sent"), "the folder you are in stays in view when the rest fold away");
   await p.evaluate(() => showSettings("appearance")); await wait(300);
