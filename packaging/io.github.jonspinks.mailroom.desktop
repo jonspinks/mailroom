@@ -7,7 +7,7 @@ Exec=mailroom %u
 Icon=io.github.jonspinks.mailroom
 Terminal=false
 Categories=Office;Email;
-MimeType=x-scheme-handler/mailto;
+MimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;message/rfc822;
 StartupWMClass=mailroom
 Actions=compose;
 

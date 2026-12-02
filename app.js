@@ -10536,7 +10536,8 @@ function startDownloadAll(msg) {
 }
 
 async function saveChosenAttachments(msg, files) {
-  if (!serverMessage(msg) || files.some(file => !file.id)) {
+  const fromFile = !!(msg && msg.mailFile);
+  if ((!fromFile && !serverMessage(msg)) || files.some(file => !file.id)) {
     toastDownloadUnavailable(msg);
     return;
   }
@@ -10550,13 +10551,10 @@ async function saveChosenAttachments(msg, files) {
   }
   if (!directory) return;
   try {
-    const count = await tauriInvoke("save_attachments", {
-      email,
-      messageId: msg.id,
-      message_id: msg.id,
-      directory,
-      files: files.map(file => ({ id: file.id, name: file.name }))
-    });
+    const named = files.map(file => ({ id: file.id, name: file.name }));
+    const count = fromFile
+      ? await tauriInvoke("save_mail_files", { directory, files: named })
+      : await tauriInvoke("save_attachments", { email, messageId: msg.id, message_id: msg.id, directory, files: named });
     const n = Number(count) || files.length;
     toast(n === 1 ? "Downloaded 1 attachment." : "Downloaded " + n + " attachments.");
   } catch (err) {
@@ -10764,6 +10762,10 @@ async function openViewer(msg, file) {
 }
 
 function openAttachment(msg, file) {
+  if (msg && msg.mailFile && file && file.id) {
+    openMailFileAttachment(file);
+    return;
+  }
   if (inDesktop() && msg && file && file.id && !file.unknown && serverMessage(msg) && previewable(file)) {
     openViewer(msg, file);
     return;
@@ -10772,6 +10774,10 @@ function openAttachment(msg, file) {
 }
 
 function openAttachmentOutside(msg, file) {
+  if (msg && msg.mailFile && file && file.id) {
+    openMailFileAttachment(file);
+    return;
+  }
   if (!msg || !file || file.unknown || !file.name) {
     toast("That attachment could not be opened from here.");
     return;
@@ -11802,11 +11808,64 @@ function openLaunchRequest(request) {
     toast((request.file ? request.file + ": " : "") + "Mailroom found no events in that calendar file.");
     return;
   }
+  if (request.kind === "eml") {
+    openMailFile(request);
+    return;
+  }
+  if (request.kind === "bademl") {
+    toast((request.file ? request.file + ": " : "") + "Mailroom could not read that saved message.");
+    return;
+  }
   if (request.kind !== "compose") return;
   const list = (value) => (Array.isArray(value) ? value : []).filter(item => typeof item === "string").slice(0, 50).join("; ");
   const text = typeof request.body === "string" ? request.body.slice(0, 100000) : "";
   const bodyHtml = text ? text.split("\n").map(line => "<p>" + (esc(line) || "<br>") + "</p>").join("") : "<p><br></p>";
   openCompose({ fields: { to: list(request.to), cc: list(request.cc), bcc: list(request.bcc), subject: String(request.subject || "").slice(0, 1000), bodyHtml } });
+}
+
+// ---- Opening a saved message (.eml) ----
+// Rust has read the file (eml.rs) and keeps its attachments. It opens in a
+// message window, as a double-clicked message does; it is in no folder and
+// on no server, so only Reply, Forward, the files and Print apply. A reply
+// goes from the account in view, or the first one.
+function mailFileMessage(request) {
+  const item = request && request.message;
+  if (!item || typeof item !== "object" || !/^eml-[0-9a-f]{24}$/.test(String(item.id || ""))) return null;
+  const from = item.from && typeof item.from === "object" ? item.from : {};
+  const files = (Array.isArray(item.files) ? item.files : []).filter(f => f && typeof f.id === "string" && f.id.startsWith(item.id + ":"));
+  const owner = accounts[account] ? account : Object.keys(accounts)[0] || "";
+  return Object.assign(liveMessage(owner, {
+    id: item.id,
+    subject: String(item.subject || "").slice(0, 1000),
+    fromName: String(from.name || ""),
+    fromEmail: String(from.email || ""),
+    received: String(item.received || ""),
+    preview: String(item.preview || ""),
+    bodyHtml: String(item.bodyHtml || "") || "<p></p>",
+    files,
+    to: item.to,
+    cc: item.cc,
+    replyTo: item.replyTo,
+    importance: item.importance
+  }, "inbox"), { live: false, mailFile: String(request.file || "").slice(0, 200), needsBody: false, unread: false });
+}
+
+async function openMailFile(request) {
+  const msg = mailFileMessage(request);
+  if (!msg) {
+    toast("Mailroom could not read that saved message.");
+    return;
+  }
+  if (!storeReadPop(msg.id, [msg])) {
+    toast("That message is too large to open in a window.");
+    return;
+  }
+  await openReadPop(msg);
+}
+
+function openMailFileAttachment(file) {
+  const pending = tauriInvoke("open_mail_file", { fileId: file.id, file_id: file.id });
+  if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened.")));
 }
 
 // ---- Opening a .ics file: add its events to a calendar you pick ----
@@ -18501,7 +18560,12 @@ async function popOutMessage(id) {
     toast("Could not open that message in a window");
     return;
   }
-  const query = "read=1&msg=" + encodeURIComponent(id) + "&d=" + Date.now();
+  await openReadPop(msg);
+}
+
+// The message window for a message already handed over with storeReadPop.
+async function openReadPop(msg) {
+  const query = "read=1&msg=" + encodeURIComponent(msg.id) + "&d=" + Date.now();
   if (inDesktop()) {
     try {
       const pending = tauriInvoke("pop_message", { query, title: cleanSubject(msg.subject) || "Message" });
@@ -21697,7 +21761,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.11";
+const APP_VERSION = "2.0.12";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

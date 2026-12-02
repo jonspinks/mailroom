@@ -434,6 +434,8 @@ const MAILTO_SCHEME: &str = "x-scheme-handler/mailto";
 const MAILROOM_SCHEME: &str = "x-scheme-handler/mailroom";
 /// .ics files open in Mailroom, which adds their events to a calendar.
 const CALENDAR_TYPE: &str = "text/calendar";
+/// Saved messages (.eml) open in Mailroom, in a message window.
+const MESSAGE_TYPE: &str = "message/rfc822";
 
 fn scheme_default(scheme: &str) -> Option<String> {
     let out = Command::new("xdg-mime")
@@ -449,10 +451,12 @@ fn claim_mailroom_links() {
     if scheme_default(MAILROOM_SCHEME).as_deref() != Some(DESKTOP_ID) {
         let _ = Command::new("xdg-mime").args(["default", DESKTOP_ID, MAILROOM_SCHEME]).status();
     }
-    // Calendar files open in Mailroom when nothing else has been chosen for
-    // them; another calendar app someone picked is left as it is.
-    if scheme_default(CALENDAR_TYPE).is_none() {
-        let _ = Command::new("xdg-mime").args(["default", DESKTOP_ID, CALENDAR_TYPE]).status();
+    // Calendar files and saved messages open in Mailroom when nothing else
+    // has been chosen for them; another app someone picked is left as it is.
+    for kind in [CALENDAR_TYPE, MESSAGE_TYPE] {
+        if scheme_default(kind).is_none() {
+            let _ = Command::new("xdg-mime").args(["default", DESKTOP_ID, kind]).status();
+        }
     }
 }
 
@@ -672,7 +676,7 @@ fn desktop_entry(exe: &str) -> String {
          Icon=io.github.jonspinks.mailroom\n\
          Terminal=false\n\
          Categories=Network;Email;Office;\n\
-         MimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;\n\
+         MimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;message/rfc822;\n\
          StartupWMClass=mailroom\n\
          Actions=compose;\n\
          X-Mailroom-Managed=true\n\
@@ -753,7 +757,7 @@ pub fn refresh_desktop_entry() {
     if !text.contains("X-Mailroom-Managed=true") {
         return;
     }
-    if let Some(updated) = with_types(&text, &[MAILROOM_SCHEME, CALENDAR_TYPE]) {
+    if let Some(updated) = with_types(&text, &[MAILROOM_SCHEME, CALENDAR_TYPE, MESSAGE_TYPE]) {
         if write_keeping_mode(&path, &updated).is_err() {
             return;
         }
@@ -1080,15 +1084,15 @@ mod tests {
         assert!(entry.contains("Exec=/opt/mailroom %u\n"));
         assert!(entry.contains("Exec=/opt/mailroom --compose\n"));
         assert!(desktop_entry("/opt/now tlook").contains("Exec=\"/opt/now tlook\" %u\n"));
-        assert!(entry.contains("MimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;\n"));
+        assert!(entry.contains("MimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;message/rfc822;\n"));
     }
 
     #[test]
     fn an_older_entry_gains_the_mailroom_scheme_and_keeps_its_exec() {
         // An entry from before 1.4.2 named only mailto.
-        let old = desktop_entry("/opt/old mailroom").replace("x-scheme-handler/mailroom;text/calendar;", "");
+        let old = desktop_entry("/opt/old mailroom").replace("x-scheme-handler/mailroom;text/calendar;message/rfc822;", "");
         assert!(old.contains("MimeType=x-scheme-handler/mailto;\n"));
-        let new = with_types(&old, &[MAILROOM_SCHEME, CALENDAR_TYPE]).unwrap();
+        let new = with_types(&old, &[MAILROOM_SCHEME, CALENDAR_TYPE, MESSAGE_TYPE]).unwrap();
         assert_eq!(new, desktop_entry("/opt/old mailroom"), "the same entry as a fresh one, Exec untouched");
         assert_eq!(with_mailroom_scheme(&new), None, "already there");
         let by_hand = old.replace("X-Mailroom-Managed=true\n", "");
@@ -1097,9 +1101,9 @@ mod tests {
         assert_eq!(with_mailroom_scheme(bare).unwrap(), "[Desktop Entry]\nMimeType=x-scheme-handler/mailroom;\nX-Mailroom-Managed=true\n");
         assert_eq!(with_mailroom_scheme("[Desktop Entry]\nX-Mailroom-Managed=true\n"), None, "no MimeType line to add to");
         let old = "[Desktop Entry]\nMimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;\nX-Mailroom-Managed=true\n";
-        let new = with_types(old, &[MAILROOM_SCHEME, CALENDAR_TYPE]).unwrap();
-        assert_eq!(new, "[Desktop Entry]\nMimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;\nX-Mailroom-Managed=true\n", "calendar files join, once");
-        assert_eq!(with_types(&new, &[MAILROOM_SCHEME, CALENDAR_TYPE]), None);
+        let new = with_types(old, &[MAILROOM_SCHEME, CALENDAR_TYPE, MESSAGE_TYPE]).unwrap();
+        assert_eq!(new, "[Desktop Entry]\nMimeType=x-scheme-handler/mailto;x-scheme-handler/mailroom;text/calendar;message/rfc822;\nX-Mailroom-Managed=true\n", "calendar files and saved messages join, once");
+        assert_eq!(with_types(&new, &[MAILROOM_SCHEME, CALENDAR_TYPE, MESSAGE_TYPE]), None);
     }
 
     #[test]

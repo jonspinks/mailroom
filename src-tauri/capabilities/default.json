@@ -38,6 +38,8 @@
     "allow-set-spelling",
     "allow-message-files",
     "allow-open-attachment",
+    "allow-open-mail-file",
+    "allow-save-mail-files",
     "allow-open-link",
     "allow-print-page",
     "allow-pick-download-folder",

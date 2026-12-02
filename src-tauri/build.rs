@@ -67,6 +67,8 @@ fn main() {
             "set_spelling",
             "message_files",
             "open_attachment",
+            "open_mail_file",
+            "save_mail_files",
             "open_link",
             "print_page",
             "pick_download_folder",

@@ -3,6 +3,7 @@ mod attach;
 mod auth;
 mod calendar;
 mod compose;
+mod eml;
 mod errors;
 mod folders;
 mod gcal;
@@ -2362,6 +2363,41 @@ async fn report_unread(count: u32) -> Result<(), String> {
     in_background(move || omarchy::report_unread(count)).await
 }
 
+/// Open an attachment of a saved message (.eml) opened in Mailroom, as
+/// `open_attachment` does for one on the server.
+#[tauri::command]
+async fn open_mail_file(file_id: Option<String>) -> Result<(), String> {
+    in_background(move || {
+        let id = file_id.unwrap_or_default();
+        let Some((name, bytes)) = eml::file(id.trim()) else {
+            return Err("That file is no longer here. Open the message again.".into());
+        };
+        graph::open_downloaded(&name, &bytes)
+    })
+    .await
+}
+
+/// Save attachments of a saved message (.eml) to a folder picked with
+/// `pick_download_folder`, as `save_attachments` does for mail on a server.
+#[tauri::command]
+async fn save_mail_files(directory: Option<String>, files: Option<Vec<NamedFile>>) -> Result<usize, String> {
+    in_background(move || {
+        let directory = take_picked_folder(&directory.unwrap_or_default())?;
+        let files: Vec<(String, String)> = files.unwrap_or_default().into_iter().map(|file| (file.id, file.name)).collect();
+        let root = graph::prepare_download(&directory.to_string_lossy(), &files)?;
+        let mut saved = 0;
+        for (id, name) in &files {
+            let Some((_, bytes)) = eml::file(id.trim()) else {
+                return Err("That file is no longer here. Open the message again.".into());
+            };
+            graph::write_download(&root, name, &bytes)?;
+            saved += 1;
+        }
+        Ok(saved)
+    })
+    .await
+}
+
 /// What Mailroom was started with (a mailto: link, --compose), taken once.
 #[tauri::command]
 fn take_launch_request() -> Option<launch::Request> {
@@ -2786,6 +2822,8 @@ pub fn run() {
             fetch_sizes,
             message_files,
             open_attachment,
+            open_mail_file,
+            save_mail_files,
             open_link,
             print_page,
             pick_download_folder,
