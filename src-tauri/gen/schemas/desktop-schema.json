@@ -495,6 +495,12 @@
           "markdownDescription": "Enables the open_link command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_mail_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-mail-file",
+          "markdownDescription": "Enables the open_mail_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_message command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-message",
@@ -631,6 +637,12 @@
           "type": "string",
           "const": "allow-save-google-client",
           "markdownDescription": "Enables the save_google_client command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_mail_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-mail-files",
+          "markdownDescription": "Enables the save_mail_files command without any pre-configured scope."
         },
         {
           "description": "Enables the save_picture command without any pre-configured scope.",
@@ -1137,6 +1149,12 @@
           "markdownDescription": "Denies the open_link command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_mail_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-mail-file",
+          "markdownDescription": "Denies the open_mail_file command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_message command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-message",
@@ -1273,6 +1291,12 @@
           "type": "string",
           "const": "deny-save-google-client",
           "markdownDescription": "Denies the save_google_client command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_mail_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-mail-files",
+          "markdownDescription": "Denies the save_mail_files command without any pre-configured scope."
         },
         {
           "description": "Denies the save_picture command without any pre-configured scope.",

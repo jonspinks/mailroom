@@ -4547,6 +4547,44 @@ test("opening a .ics file adds its events to the calendar you pick, at the right
   expect((await p.$eval("#toast", e => e.textContent)).includes("no events"), "a file with no events says so");
 });
 
+test("a saved message (.eml) opens in a message window, with its files from the file and Reply from an account", { fake: true }, async ({ p, calls, clear }) => {
+  await clear();
+  const request = { kind: "eml", file: "Site visit.eml", message: {
+    id: "eml-0123456789abcdef01234567", subject: "Site visit", from: { name: "Ada Stone", email: "ada@example.org" },
+    to: [{ name: "", email: "jon@example.com" }], cc: [], replyTo: [], received: "2026-12-01T14:05:00Z",
+    bodyHtml: "<p>Saved body text</p><img src=x onerror=\"window.__pwned=1\">", preview: "Saved body text", importance: "",
+    files: [{ id: "eml-0123456789abcdef01234567:0", name: "plan.pdf", contentType: "application/pdf", size: 2048 }, { id: "elsewhere:1", name: "sneaky.pdf", contentType: "", size: 1 }]
+  } };
+  await p.evaluate(r => openLaunchRequest(r), request); await wait(400);
+  const popped = await calls("pop_message");
+  same(popped.length, 1, "one message window");
+  expect(/^read=1&msg=eml-0123456789abcdef01234567&d=\d+$/.test(popped[0].query) && popped[0].title === "Site visit", "for the saved message, titled with its subject", popped[0]);
+  const handed = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-read-pop")));
+  same(handed.messages.map(m => [m.id, m.live, m.mailFile, m.files.map(f => f.name)]), [["eml-0123456789abcdef01234567", false, "Site visit.eml", ["plan.pdf"]]], "handed over as a file, not server mail, with only its own files");
+  same(await p.evaluate(() => messages.some(m => m.id.startsWith("eml-"))), false, "and not added to any folder here");
+  await clear();
+  await p.goto(p.url().split(/[?#]/)[0] + "?" + popped[0].query, { waitUntil: "load" }); await wait(1600);
+  expect(await p.$eval("#reading", e => e.textContent.includes("Saved body text") && e.textContent.includes("Ada Stone")), "the message shows");
+  same(await p.evaluate(() => window.__pwned || 0), 0, "its body is cleaned like any other");
+  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only Reply, Forward, files and Print");
+  for (const cmd of ["open_message", "apply_mail", "sender_verified", "inline_images", "cached_body"]) {
+    same((await calls(cmd)).length, 0, "nothing asks a server about it: " + cmd);
+  }
+  await p.click('#reading .file-chip[data-file-name="plan.pdf"]'); await wait(300);
+  same((await calls("open_mail_file")).map(a => a.fileId), ["eml-0123456789abcdef01234567:0"], "a file opens from the saved message");
+  await p.click("#reading [data-download-all]"); await wait(500);
+  same((await calls("save_mail_files")).map(a => [a.directory, a.files.map(f => f.id)]), [["/home/jon/Downloads", ["eml-0123456789abcdef01234567:0"]]], "Download all saves from it too");
+  same((await calls("save_attachments")).length, 0, "not from a server");
+  await p.click("#reply"); await wait(600);
+  const snap = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  same([snap.to, snap.subject], ["ada@example.org", "Re: Site visit"], "Reply answers the sender");
+  await p.goto(p.url().split(/[?#]/)[0], { waitUntil: "load" }); await wait(1200);
+  await p.evaluate(() => openLaunchRequest({ kind: "bademl", file: "notes.eml" })); await wait(200);
+  expect((await p.$eval("#toast", e => e.textContent)).includes("could not read"), "a file that isn't a message says so");
+  await p.evaluate(() => openLaunchRequest({ kind: "eml", file: "x.eml", message: { id: "../../etc" } })); await wait(200);
+  expect((await p.$eval("#toast", e => e.textContent)).includes("could not read"), "nor does a made-up id get through");
+});
+
 // ---- 1.9: quieter chrome ----
 
 test("the short folder list always shows Inbox, Drafts, Sent and Outbox; the rest wait under More folders", { fake: true, folders: "short" }, async ({ p }) => {

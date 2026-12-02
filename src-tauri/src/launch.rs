@@ -37,6 +37,9 @@ pub struct Request {
     /// "badics" when it could not be read or held no events.
     pub file: String,
     pub events: Vec<crate::gcal::FileEvent>,
+    /// "eml": a saved message opened in Mailroom, shown in a message window.
+    /// "bademl" when it could not be read.
+    pub message: Option<crate::eml::EmlMessage>,
 }
 
 impl Request {
@@ -60,6 +63,9 @@ pub fn from_args(args: &[String]) -> Option<Request> {
         if let Some(path) = calendar_file(arg) {
             return Some(read_calendar_file(&path));
         }
+        if let Some(path) = mail_file(arg) {
+            return Some(read_mail_file(&path));
+        }
         if arg == "--compose" {
             return Some(Request { kind: "compose".into(), ..Default::default() });
         }
@@ -76,6 +82,15 @@ const MAX_ICS_BYTES: u64 = 2 * 1024 * 1024;
 /// A .ics file named on the command line, as a path or a file:// URI (which
 /// is what a file manager's "Open with" may pass).
 fn calendar_file(arg: &str) -> Option<std::path::PathBuf> {
+    file_with(arg, &["ics", "ical", "ifb"])
+}
+
+/// A saved message (.eml) named on the command line, as for `calendar_file`.
+fn mail_file(arg: &str) -> Option<std::path::PathBuf> {
+    file_with(arg, &["eml"])
+}
+
+fn file_with(arg: &str, extensions: &[&str]) -> Option<std::path::PathBuf> {
     let path = match arg.get(..7) {
         Some(scheme) if scheme.eq_ignore_ascii_case("file://") => {
             let raw = &arg[7..];
@@ -85,8 +100,8 @@ fn calendar_file(arg: &str) -> Option<std::path::PathBuf> {
         _ => arg.to_string(),
     };
     let path = std::path::PathBuf::from(path);
-    let ics = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ics") || ext.eq_ignore_ascii_case("ical") || ext.eq_ignore_ascii_case("ifb"));
-    (ics && path.is_absolute()).then_some(path)
+    let wanted = path.extension().is_some_and(|ext| extensions.iter().any(|want| ext.eq_ignore_ascii_case(want)));
+    (wanted && path.is_absolute()).then_some(path)
 }
 
 fn percent_decoded(text: &str) -> Option<String> {
@@ -106,23 +121,38 @@ fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn read_calendar_file(path: &std::path::Path) -> Request {
-    let file = path.file_name().map(|name| name.to_string_lossy().chars().take(200).collect()).unwrap_or_default();
-    let bad = |file: String| Request { kind: "badics".into(), file, ..Default::default() };
-    let Ok(meta) = std::fs::metadata(path) else { return bad(file) };
-    if !meta.is_file() || meta.len() > MAX_ICS_BYTES {
-        return bad(file);
+fn shown_name(path: &std::path::Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().chars().take(200).collect()).unwrap_or_default()
+}
+
+/// A regular file's bytes, if it is no bigger than `limit`.
+fn read_capped(path: &std::path::Path, limit: u64) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
     }
     // The size above can change before the read, or be wrong (a pipe, a
     // FUSE file), so the read stops at the limit too.
     let mut bytes = Vec::new();
     let read = std::fs::File::open(path).and_then(|opened| {
         use std::io::Read;
-        opened.take(MAX_ICS_BYTES + 1).read_to_end(&mut bytes)
+        opened.take(limit + 1).read_to_end(&mut bytes)
     });
-    if read.is_err() || bytes.len() as u64 > MAX_ICS_BYTES {
-        return bad(file);
+    (read.is_ok() && bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn read_mail_file(path: &std::path::Path) -> Request {
+    let file = shown_name(path);
+    match read_capped(path, crate::eml::MAX_EML_BYTES).and_then(|bytes| crate::eml::open(&bytes)) {
+        Some(message) => Request { kind: "eml".into(), file, message: Some(message), ..Default::default() },
+        None => Request { kind: "bademl".into(), file, ..Default::default() },
     }
+}
+
+fn read_calendar_file(path: &std::path::Path) -> Request {
+    let file = shown_name(path);
+    let bad = |file: String| Request { kind: "badics".into(), file, ..Default::default() };
+    let Some(bytes) = read_capped(path, MAX_ICS_BYTES) else { return bad(file) };
     let events = crate::gcal::file_events(&String::from_utf8_lossy(&bytes));
     if events.is_empty() {
         return bad(file);
@@ -312,6 +342,27 @@ mod tests {
         assert_eq!(from_args(&args(empty.to_str().unwrap())).unwrap().kind, "badics");
         assert!(from_args(&args("relative.ics")).is_none(), "only absolute paths");
         assert!(from_args(&args("/tmp/notes.txt")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_message_is_read_from_a_path_or_a_file_uri() {
+        let dir = std::env::temp_dir().join(format!("mailroom-eml-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Site visit.EML");
+        std::fs::write(&path, "From: Ada <ada@example.org>\nSubject: Site visit\n\nSee you there.\n").unwrap();
+        let args = |a: &str| vec!["mailroom".to_string(), a.to_string()];
+        let got = from_args(&args(path.to_str().unwrap())).unwrap();
+        let message = got.message.clone().unwrap();
+        assert_eq!((got.kind.as_str(), got.file.as_str(), message.subject.as_str(), message.from.email.as_str()), ("eml", "Site visit.EML", "Site visit", "ada@example.org"));
+        let uri = format!("file://{}", path.to_str().unwrap().replace(' ', "%20"));
+        assert_eq!(from_args(&args(&uri)).unwrap().message, Some(message));
+        let junk = dir.join("junk.eml");
+        std::fs::write(&junk, "not a message").unwrap();
+        let bad = from_args(&args(junk.to_str().unwrap())).unwrap();
+        assert_eq!((bad.kind.as_str(), bad.message), ("bademl", None));
+        assert_eq!(from_args(&args(dir.join("gone.eml").to_str().unwrap())).unwrap().kind, "bademl");
+        assert!(from_args(&args("relative.eml")).is_none(), "only absolute paths");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -186,7 +186,7 @@ Mailroom notices when it runs on [Omarchy](https://omarchy.org) (it looks for `~
 - **Settings > Omarchy** can make Mailroom the mail app: it installs a desktop entry and icon, takes `mailto:` links, and adds a marked block to `~/.config/hypr/bindings.lua` so Super+Shift+E opens Mailroom and Super+Shift+Alt+E starts a new message. The same page undoes it.
 - It can also put an envelope with your unread count in Omarchy's bar (the shell plugin in `omarchy/plugin`). Click to open Mailroom, right-click to check for mail.
 
-From a terminal, `mailroom mailto:someone@example.com`, `mailroom --compose` and `mailroom --check-mail` work on any desktop, and reach a Mailroom that is already running.
+From a terminal, `mailroom mailto:someone@example.com`, `mailroom --compose`, `mailroom --check-mail`, `mailroom /path/to/invite.ics` and `mailroom /path/to/message.eml` work on any desktop, and reach a Mailroom that is already running. Mailroom takes .ics and .eml files only when no other app has been chosen for them.
 
 ## Tests
 
