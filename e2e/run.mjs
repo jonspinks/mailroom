@@ -2136,7 +2136,9 @@ test("calendar: Join shows on an online meeting from ten minutes before, opens i
 });
 
 test("calendar search reaches the server: a match outside the loaded range opens on its day (#138)", { fake: true, tz: true, setup: () => {
+  // A Saturday, which Work week leaves out: the calendar must show it anyway.
   const far = new Date(Date.now() + 500 * 86400000); far.setHours(14, 0, 0, 0);
+  while (far.getDay() !== 6) far.setDate(far.getDate() + 1);
   const end = new Date(far.getTime() + 3600000);
   const z = d => d.toISOString().replace(/\.\d+Z$/, "Z");
   window.__farEvent = { id: "far-1", title: "Board retreat", start: z(far), end: z(end), location: "Lakeside" };
@@ -2157,7 +2159,8 @@ test("calendar search reaches the server: a match outside the loaded range opens
   for (let i = 0; i <= at; i++) await p.keyboard.press("ArrowDown");
   same(await p.$eval("#q-suggest button.active", b => b.textContent.trim().slice(0, 13)), "Board retreat", "Down reaches it");
   await p.keyboard.press("Enter"); await wait(1500);
-  const opened = await p.evaluate(() => ({ focus: dayFromDate(calFocus), loaded: events.some(e => e.title === "Board retreat"), editor: !!document.querySelector(".event-editor:not([hidden]), #event-editor:not([hidden])") }));
+  const opened = await p.evaluate(() => ({ focus: dayFromDate(calFocus), loaded: events.some(e => e.title === "Board retreat"), editor: !!document.querySelector(".event-editor:not([hidden]), #event-editor:not([hidden])"), calView }));
+  same(opened.calView, "week", "Work week becomes Week to show a Saturday");
   same(opened.focus, await p.evaluate(() => dayFromDate(new Date(window.__farEvent.start))), "the calendar moved to its day");
   expect(opened.loaded, "its range was synced");
   expect(opened.editor, "and the event is open", opened);

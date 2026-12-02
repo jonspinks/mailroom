@@ -9666,6 +9666,14 @@ function showGoToFolder() {
 // One box for getting anywhere and doing anything: a command, a folder, an
 // event, a person, or a search of your mail. Each command shows its
 // shortcut, which is how the shortcuts get learned.
+// The calendar on the day of an event found by search. Work week leaves out
+// Saturday and Sunday, so a weekend event shows the whole week instead;
+// otherwise the event would be off screen, and outside the synced range.
+function focusCalendarOn(day) {
+  if (calView === "work" && (day.getDay() === 0 || day.getDay() === 6)) calView = "week";
+  calFocus = calView === "month" ? new Date(day.getFullYear(), day.getMonth(), 1) : day;
+}
+
 function openFoundEvent(id) {
   const ev = events.find(e => e.id === id) || allday.find(e => e.id === id);
   if (!ev) return setView("calendar");
@@ -9675,8 +9683,7 @@ function openFoundEvent(id) {
     activeProfile = accountProfile(ev.account);
     rememberActiveProfile();
   }
-  const shown = dateFromDay(ev.day);
-  calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
+  focusCalendarOn(dateFromDay(ev.day));
   setView("calendar");
   openEventEditor(ev.id, ev.start == null ? "all" : "timed");
 }
@@ -20824,7 +20831,7 @@ async function openServerEvent(hit) {
   }
   const at = hit.allDay ? dateFromDay(dayFromIso(hit.start.slice(0, 10))) : new Date(hit.start);
   if (Number.isNaN(at.getTime())) return;
-  calFocus = calView === "month" ? new Date(at.getFullYear(), at.getMonth(), 1) : at;
+  focusCalendarOn(at);
   setView("calendar");
   let ev = loaded();
   for (let tries = 0; !ev && tries < 3; tries++) {
