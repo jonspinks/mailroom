@@ -100,6 +100,8 @@
     }),
     attachment_preview: () => window.__preview || { contentType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" },
     inline_images: (a) => (window.__images || {})[a.messageId] || [],
+    open_attached_mail: () => null,
+    attached_mail: () => window.__attached || Promise.reject("That email is no longer here. Open it again from the message."),
     pick_download_folder: () => window.__pickFolder === undefined ? "/home/jon/Downloads" : window.__pickFolder,
     save_picture: (a) => "/home/jon/Downloads/" + a.name.replace(/\.[^.]*$/, "") + ".png",
     copy_picture: () => null,

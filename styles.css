@@ -3888,6 +3888,10 @@ html[data-look="omarchy"] :is(.avatar, .event-avatar)[style*="#a33b32"] { backgr
 html:has(body[data-read="window"]),
 body[data-read="window"] { height: 100%; min-height: 100%; overflow: hidden; }
 body[data-read="window"] { display: block; background: var(--panel); }
+/* An attached email's files are inside it: nothing to download from here. */
+body[data-attached="1"] .file-downloads,
+body[data-attached="1"] .thread-actions,
+body[data-attached="1"] .who-line > .pill { display: none; }
 body[data-read="window"] .top,
 body[data-read="window"] .auth-banner,
 body[data-read="window"] .sync-note,

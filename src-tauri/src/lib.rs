@@ -1,5 +1,6 @@
 mod ai;
 mod attach;
+mod attached;
 mod auth;
 mod calendar;
 mod compose;
@@ -2068,6 +2069,71 @@ async fn pop_assist(app: tauri::AppHandle, query: String) -> Result<(), String> 
     Ok(())
 }
 
+/// An email attached to a message (.eml), fetched, parsed and opened in a
+/// reading window of its own. One such window, reused.
+#[tauri::command(async)]
+async fn open_attached_mail(
+    app: tauri::AppHandle,
+    email: String,
+    message_id: String,
+    file_id: String,
+    name: String,
+) -> Result<(), String> {
+    let mail = in_background(move || {
+        let status = auth::account_status();
+        if !status.signed_in {
+            return Err("Accounts are not signed in.".to_string());
+        }
+        if message_id.trim().is_empty() || file_id.trim().is_empty() {
+            return Err("Choose a file.".to_string());
+        }
+        let mailbox = if email.trim().is_empty() { status.email.trim().to_string() } else { email.trim().to_string() };
+        let bytes = if auth::is_google(&mailbox) {
+            google::attachment_bytes(&mailbox, &message_id, &file_id)?
+        } else {
+            let token = auth::access_token_for(&mailbox)?;
+            let client = graph::http_client()?;
+            graph::attachment_bytes(&client, &token, &graph::attachment_value_url(&message_id, &file_id)?)?
+        };
+        attached::parse(&bytes, &name)
+    })
+    .await?;
+    let title = read_window_title(Some(if mail.subject.is_empty() { "Attached email" } else { mail.subject.as_str() }));
+    let query = format!("attached={}&d={}", attached::keep(mail), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+    if let Some(window) = app.get_webview_window("attached") {
+        let current = window.url().map_err(|err| err.to_string())?;
+        window.navigate(compose_page(&current, &query)).map_err(|err| err.to_string())?;
+        let _ = window.set_title(&title);
+        let _ = window.unminimize();
+        window.show().map_err(|err| err.to_string())?;
+        window.set_focus().map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    let url = tauri::WebviewUrl::App(format!("index.html?{query}").into());
+    let on_omarchy = omarchy::detected();
+    let mut builder = tauri::WebviewWindowBuilder::new(&app, "attached", url)
+        .title(&title)
+        .decorations(!on_omarchy)
+        .inner_size(820.0, 760.0);
+    if let Some(main) = app.get_webview_window("main") {
+        if main.is_visible().unwrap_or(false) {
+            builder = builder.parent(&main).map_err(|err| err.to_string())?;
+        }
+    }
+    let window = builder.build().map_err(|err| err.to_string())?;
+    linkmenu::attach(&window);
+    Ok(())
+}
+
+/// The attached email a window was opened for.
+#[tauri::command]
+fn attached_mail(token: String) -> Result<attached::AttachedMail, String> {
+    if !attached::valid_token(&token) {
+        return Err("That email is no longer here.".into());
+    }
+    attached::kept(&token).ok_or_else(|| "That email is no longer here. Open it again from the message.".into())
+}
+
 /// A message opened in a window of its own. One reading window, reused, as
 /// the compose window is.
 #[tauri::command(async)]
@@ -2512,6 +2578,8 @@ pub fn run() {
             pop_compose,
             pop_assist,
             pop_message,
+            open_attached_mail,
+            attached_mail,
             saved_inbox,
             sync_calendar,
             sync_contacts,

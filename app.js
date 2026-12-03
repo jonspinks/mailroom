@@ -1652,8 +1652,12 @@ const popCompose = ownWindow === "compose";
 if (popCompose) document.body.dataset.compose = "pop";
 const assistWindow = ownWindow === "assist";
 // A message opened in a window of its own (double-click in the list).
-const readWindow = ownWindow === "read";
+// An email attached to a message (.eml), read in a window of its own. It
+// reads like the reading window, but nothing in it is on the server.
+const attachedWindow = ownWindow === "attached";
+const readWindow = ownWindow === "read" || attachedWindow;
 if (readWindow) document.body.dataset.read = "window";
+if (attachedWindow) document.body.dataset.attached = "1";
 if (assistWindow) {
   document.body.dataset.assist = "window";
   try { localStorage.setItem("mailroom-assist-pop", params.get("owner") === "compose" ? "compose" : "main"); } catch (e) {}
@@ -9164,7 +9168,10 @@ function renderReading() {
   const fileBtn = fileTotal ? `<button class="icon-btn files-btn" type="button" id="thread-files" title="Attachments (${fileTotal})" aria-label="Attachments (${fileTotal})" aria-haspopup="menu">${clipIcon}<span class="files-count">${fileTotal}</span></button>` : "";
   // The reading window only reads: moving, flagging or deleting belongs to
   // the main window, whose list would otherwise go stale.
-  const tools = readWindow
+  const tools = attachedWindow
+    ? `${fileBtn}
+        ${icon("print", "Print (Ctrl+P)", printIcon)}`
+    : readWindow
     ? `${icon("reply", "Reply", replyIcon)}
         ${icon("reply-all", "Reply all", replyAllIcon)}
         ${icon("forward", "Forward", forwardIcon)}
@@ -9758,7 +9765,32 @@ async function openViewer(msg, file) {
   }
 }
 
+// An email attached to an email: .eml by name, or message/rfc822.
+function attachedMailFile(file) {
+  const name = String(file && file.name || "").toLowerCase();
+  const type = String(file && (file.type || file.contentType) || "").toLowerCase();
+  return name.endsWith(".eml") || type === "message/rfc822";
+}
+
+function openAttachedMail(msg, file) {
+  const email = String((accounts[msg.account] && accounts[msg.account].email) || "");
+  toast("Opening the attached email...");
+  const pending = tauriInvoke("open_attached_mail", { email, messageId: msg.id, fileId: file.id, name: file.name });
+  if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That email could not be opened.")));
+}
+
 function openAttachment(msg, file) {
+  // The chip carries the name; the type (message/rfc822) is on the message.
+  const known = msg && file && file.id ? messageFiles(msg).find(f => f.id === file.id) : null;
+  if (known && !file.type) file = Object.assign({}, file, { type: known.type });
+  if (inDesktop() && msg && file && file.id && !file.unknown && serverMessage(msg) && attachedMailFile(file)) {
+    openAttachedMail(msg, file);
+    return;
+  }
+  if (attachedWindow) {
+    toast("Files inside an attached email can't be opened here. Download the email to open them.");
+    return;
+  }
   if (inDesktop() && msg && file && file.id && !file.unknown && serverMessage(msg) && previewable(file)) {
     openViewer(msg, file);
     return;
@@ -16330,7 +16362,60 @@ async function popOutMessage(id) {
   if (!window.open(base + "?" + query, "mailroom-read", "popup=yes,width=820,height=760")) toast("Could not open that message in a window");
 }
 
+// The attached email this window was opened for, as a message of its own.
+async function openAttachedWindow() {
+  document.body.dataset.open = "1";
+  document.body.dataset.view = view = "mail";
+  let mail = null;
+  try {
+    mail = await tauriInvoke("attached_mail", { token: params.get("attached") || "" });
+  } catch (err) {
+    reading.innerHTML = `<div class="empty">${esc(String(err && err.message || err || "That email is no longer here. Open it again from the message."))}</div>`;
+    return;
+  }
+  const id = "attached:" + (params.get("attached") || "");
+  const people = list => (Array.isArray(list) ? list : []).map(p => ({ name: p.name || p.email || "", email: p.email || "" }));
+  const msg = liveMessage(Object.keys(accounts)[0] || "all", {
+    id,
+    subject: mail.subject,
+    fromName: mail.fromName,
+    fromEmail: mail.fromEmail,
+    to: people(mail.to),
+    cc: people(mail.cc),
+    received: mail.received,
+    bodyHtml: mail.bodyHtml || "<p></p>",
+    // Its own files are inside the email, not on the server: listed only.
+    files: (mail.files || []).map(f => ({ id: "", name: f.name, contentType: f.contentType, size: f.size }))
+  }, "inbox");
+  msg.live = false;
+  msg.unread = false;
+  msg.needsBody = false;
+  msg.attachedCopy = true;
+  attachedMsg = msg;
+  document.title = cleanSubject(msg.subject) || mail.attachedAs || "Attached email";
+  showAttached();
+}
+
+let attachedMsg = null;
+
+// Show the attached email. Again once the accounts have loaded: setting them
+// up clears the selection and the folder this window was showing.
+function showAttached() {
+  const msg = attachedMsg;
+  if (!msg) return;
+  if (!messages.includes(msg)) messages.push(msg);
+  // Filed under a real account, or the list it is read from leaves it out.
+  if (!accounts[msg.account] && Object.keys(accounts).length) msg.account = Object.keys(accounts)[0];
+  box = "inbox";
+  account = "all";
+  selected = msg.id;
+  expanded.add(msg.id);
+  revealReading = true;
+  setView("mail");
+}
+
 function openReadWindow() {
+  if (attachedWindow) { openAttachedWindow(); return; }
   const msgId = params.get("msg") || "";
   const saved = readStoredCompose(READ_POP_KEY);
   if (saved && saved.msgId === msgId) adoptPopOriginals(saved.messages);
@@ -20700,6 +20785,7 @@ async function bootLiveMail() {
     // The reading window has the message it was handed and loads only its body.
     if (popCompose || readWindow) {
       setSyncNote("");
+      if (attachedWindow) showAttached();
       return;
     }
     let paintedCache = false;

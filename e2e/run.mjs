@@ -2389,6 +2389,48 @@ test("pictures: a signature's cid: logo is drawn; image attachments and unused i
   same((await calls("open_attachment")).map(c => c.name), ["render.png"], "Open in another app still opens it outside");
 });
 
+test("an attached email opens in a window of its own, not in another app", { fake: true, setup: () => {
+  window.__inbox.push({ id: "fw", thread: "conv-fw", subject: "Does this make sense?", fromName: "Jon", fromEmail: "jon@example.com", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "Morning", bodyHtml: "<p>Morning.</p>", unread: false, flagged: false, hasAttachments: true, files: [{ id: "e1", name: "RE_ 3323 Superior Ct.eml", size: 990000, contentType: "message/rfc822" }, { id: "e2", name: "Forwarded thread", size: 4000, contentType: "message/rfc822" }, { id: "p1", name: "plan.pdf", size: 5000, contentType: "application/pdf" }], to: [], cc: [], bcc: [], categories: [] });
+} }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="fw"]'); await wait(1200);
+  await clear();
+  await p.click('#reading .file-chip[data-file-id="e1"]'); await wait(300);
+  const opened = await calls("open_attached_mail");
+  same(opened.map(c => [c.messageId, c.fileId, c.name, c.email]), [["fw", "e1", "RE_ 3323 Superior Ct.eml", "jon@example.com"]], "the .eml opens in Mailroom's own window");
+  same(await calls("open_attachment"), [], "not handed to another app");
+  await p.click('#reading .file-chip[data-file-id="e2"]'); await wait(300);
+  same((await calls("open_attached_mail")).map(c => c.fileId), ["e1", "e2"], "message/rfc822 without .eml in its name too");
+  await p.click('#reading .file-chip[data-file-id="p1"]'); await wait(300);
+  same((await calls("attachment_preview")).map(c => c.fileId || c.file_id), ["p1"], "a PDF still opens in the viewer");
+});
+
+test("the attached-email window shows the email, reads only, and lists its files", { fake: true, label: "attached", url: "?attached=0123456789abcdef0123456789abcdef&d=1", setup: () => {
+  window.__attached = { subject: "RE: 3323 Superior Ct", fromName: "Victoria Example", fromEmail: "victoria@example.com", to: [{ name: "Demo Person", email: "demo@example.com" }], cc: [], received: "2026-12-01T09:30:00-05:00", bodyHtml: '<p>The lease <b>terms</b></p><img src=x onerror="window.__pwned=1">', files: [{ name: "lease.pdf", contentType: "application/pdf", size: 8000 }], attachedAs: "RE_ 3323 Superior Ct.eml" };
+} }, async ({ p, calls, toast }) => {
+  await wait(600);
+  const r = await p.evaluate(() => ({
+    read: document.body.dataset.read, attached: document.body.dataset.attached || "",
+    text: (document.querySelector("#reading") || {}).textContent || "",
+    reply: [...document.querySelectorAll('#reading [aria-label="Reply"], #reading [aria-label="Reply all"], #reading [aria-label="Forward"]')].some(e => e.offsetParent !== null),
+    pill: [...document.querySelectorAll("#reading .who-line > .pill")].some(e => e.offsetParent !== null),
+    chips: [...document.querySelectorAll("#reading .mail-files .file-chip")].map(b => b.dataset.fileName),
+    downloads: (() => { const d = document.querySelector("#reading .file-downloads"); return d ? getComputedStyle(d).display : "none"; })(),
+    pwned: !!window.__pwned, title: document.title
+  }));
+  same([r.read, r.attached], ["window", "1"], "a reading window, marked as an attached email");
+  expect(r.text.includes("3323 Superior Ct") && r.text.includes("Victoria Example") && r.text.includes("The lease terms"), "subject, sender and body are shown", r.text.slice(0, 200));
+  expect(!r.reply, "no Reply or Forward: nothing in it is on the server");
+  expect(!r.pill, "no account badge: it is in no account");
+  same(r.chips, ["lease.pdf"], "its own files are listed");
+  same(r.downloads, "none", "with nothing to download from here");
+  expect(!r.pwned, "its HTML is cleaned like any message body");
+  same(r.title, "3323 Superior Ct", "the window is titled with its subject");
+  same(await calls("sync_inbox"), [], "the window does not sync the mailbox");
+  await p.click('#reading .file-chip[data-file-name="lease.pdf"]'); await wait(200);
+  expect((await toast()).includes("Download the email"), "a file inside says how to get at it", await toast());
+  same(await calls("open_attachment"), [], "and nothing is opened");
+});
+
 test("dark mode: a designed mail turns dark; the sun button shows it light", { fake: true, setup: () => {
   localStorage.setItem("mailroom-theme", "dark");
   window.__inbox.push({ id: "rcpt", thread: "conv-rcpt", subject: "Receipt", fromName: "Anthropic", fromEmail: "invoice@stripe.example", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "Receipt", bodyHtml: '<table width="100%" style="background:#f6f9fc"><tr><td><div style="width:48px;height:48px;background:#d97757"></div><p>Paid $20.00</p></td></tr></table>', unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [] });
@@ -3826,7 +3868,7 @@ for (const t of tests.filter(t => t.name.includes(filter))) {
     window.__TAURI_INTERNALS__ = Object.assign(window.__TAURI_INTERNALS__ || {}, { metadata: { currentWindow: { label }, currentWebview: { label } } });
   }, t.opts.label || "");
   try {
-    await page.goto(url, { waitUntil: "load" });
+    await page.goto(url + (t.opts.url || ""), { waitUntil: "load" });
     await wait(t.opts.fake ? 1600 : 700);
     await t.fn(helpers(page));
     const blocked = await page.evaluate(() => window.__csp || []).catch(() => []);

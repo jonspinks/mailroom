@@ -83,6 +83,8 @@ fn main() {
             "draft_mail",
             "pop_assist",
             "pop_message",
+            "open_attached_mail",
+            "attached_mail",
             "assist_mail",
             "finish_quit",
             "save_draft",
