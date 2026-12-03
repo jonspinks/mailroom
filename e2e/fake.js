@@ -110,6 +110,7 @@
       const out = new Uint8Array(head.length + body.length); out.set(head); out.set(body, head.length);
       return out.buffer;
     },
+    attached_mail: (a) => ({ id: "eml-" + (a.fileId.startsWith("eml-") ? "bbbbbbbbbbbbbbbbbbbbbbbb" : "aaaaaaaaaaaaaaaaaaaaaaaa"), subject: "RE: 3323 Superior Ct", from: { name: "Victoria Example", email: "victoria@example.com" }, to: [{ name: "", email: "jon@example.com" }], cc: [], replyTo: [], received: "2026-12-01T14:30:00Z", bodyHtml: "<p>Attached body</p>", preview: "Attached body", importance: "", files: [] }),
     inline_images: (a) => {
       const list = (window.__images || {})[a.messageId] || [];
       const parts = list.map(img => { const m = /^data:([^;]+);base64,(.*)$/.exec(img.dataUrl || ""); return { img, type: m ? m[1] : "", bytes: m ? Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)) : new Uint8Array(0) }; });

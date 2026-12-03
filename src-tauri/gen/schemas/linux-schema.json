@@ -213,6 +213,12 @@
           "markdownDescription": "Enables the assist_mail command without any pre-configured scope."
         },
         {
+          "description": "Enables the attached_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-attached-mail",
+          "markdownDescription": "Enables the attached_mail command without any pre-configured scope."
+        },
+        {
           "description": "Enables the attachment_preview command without any pre-configured scope.",
           "type": "string",
           "const": "allow-attachment-preview",
@@ -481,6 +487,12 @@
           "type": "string",
           "const": "allow-omarchy-look",
           "markdownDescription": "Enables the omarchy_look command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_attached_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-attached-mail",
+          "markdownDescription": "Enables the open_attached_mail command without any pre-configured scope."
         },
         {
           "description": "Enables the open_attachment command without any pre-configured scope.",
@@ -867,6 +879,12 @@
           "markdownDescription": "Denies the assist_mail command without any pre-configured scope."
         },
         {
+          "description": "Denies the attached_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-attached-mail",
+          "markdownDescription": "Denies the attached_mail command without any pre-configured scope."
+        },
+        {
           "description": "Denies the attachment_preview command without any pre-configured scope.",
           "type": "string",
           "const": "deny-attachment-preview",
@@ -1135,6 +1153,12 @@
           "type": "string",
           "const": "deny-omarchy-look",
           "markdownDescription": "Denies the omarchy_look command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_attached_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-attached-mail",
+          "markdownDescription": "Denies the open_attached_mail command without any pre-configured scope."
         },
         {
           "description": "Denies the open_attachment command without any pre-configured scope.",

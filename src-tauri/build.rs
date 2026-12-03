@@ -69,6 +69,7 @@ fn main() {
             "open_attachment",
             "open_mail_file",
             "save_mail_files",
+            "attached_mail",
             "open_link",
             "print_page",
             "pick_download_folder",
