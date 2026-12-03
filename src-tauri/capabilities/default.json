@@ -40,6 +40,7 @@
     "allow-open-attachment",
     "allow-open-mail-file",
     "allow-save-mail-files",
+    "allow-attached-mail",
     "allow-open-link",
     "allow-print-page",
     "allow-pick-download-folder",

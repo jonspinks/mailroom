@@ -10761,7 +10761,32 @@ async function openViewer(msg, file) {
   }
 }
 
+// An email attached to an email: .eml by name, or message/rfc822.
+function attachedMailFile(file) {
+  const name = String(file && file.name || "").toLowerCase();
+  const type = String(file && (file.type || file.contentType) || "").toLowerCase();
+  return name.endsWith(".eml") || type === "message/rfc822";
+}
+
+// Read it in a message window, as an opened .eml file is (openMailFile),
+// instead of handing it to the desktop's app for .eml, usually a text editor.
+function openAttachedMail(msg, file) {
+  const email = String((accounts[msg.account] && accounts[msg.account].email) || "");
+  const pending = tauriInvoke("attached_mail", { email, messageId: msg.mailFile ? "" : msg.id, fileId: file.id });
+  if (!pending || !pending.then) return;
+  pending
+    .then(message => openMailFile({ kind: "eml", file: file.name, message }))
+    .catch(err => toast(String(err && err.message || err || "That email could not be opened.")));
+}
+
 function openAttachment(msg, file) {
+  // The chip carries the name; the type (message/rfc822) is on the message.
+  const known = msg && file && file.id ? messageFiles(msg).find(f => f.id === file.id) : null;
+  if (known && !file.type) file = Object.assign({}, file, { type: known.type });
+  if (inDesktop() && msg && file && file.id && !file.unknown && (serverMessage(msg) || msg.mailFile) && attachedMailFile(file)) {
+    openAttachedMail(msg, file);
+    return;
+  }
   if (msg && msg.mailFile && file && file.id) {
     openMailFileAttachment(file);
     return;
@@ -21761,7 +21786,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.12";
+const APP_VERSION = "2.0.13";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

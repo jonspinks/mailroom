@@ -4547,6 +4547,31 @@ test("opening a .ics file adds its events to the calendar you pick, at the right
   expect((await p.$eval("#toast", e => e.textContent)).includes("no events"), "a file with no events says so");
 });
 
+test("an attached email opens in a message window, not in another app", { fake: true, setup: () => {
+  window.__inbox.push({ id: "fw", thread: "conv-fw", subject: "Does this make sense?", fromName: "Jon", fromEmail: "jon@example.com", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "Morning", bodyHtml: "<p>Morning.</p>", unread: false, flagged: false, hasAttachments: true, files: [{ id: "e1", name: "RE_ 3323 Superior Ct.eml", size: 990000, contentType: "message/rfc822" }, { id: "e2", name: "Forwarded thread", size: 4000, contentType: "message/rfc822" }, { id: "p1", name: "plan.pdf", size: 5000, contentType: "application/pdf" }], to: [], cc: [], bcc: [], categories: [] });
+} }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="fw"]'); await wait(1200);
+  await clear();
+  await p.click('#reading .file-chip[data-file-id="e1"]'); await wait(400);
+  same((await calls("attached_mail")).map(c => [c.email, c.messageId, c.fileId]), [["jon@example.com", "fw", "e1"]], "the .eml is read by Mailroom");
+  same(await calls("open_attachment"), [], "not handed to another app");
+  const popped = await calls("pop_message");
+  expect(popped.length === 1 && /^read=1&msg=eml-a{24}&d=\d+$/.test(popped[0].query) && popped[0].title === "3323 Superior Ct", "and shown in a message window, titled with its subject", popped);
+  await clear();
+  await p.click('#reading .file-chip[data-file-id="e2"]'); await wait(400);
+  same((await calls("attached_mail")).map(c => c.fileId), ["e2"], "message/rfc822 without .eml in its name too");
+  await clear();
+  await p.click('#reading .file-chip[data-file-id="p1"]'); await wait(300);
+  same((await calls("attached_mail")).length, 0, "a PDF is not read as an email");
+  same((await calls("attachment_preview")).map(c => c.fileId || c.file_id), ["p1"], "it still opens in the viewer");
+  // An email inside an opened one: from the kept file, not the server.
+  await clear();
+  await p.evaluate(() => { openAttachment({ id: "eml-0123456789abcdef01234567", mailFile: "Saved.eml", account: Object.keys(accounts)[0], files: [] }, { id: "eml-0123456789abcdef01234567:1", name: "Inner.eml" }); });
+  await wait(400);
+  same((await calls("attached_mail")).map(c => [c.messageId, c.fileId]), [["", "eml-0123456789abcdef01234567:1"]], "an email inside a saved one is read from it");
+  same(await calls("open_mail_file"), [], "not handed to another app either");
+});
+
 test("a saved message (.eml) opens in a message window, with its files from the file and Reply from an account", { fake: true }, async ({ p, calls, clear }) => {
   await clear();
   const request = { kind: "eml", file: "Site visit.eml", message: {

@@ -2377,6 +2377,43 @@ async fn open_mail_file(file_id: Option<String>) -> Result<(), String> {
     .await
 }
 
+/// An email attached to an email (.eml or message/rfc822), read with eml.rs so
+/// the page can show it in a message window, as an opened .eml file is. The
+/// attachment is on the server (a message in an account), or inside a saved
+/// message opened earlier (`file_id` "eml-...:n").
+#[tauri::command]
+async fn attached_mail(email: Option<String>, message_id: Option<String>, file_id: Option<String>) -> Result<eml::EmlMessage, String> {
+    in_background(move || {
+        let file_id = file_id.unwrap_or_default().trim().to_string();
+        let bytes = if file_id.starts_with("eml-") {
+            eml::file(&file_id).ok_or("That file is no longer here. Open the message again.")?.1
+        } else {
+            let message_id = message_id.unwrap_or_default().trim().to_string();
+            if message_id.is_empty() || file_id.is_empty() {
+                return Err("Choose a file.".into());
+            }
+            let status = auth::account_status();
+            if !status.signed_in {
+                return Err("Accounts are not signed in.".into());
+            }
+            let email = email.unwrap_or_default().trim().to_string();
+            let mailbox = if email.is_empty() { status.email.trim().to_string() } else { email };
+            if auth::is_google(&mailbox) {
+                google::attachment_bytes(&mailbox, &message_id, &file_id)?
+            } else {
+                let token = auth::access_token_for(&mailbox)?;
+                let client = graph::http_client()?;
+                graph::attachment_bytes(&client, &token, &graph::attachment_value_url(&message_id, &file_id)?)?
+            }
+        };
+        if bytes.len() as u64 > eml::MAX_EML_BYTES {
+            return Err("That email is too large to read here. Download it instead.".into());
+        }
+        eml::open(&bytes).ok_or_else(|| "Mailroom could not read that attached email.".into())
+    })
+    .await
+}
+
 /// Save attachments of a saved message (.eml) to a folder picked with
 /// `pick_download_folder`, as `save_attachments` does for mail on a server.
 #[tauri::command]
@@ -2824,6 +2861,7 @@ pub fn run() {
             open_attachment,
             open_mail_file,
             save_mail_files,
+            attached_mail,
             open_link,
             print_page,
             pick_download_folder,
