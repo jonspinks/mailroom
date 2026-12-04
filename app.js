@@ -12176,7 +12176,7 @@ function renderOmarchySettings(body) {
       <div class="omarchy-card">
         <h3>Bar</h3>
         <div class="omarchy-state" id="omarchy-bar-state">Checking…</div>
-        <p class="field-hint">An envelope in Omarchy's bar with your unread count. Click it to open Mailroom; right-click to check for new mail.</p>
+        <p class="field-hint">An envelope in Omarchy's bar with your unread count. Click it to open Mailroom here, go to it on another workspace, or hide it when it is in front; right-click to check for new mail.</p>
         <div class="dialog-actions">
           <button class="primary" type="button" id="omarchy-bar-on" hidden>Add to the bar</button>
           <button class="ghost" type="button" id="omarchy-bar-off" hidden>Remove from the bar</button>

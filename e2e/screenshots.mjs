@@ -142,7 +142,17 @@ await shoot("7-write", () => {
   markHelpExpanded(true);
   paintAssist();
 });
-await shoot("5-omarchy", () => { setView("settings"); settingsPage = "omarchy"; render(); });
+// Settings on its own: the assistant above is closed, and the page is
+// scrolled so the bar widget's section shows whole.
+await shoot("5-omarchy", () => {
+  closeAssist();
+  setView("settings"); settingsPage = "omarchy"; render();
+  // After the page has settled: it redraws once the bar's state is known.
+  setTimeout(() => {
+    const bar = [...document.querySelectorAll(".omarchy-card h3")].find(el => el.textContent.trim() === "Bar");
+    if (bar) bar.closest(".omarchy-card").scrollIntoView({ block: "end" });
+  }, 250);
+});
 execFileSync("magick", [
   path.join(out, "default-look.png"), "-bordercolor", "white", "-border", "0x0",
   "(", "-size", "48x1720", "xc:none", ")",
