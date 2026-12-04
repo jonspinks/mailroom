@@ -1224,6 +1224,30 @@ test("attachments are staged and sent; Send waits for them", { fake: true }, asy
   same((await calls("send_mail")).map(a => a.files.map(f => f.name)), [["quote.txt", "photo.jpg"]], "files sent by id");
 });
 
+test("an attached file opens to check it before sending", { fake: true }, async ({ p, calls, clear }) => {
+  await p.click("#compose"); await wait(300);
+  await (await p.$("#compose-file-picker")).uploadFile(path.join(FILES, "sample.pdf"), path.join(FILES, "quote.txt"));
+  await wait(600);
+  // A PDF opens in Mailroom's viewer, from the picked file itself.
+  await p.click('#compose-files [data-name="sample.pdf"] [data-open-file]'); await wait(1500);
+  expect(await p.$("#viewer"), "the viewer opened");
+  same(await p.$eval("#viewer .viewer-name", el => el.textContent), "sample.pdf", "named");
+  expect(await p.$("#viewer .viewer-sheet"), "the PDF is drawn");
+  expect(!(await p.$("#viewer #viewer-download")), "no Download for a file of your own");
+  await clear();
+  await p.click("#viewer-open"); await wait(300);
+  same((await calls("open_staged_file")).map(a => a.name), ["sample.pdf"], "Open in another app uses the copy kept for sending");
+  expect(!(await p.$("#viewer")), "and closes the viewer");
+  // Anything else opens in the desktop's app.
+  await clear();
+  await p.click('#compose-files [data-name="quote.txt"] [data-open-file]'); await wait(300);
+  const opened = await calls("open_staged_file");
+  same(opened.map(a => a.name), ["quote.txt"], "a text file goes to the desktop's app");
+  expect(/^[0-9a-f]{32}$/.test(opened[0].id), "by its staged id", opened[0].id);
+  // Opening is not removing.
+  same(await p.$$eval("#compose-files [data-name]", els => els.map(el => el.dataset.name)), ["sample.pdf", "quote.txt"], "both still attached");
+});
+
 test("pictures go in the message or attach, at Small, Medium, Large or Original", { fake: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => { sendDelay = 0; });
   await p.click("#compose"); await wait(300);

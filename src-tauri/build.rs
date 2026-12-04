@@ -100,6 +100,7 @@ fn main() {
             "respond_invite",
             "notify_mail",
             "stage_file",
+            "open_staged_file",
             "save_event",
             "remove_event",
             "event_series",

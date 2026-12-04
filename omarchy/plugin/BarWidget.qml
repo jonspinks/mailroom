@@ -8,7 +8,8 @@ import qs.Ui
 //
 // Mailroom writes ~/.local/state/mailroom/bar.json whenever its unread count
 // changes: { "unread": 3, "app": "/path/to/mailroom" }. A left click opens
-// Mailroom, a right click asks it to check for new mail.
+// Mailroom on this workspace, goes to it on another, or hides it when it is
+// already in front; a right click asks it to check for new mail.
 //
 // Settings > Omarchy in Mailroom installs and removes this plugin. Only
 // components the Omarchy shell itself provides are used here (BarWidget,
@@ -41,13 +42,17 @@ BarWidget {
     if (root.app) Quickshell.execDetached(["uwsm-app", "--", root.app])
   }
 
+  function toggleMailroom() {
+    if (root.app) Quickshell.execDetached(["uwsm-app", "--", root.app, "--toggle"])
+  }
+
   function checkMail() {
     if (root.app) Quickshell.execDetached([root.app, "--check-mail"])
   }
 
   function clicked(b) {
     if (b === Qt.RightButton) root.checkMail()
-    else root.openMailroom()
+    else root.toggleMailroom()
   }
 
   // Hidden until Mailroom has run once and said where it lives.
@@ -70,6 +75,7 @@ BarWidget {
 
     function refresh(): void { state.reload() }
     function open(): void { root.openMailroom() }
+    function toggle(): void { root.toggleMailroom() }
   }
 
   // No unread mail, or a vertical bar: the envelope alone, like the other icons.

@@ -10608,7 +10608,23 @@ function viewerKeys(ev) {
   }
 }
 
-async function openViewer(msg, file) {
+// A file on the server, in the viewer.
+function openViewer(msg, file) {
+  const email = String((accounts[msg.account] && accounts[msg.account].email) || "");
+  return showViewer(file, {
+    load: async () => {
+      const got = await tauriInvoke("attachment_preview", { email, messageId: msg.id, message_id: msg.id, fileId: file.id, file_id: file.id, name: file.name, contentType: file.type || "", content_type: file.type || "" });
+      return unpackPreview(got);
+    },
+    openOutside: () => openAttachmentOutside(msg, file),
+    download: () => saveChosenAttachments(msg, [file])
+  });
+}
+
+// The viewer for any file: source.load() gives { type, bytes } (or null);
+// openOutside and download are left out where they don't apply, and their
+// buttons go with them.
+async function showViewer(file, source) {
   closeViewer();
   const serial = ++viewerSerial;
   const layer = document.createElement("div");
@@ -10630,19 +10646,22 @@ async function openViewer(msg, file) {
   document.body.appendChild(layer);
   document.addEventListener("keydown", viewerKeys, true);
   layer.querySelector("#viewer-close").onclick = closeViewer;
-  layer.querySelector("#viewer-open").onclick = () => { closeViewer(); openAttachmentOutside(msg, file); };
-  layer.querySelector("#viewer-download").onclick = () => saveChosenAttachments(msg, [file]);
+  const openButton = layer.querySelector("#viewer-open");
+  const downloadButton = layer.querySelector("#viewer-download");
+  if (source.openOutside) openButton.onclick = () => { closeViewer(); source.openOutside(); };
+  else openButton.remove();
+  if (source.download) downloadButton.onclick = () => source.download();
+  else downloadButton.remove();
   const body = layer.querySelector("#viewer-body");
-  const email = String((accounts[msg.account] && accounts[msg.account].email) || "");
-  let got;
+  let loaded;
   try {
-    got = await tauriInvoke("attachment_preview", { email, messageId: msg.id, message_id: msg.id, fileId: file.id, file_id: file.id, name: file.name, contentType: file.type || "", content_type: file.type || "" });
+    loaded = await source.load();
   } catch (err) {
     if (serial !== viewerSerial) return;
     body.innerHTML = `<p class="viewer-note">${esc(String(err && err.message || err || "That file could not be previewed."))}</p>`;
     return;
   }
-  const file2 = serial === viewerSerial ? unpackPreview(got) : null;
+  const file2 = serial === viewerSerial ? loaded : null;
   if (!file2) {
     if (serial === viewerSerial) body.innerHTML = `<p class="viewer-note">That file could not be previewed.</p>`;
     return;
@@ -17852,7 +17871,7 @@ function pictureSizeBar(current, inline) {
 }
 
 function fileChips(names) {
-  return (names || []).map(name => `<span class="file" data-name="${esc(name)}">${esc(name)}<button class="drop-file" type="button" data-drop-file aria-label="Remove ${esc(name)}">×</button></span>`).join("");
+  return (names || []).map(name => `<span class="file" data-name="${esc(name)}"><button class="open-file" type="button" data-open-file title="Open ${esc(name)}">${esc(name)}</button><button class="drop-file" type="button" data-drop-file aria-label="Remove ${esc(name)}">×</button></span>`).join("");
 }
 
 function historyMessages(msgId) {
@@ -18669,6 +18688,40 @@ function stagedFilesFor(form, staged) {
     .map(name => ({ id: map[name].id, name: map[name].sendName || name, contentType: map[name].type || "" }));
 }
 
+// The type the viewer goes by for a file picked on this computer: its own,
+// or what its name says when the desktop gave none.
+function pickedFileType(file, name) {
+  const type = String(file && file.type || "").toLowerCase();
+  if (type) return type;
+  const ext = (String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
+  return { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[ext] || "";
+}
+
+// Open a file attached in compose, to check it is the right one before
+// sending. PDFs and pictures open in Mailroom's viewer from the picked file
+// itself; anything else, or a file kept with a draft from an earlier
+// session, opens in the desktop's app from the copy kept for sending.
+function openComposeFile(name, file, stagedItem, staging) {
+  const sendName = (stagedItem && stagedItem.sendName) || name;
+  const id = stagedItem && stagedItem.id;
+  const outside = inDesktop() && id
+    ? () => {
+      const pending = tauriInvoke("open_staged_file", { id, name: sendName });
+      if (pending && pending.then) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened.")));
+    }
+    : null;
+  const type = pickedFileType(file, name);
+  if (file && previewable({ name, type })) {
+    showViewer({ name }, {
+      load: async () => ({ type, bytes: new Uint8Array(await file.arrayBuffer()) }),
+      openOutside: outside
+    });
+    return;
+  }
+  if (outside) { outside(); return; }
+  toast(staging ? "Still attaching that file. Try again in a moment." : "That file can't be opened from here.");
+}
+
 function stagedMap(files) {
   const map = {};
   (files || []).forEach(file => { if (file && file.id && file.name) map[file.name] = { id: file.id, size: 0, type: file.contentType || "" }; });
@@ -19294,6 +19347,9 @@ function bindCompose(root, ctx) {
   }
   const staged = ctx.draft ? (ctx.draft.staged = ctx.draft.staged || {}) : (form._staged = form._staged || {});
   const pictureFiles = form._pictureFiles = form._pictureFiles || {};
+  // Every file picked here, by name, so it can be opened to check it before
+  // sending (a resized picture: as it will be sent).
+  const pickedFiles = form._pickedFiles = form._pickedFiles || {};
   // Where the caret was in the message, so a picture lands there after the
   // file picker has taken focus.
   let pictureRange = null;
@@ -19438,6 +19494,7 @@ function bindCompose(root, ctx) {
       next = dataUrlFile(scaled.url, name, scaled.type);
     }
     chip.dataset.size = size;
+    pickedFiles[name] = next;
     if (!inDesktop()) return;
     chip.dataset.staging = "1";
     try {
@@ -19496,6 +19553,7 @@ function bindCompose(root, ctx) {
         }
       }
       fileList.insertAdjacentHTML("beforeend", fileChips(picked.map(file => file.name)));
+      picked.forEach(file => { pickedFiles[file.name] = file; });
       picked.forEach(file => {
         if (!isResizablePicture(file.type)) return;
         pictureFiles[file.name] = file;
@@ -19519,10 +19577,16 @@ function bindCompose(root, ctx) {
     }
   }
   fileList.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-open-file]");
+    if (opener) {
+      const chip = opener.closest(".file");
+      if (chip && chip.dataset.name) openComposeFile(chip.dataset.name, pickedFiles[chip.dataset.name], staged[chip.dataset.name], !!chip.dataset.staging);
+      return;
+    }
     const btn = e.target.closest("[data-drop-file]");
     if (!btn) return;
     const chip = btn.closest(".file");
-    if (chip && chip.dataset.name) delete staged[chip.dataset.name];
+    if (chip && chip.dataset.name) { delete staged[chip.dataset.name]; delete pickedFiles[chip.dataset.name]; }
     chip.remove();
     if (ctx.draft) ctx.draft.attachments = [...fileList.querySelectorAll("[data-name]")].map(el => el.dataset.name);
   });
@@ -21786,7 +21850,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.13";
+const APP_VERSION = "2.0.14";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

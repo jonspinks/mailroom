@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Mailroom",
-    "description": "An envelope with your unread count. Click to open Mailroom, right-click to check for new mail.",
+    "description": "An envelope with your unread count. Click to open Mailroom here, go to it, or hide it; right-click to check for new mail.",
     "category": "Apps",
     "defaultSection": "right",
     "allowMultiple": false

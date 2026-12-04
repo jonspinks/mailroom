@@ -1873,6 +1873,18 @@ async fn stage_file(data: String) -> Result<attach::Staged, String> {
     in_background(move || attach::stage(&data)).await
 }
 
+/// Open a file attached in compose, from the copy kept for sending, so it
+/// can be checked before the message goes. The same rules as for opening an
+/// attachment that arrived: no programs or scripts.
+#[tauri::command]
+async fn open_staged_file(id: String, name: String) -> Result<(), String> {
+    in_background(move || {
+        let bytes = attach::read(id.trim())?;
+        graph::open_downloaded(name.trim(), &bytes)
+    })
+    .await
+}
+
 /// The page calls this after a quit has finished writing open drafts.
 #[tauri::command]
 fn finish_quit(app: tauri::AppHandle) {
@@ -2767,6 +2779,8 @@ pub fn run() {
                     let _ = window.eval("window.checkMailNow && window.checkMailNow();");
                 }
             }
+            // A left click on it: show, go to, or hide the window.
+            Some(request) if request.toggles() => toggle_main(app),
             Some(request) => {
                 tray::show_main(app);
                 if let Some(window) = app.get_webview_window("main") {
@@ -2797,7 +2811,9 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             let request = launch::from_args(&args);
             let check_only = request.as_ref().is_some_and(|r| r.checks_mail());
-            if !check_only {
+            // --toggle when Mailroom was not running just opens it.
+            let toggle = request.as_ref().is_some_and(|r| r.toggles());
+            if !check_only && !toggle {
                 launch::stash(request);
             }
             // --hidden (used at login) starts in the tray, if there is one,
@@ -2892,6 +2908,7 @@ pub fn run() {
             respond_invite,
             notify_mail,
             stage_file,
+            open_staged_file,
             save_event,
             remove_event,
             event_series,
@@ -2973,6 +2990,34 @@ fn draft_close(label: &str, tray_ready: bool) -> DraftClose {
 
 /// Ask the page to write open drafts, then optionally invoke a command.
 /// A command is invoked once, or after 12s if the save does not finish.
+/// The Omarchy bar widget's click. Hidden: show it, which Hyprland does on
+/// the workspace in front. Showing on the workspace in front: hide it, as
+/// closing it does. Showing on another workspace: go there.
+fn toggle_main(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        tray::show_main(app);
+        return;
+    }
+    let in_front = match omarchy::main_window_place() {
+        Some(place) if !place.in_front => {
+            if !omarchy::focus_window(&place.address) {
+                tray::show_main(app);
+            }
+            return;
+        }
+        Some(_) => true,
+        // Not Hyprland, or it could not be asked: go by focus instead.
+        None => window.is_focused().unwrap_or(false),
+    };
+    if in_front {
+        let _ = window.hide();
+        let _ = window.eval(flush_drafts_script(""));
+    } else {
+        tray::show_main(app);
+    }
+}
+
 fn flush_drafts_script(then_command: &str) -> String {
     let arm = !then_command.is_empty();
     let invoke = if arm {

@@ -973,9 +973,100 @@ pub fn migrate_from_nowtlook() {
     }
 }
 
+/// Where Hyprland shows Mailroom's main window.
+#[derive(Debug, PartialEq)]
+pub struct Place {
+    pub address: String,
+    /// On the workspace in front (the focused monitor's).
+    pub in_front: bool,
+}
+
+fn hyprctl_json(what: &str) -> Option<serde_json::Value> {
+    let out = Command::new("hyprctl").args([what, "-j"]).output().ok().filter(|out| out.status.success())?;
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// The main window in Hyprland, or None off Hyprland.
+pub fn main_window_place() -> Option<Place> {
+    let clients = hyprctl_json("clients")?;
+    let active = hyprctl_json("activeworkspace")?.get("id")?.as_i64()?;
+    pick_main_window(&clients, std::process::id() as i64, active)
+}
+
+/// The main window among Hyprland's clients: this process's window that
+/// opened as "Mailroom". The reading and compose windows open with the
+/// message's subject, so one called "Mailroom" as well only counts when the
+/// main window isn't found otherwise.
+fn pick_main_window(clients: &serde_json::Value, pid: i64, active: i64) -> Option<Place> {
+    let ours: Vec<&serde_json::Value> = clients
+        .as_array()?
+        .iter()
+        .filter(|c| c.get("pid").and_then(|p| p.as_i64()) == Some(pid))
+        .filter(|c| c.get("mapped").and_then(|m| m.as_bool()) != Some(false))
+        .filter(|c| c.get("initialTitle").and_then(|t| t.as_str()) == Some("Mailroom"))
+        .collect();
+    let main = ours
+        .iter()
+        .find(|c| c.get("title").and_then(|t| t.as_str()) == Some("Mailroom"))
+        .or(ours.first())?;
+    let address = main.get("address")?.as_str()?.to_string();
+    if !valid_address(&address) {
+        return None;
+    }
+    let workspace = main.get("workspace").and_then(|w| w.get("id")).and_then(|id| id.as_i64());
+    Some(Place { address, in_front: workspace == Some(active) })
+}
+
+fn valid_address(address: &str) -> bool {
+    address.len() > 2 && address.len() <= 18 && address.starts_with("0x") && address[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Focus a window, switching to its workspace. Hyprland with a Lua config
+/// takes `hl.dsp` calls; older configs the classic dispatcher. True if
+/// Hyprland took one.
+pub fn focus_window(address: &str) -> bool {
+    if !valid_address(address) {
+        return false;
+    }
+    let lua = format!("hl.dsp.focus({{ window = \"address:{address}\" }})");
+    let classic = format!("focuswindow address:{address}");
+    [lua, classic].iter().any(|call| {
+        Command::new("hyprctl")
+            .args(["dispatch", call.as_str()])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "ok")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_main_window_is_found_among_hyprlands_clients() {
+        let clients = serde_json::json!([
+            { "pid": 99, "address": "0xaaa", "initialTitle": "Mailroom", "title": "Mailroom", "mapped": true, "workspace": { "id": 2 } },
+            { "pid": 42, "address": "0xbbb", "initialTitle": "Re: Lease", "title": "Re: Lease", "mapped": true, "workspace": { "id": 3 } },
+            { "pid": 42, "address": "0xccc", "initialTitle": "Mailroom", "title": "Mailroom", "mapped": true, "workspace": { "id": 5 } }
+        ]);
+        assert_eq!(pick_main_window(&clients, 42, 4), Some(Place { address: "0xccc".into(), in_front: false }));
+        assert_eq!(pick_main_window(&clients, 42, 5), Some(Place { address: "0xccc".into(), in_front: true }));
+        // Another program's window called Mailroom never counts.
+        assert_eq!(pick_main_window(&clients, 7, 2), None);
+        // A message window that happens to be called Mailroom loses to the main one.
+        let both = serde_json::json!([
+            { "pid": 42, "address": "0xddd", "initialTitle": "Mailroom", "title": "Message", "mapped": true, "workspace": { "id": 1 } },
+            { "pid": 42, "address": "0xccc", "initialTitle": "Mailroom", "title": "Mailroom", "mapped": true, "workspace": { "id": 5 } }
+        ]);
+        assert_eq!(pick_main_window(&both, 42, 5).unwrap().address, "0xccc");
+        // An address that isn't one is never handed to hyprctl.
+        let odd = serde_json::json!([{ "pid": 42, "address": "0x1 })", "initialTitle": "Mailroom", "title": "Mailroom", "workspace": { "id": 5 } }]);
+        assert_eq!(pick_main_window(&odd, 42, 5), None);
+        assert!(!valid_address("0x"));
+        assert!(valid_address("0x561bd0e43090"));
+    }
 
     #[test]
     fn an_old_bindings_block_is_replaced_not_doubled() {
