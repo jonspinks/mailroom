@@ -834,19 +834,15 @@ fn plugin_manifest() -> Result<String, String> {
     serde_json::to_string_pretty(&manifest).map_err(|err| err.to_string())
 }
 
-/// Write the bar plugin into Omarchy's plugins folder and turn it on.
-pub fn add_bar_widget() -> Result<MailAppStatus, String> {
-    if !detected() {
-        return Err("This is not Omarchy.".into());
-    }
-    let dir = plugin_dir();
+/// This build's widget and manifest, in the plugin folder, and the widgets
+/// an earlier Mailroom wrote taken away (including the BarWidget.qml that
+/// once sat beside the manifest).
+fn write_widget_files(dir: &Path) -> Result<(), String> {
     let folder = widget_folder();
     fs::create_dir_all(dir.join(&folder)).map_err(|err| err.to_string())?;
     fs::write(dir.join(&folder).join("BarWidget.qml"), PLUGIN_WIDGET).map_err(|err| err.to_string())?;
     fs::write(dir.join("manifest.json"), plugin_manifest()?).map_err(|err| err.to_string())?;
-    // Widgets an earlier Mailroom wrote, including the BarWidget.qml that
-    // once sat beside the manifest.
-    for entry in fs::read_dir(&dir).map_err(|err| err.to_string())?.flatten() {
+    for entry in fs::read_dir(dir).map_err(|err| err.to_string())?.flatten() {
         let name = entry.file_name();
         if name == "manifest.json" || name == folder.as_str() {
             continue;
@@ -854,6 +850,38 @@ pub fn add_bar_widget() -> Result<MailAppStatus, String> {
         let path = entry.path();
         let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
     }
+    Ok(())
+}
+
+/// An installed widget an older Mailroom wrote, brought up to this build's.
+/// True if it was rewritten. Nothing happens when it isn't installed.
+fn refresh_widget_in(dir: &Path) -> bool {
+    let Ok(manifest) = fs::read_to_string(dir.join("manifest.json")) else { return false };
+    if !manifest.contains(PLUGIN_ID) {
+        return false;
+    }
+    let folder = widget_folder();
+    let current = manifest.contains(&format!("{folder}/BarWidget.qml"))
+        && fs::read_to_string(dir.join(&folder).join("BarWidget.qml")).is_ok_and(|text| text == PLUGIN_WIDGET);
+    !current && write_widget_files(dir).is_ok()
+}
+
+/// At start-up: an update reaches a bar widget that is already installed,
+/// which only Settings used to write. One that was never added, or was
+/// removed, stays away, and whether it is on stays as it was.
+pub fn refresh_bar_widget() {
+    if detected() && refresh_widget_in(&plugin_dir()) {
+        let _ = Command::new("omarchy-shell").args(["shell", "rescanPlugins"]).output();
+    }
+}
+
+/// Write the bar plugin into Omarchy's plugins folder and turn it on.
+pub fn add_bar_widget() -> Result<MailAppStatus, String> {
+    if !detected() {
+        return Err("This is not Omarchy.".into());
+    }
+    let dir = plugin_dir();
+    write_widget_files(&dir)?;
     write_bar_state(None)?;
     // The same checks and rescan `omarchy plugin add` does before enabling.
     if let Ok(out) = Command::new("omarchy-plugin-validate").arg(&dir).output() {
@@ -1043,6 +1071,26 @@ pub fn focus_window(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installed_bar_widget_is_brought_up_to_this_build() {
+        let base = std::env::temp_dir().join(format!("mailroom-widget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Not installed: nothing is written.
+        assert!(!refresh_widget_in(&base));
+        assert!(!base.exists());
+        // An older widget: rewritten, and the old folder goes.
+        fs::create_dir_all(base.join("wold")).unwrap();
+        fs::write(base.join("wold").join("BarWidget.qml"), "old").unwrap();
+        fs::write(base.join("manifest.json"), format!("{{\"id\": \"{PLUGIN_ID}\", \"entryPoints\": {{\"barWidget\": \"wold/BarWidget.qml\"}}}}")).unwrap();
+        assert!(refresh_widget_in(&base));
+        assert!(!base.join("wold").exists());
+        assert_eq!(fs::read_to_string(base.join(widget_folder()).join("BarWidget.qml")).unwrap(), PLUGIN_WIDGET);
+        assert!(fs::read_to_string(base.join("manifest.json")).unwrap().contains(&widget_folder()));
+        // Already this build's: left alone.
+        assert!(!refresh_widget_in(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn the_main_window_is_found_among_hyprlands_clients() {

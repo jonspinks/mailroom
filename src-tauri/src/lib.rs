@@ -2804,6 +2804,7 @@ pub fn run() {
             std::thread::spawn(|| {
                 omarchy::migrate_from_nowtlook();
                 omarchy::refresh_desktop_entry();
+                omarchy::refresh_bar_widget();
             });
             if let Err(err) = tray::install(app.handle()) {
                 eprintln!("mailroom: no tray icon ({err}); closing the window will quit");
