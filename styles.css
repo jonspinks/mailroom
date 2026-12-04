@@ -2678,6 +2678,8 @@
   }
   .format-bar .attach-btn, .format-bar .format-icon { display: grid; place-items: center; padding: 0; }
   .file .drop-file { border: 0; background: transparent; color: inherit; margin-left: 6px; padding: 0; }
+  .file .open-file { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+  .file .open-file:hover, .file .open-file:focus-visible { text-decoration: underline; }
   .file .attach-size { margin-left: 6px; font: inherit; font-size: var(--text-label); border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--panel); color: inherit; padding: 0 2px; }
   form:has(> .pic-size-float) { position: relative; }
   .pic-choice { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: min(6px, var(--r-max)); background: var(--panel); font-size: var(--text-ui); }

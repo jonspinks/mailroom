@@ -71,6 +71,7 @@
     "allow-respond-invite",
     "allow-notify-mail",
     "allow-stage-file",
+    "allow-open-staged-file",
     "allow-save-event",
     "allow-remove-event",
     "allow-event-series",

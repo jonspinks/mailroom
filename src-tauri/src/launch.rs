@@ -1,6 +1,7 @@
 //! What Mailroom was started with, beyond `--hidden`: a `mailto:` link (as
 //! the desktop's mail app), a `mailroom://message/<account>/<id>` link to one
-//! message, `--compose` for a new message, or `--check-mail`.
+//! message, `--compose` for a new message, `--check-mail`, or `--toggle`
+//! (the Omarchy bar widget's click: show, go to, or hide the window).
 //!
 //! A first launch keeps the request until the page asks for it. A second
 //! launch hands its arguments to the running Mailroom (single instance),
@@ -46,6 +47,10 @@ impl Request {
     pub fn checks_mail(&self) -> bool {
         self.kind == "check"
     }
+
+    pub fn toggles(&self) -> bool {
+        self.kind == "toggle"
+    }
 }
 
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
@@ -71,6 +76,9 @@ pub fn from_args(args: &[String]) -> Option<Request> {
         }
         if arg == "--check-mail" {
             return Some(Request { kind: "check".into(), ..Default::default() });
+        }
+        if arg == "--toggle" {
+            return Some(Request { kind: "toggle".into(), ..Default::default() });
         }
     }
     None
@@ -390,6 +398,8 @@ mod tests {
         assert_eq!(from_args(&args(&["mailroom", "--hidden"])), None);
         assert_eq!(from_args(&args(&["mailroom", "--compose"])).unwrap().kind, "compose");
         assert!(from_args(&args(&["mailroom", "--check-mail"])).unwrap().checks_mail());
+        assert!(from_args(&args(&["mailroom", "--toggle"])).unwrap().toggles());
+        assert!(!from_args(&args(&["mailroom", "--compose"])).unwrap().toggles());
         assert_eq!(from_args(&args(&["mailroom", "mailto:ada@example.com"])).unwrap().to, vec!["ada@example.com"]);
     }
 

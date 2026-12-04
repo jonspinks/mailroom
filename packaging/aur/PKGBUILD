@@ -1,6 +1,6 @@
 # Maintainer: Jon Spinks <jonspinks at users dot noreply dot github dot com>
 pkgname=mailroom
-pkgver=2.0.13
+pkgver=2.0.14
 pkgrel=1
 pkgdesc="Unified mail for Omarchy: Microsoft 365, Outlook.com and Gmail in one native window"
 arch=('x86_64' 'aarch64')

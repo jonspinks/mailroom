@@ -56,6 +56,7 @@ compares them with this list, and opens an issue for anything new.
 | Formatting, colour, highlight | ✅ 12pt Aptos by default, shown as it is sent; Outlook's ribbon order: undo, font, size, strikethrough, alignment, indents; none in an inline reply until Format text |
 | Links | ✅ Link on the ribbon or right-click a word: address and text to display, edit or remove; email addresses become mailto: |
 | Pictures inline or attached | ✅ Small, Medium, Large or Original |
+| Check a file before sending | ✅ click an attached file's name: PDFs and pictures open in the viewer, anything else in its app |
 | Signatures | ✅ per account; pasted Outlook signatures keep their look |
 | Templates (My Templates) | ✅ |
 | Editor (spelling) | ✅ Hunspell dictionaries, checked before send |
@@ -136,6 +137,6 @@ compares them with this list, and opens an issue for anything new.
 | Default mail app | ✅ mailto: links (Omarchy) |
 | Links to a message | ✅ mailroom://message/… opens one message, even after it was moved; it only opens, and marks nothing read (Omarchy) |
 | Follows the desktop theme | ✅ Omarchy colours, font and corners, live; optionally a proportional font in the message list |
-| Unread count in the bar | ✅ Omarchy bar widget |
+| Unread count in the bar | ✅ Omarchy bar widget; click opens, goes to or hides Mailroom |
 | Global shortcut | ✅ Super+Shift+E (Omarchy) |
 | Tray icon | ✅ |
