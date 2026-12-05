@@ -79,7 +79,7 @@ compares them with this list, and opens an issue for anything new.
 | Pin | ✅ (this computer) |
 | Snooze | ✅ Later today, Tomorrow, This weekend, Next week |
 | Follow-up reminders | ✅ only when nobody has answered |
-| Flags | ✅ (Gmail: star) |
+| Flags | ✅ with a due date (Today, Tomorrow, This week, Next week or any day), a note, and Mark complete; the row shows the due day, red when overdue; the open message shows the note (**M**: Outlook's own flag text; Gmail: star, with the date and note kept on this computer) |
 | Categories | **M** tick several in one menu (one save when it closes); New category… with a colour |
 | Rules | **M** create from a message, turn off, delete; select several to turn on or off or delete at once; find a rule by name, sender or words |
 | Forwarding warning | **M** a banner while a rule that is on forwards mail elsewhere; Review rule or Dismiss |

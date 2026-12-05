@@ -38,6 +38,14 @@ join Teams, Zoom, Google Meet or Webex from the reminder or the event itself.
 
 ![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/2-calendar.png)
 
+**New in 2.1.** Flags take a due date (Today, Tomorrow, This week, Next
+week or any day), a note that Outlook shows too, and Mark complete; rows say
+when each is due and turn red when it's late. Always alert me for chosen
+senders and subject words, with a sound, wherever a rule files the mail.
+Report phishing to Microsoft, tick several categories at once or make a new
+one, and select several rules to switch on, off or delete together. An
+expired sign-in now asks you to sign in again instead of showing an error.
+
 **New in 2.0.** A pass over the whole interface. Mail, Calendar and People
 are tabs at the top of the sidebar, and the reading pane gets the old icon
 column's width back. Settings > Appearance holds the theme, density,
