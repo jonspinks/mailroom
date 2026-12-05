@@ -2384,7 +2384,8 @@ test("categories, snooze and automatic replies", { fake: true }, async ({ p, cal
   await clear();
   await rightClick('.row[data-id="m1"]');
   await p.click('#row-menu [data-act="categorize"]'); await wait(300);
-  await p.click('#row-menu [data-cat="Jobs"]'); await wait(400);
+  await p.click('#row-menu [data-cat="Jobs"]'); await wait(200);
+  await p.keyboard.press("Escape"); await wait(400);
   same((await calls("set_categories")).map(a => a.categories), [["Jobs"]], "category set");
   await clear();
   await p.click('.row[data-id="m2"]'); await wait(300);
@@ -2449,6 +2450,81 @@ test("Report junk and Not junk: the server blocks or unblocks the sender, from t
   await clear();
   await p.click('[data-bulk="report-junk"]'); await wait(500);
   same((await calls("apply_mail")).filter(a => a.kind !== "read").map(a => [a.kind, [...a.messageIds].sort()]), [["junk", ["m1", "m3"]]], "selection: Report junk, both in one call");
+});
+
+test("Report phishing: asks first, reports and moves to Junk; not for Gmail (#176)", { fake: true, setup: () => {
+  window.__folders.push({ id: "f-junk", parentId: "", name: "Junk Email", key: "f-junk", unread: 0, total: 0, depth: 0 });
+} }, async ({ p, calls, clear, rightClick, boxOf }) => {
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); });
+  await p.click('.row[data-id="m1"]'); await wait(400);
+  await clear();
+  await p.click("#report-phish"); await wait(300);
+  expect((await p.$eval(".choose-dialog", e => e.textContent)).includes("can't be taken back"), "it asks first, and says a report is final");
+  await p.click('.choose-dialog [data-choose-dismiss], #choose-layer .backdrop'); await wait(300);
+  same((await calls("apply_mail")).filter(a => a.kind !== "read").length, 0, "Cancel sends nothing");
+  await p.click("#report-phish"); await wait(300);
+  await p.click('.choose-dialog [data-choose="yes"]'); await wait(500);
+  same((await calls("apply_mail")).filter(a => a.kind !== "read").map(a => [a.kind, a.messageIds, a.destination]), [["phish", ["m1"], "f-junk"]], "reported, and moved to Junk");
+  same(await boxOf("m1"), "f-junk", "the message is in Junk");
+  same(await p.$eval("#toast", t => t.firstChild.textContent), "Reported as phishing", "toast says so");
+  // Undo only moves it back: a report can't be withdrawn, and no sender was blocked.
+  await clear();
+  await p.click("#toast button"); await wait(500);
+  same((await calls("apply_mail")).filter(a => a.kind !== "read").map(a => a.kind), ["inbox"], "Undo is a plain move back: no Not junk, no unblock");
+  same(await boxOf("m1"), "inbox", "and the message is back");
+  // The row menu and the selection bar.
+  await rightClick('.row[data-id="m2"]');
+  expect((await p.$$eval("#row-menu button", b => b.map(x => x.textContent.trim()))).includes("Report phishing"), "row menu offers Report phishing");
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => { ["m2", "m3"].forEach(id => picked.add(conversations().find(c => c.messages.some(m => m.id === id)).id)); render(); }); await wait(300);
+  await clear();
+  await p.click('[data-bulk="report-phish"]'); await wait(300);
+  expect((await p.$eval(".choose-dialog h2", e => e.textContent)) === "Report 2 messages as phishing?", "one question for the selection");
+  await p.click('.choose-dialog [data-choose="yes"]'); await wait(500);
+  same((await calls("apply_mail")).filter(a => a.kind !== "read").map(a => [a.kind, [...a.messageIds].sort()]), [["phish", ["m2", "m3"]]], "selection: both in one call");
+  // A Gmail account has no phishing report.
+  same(await p.evaluate(() => { const m = messages.find(x => x.id === "m1"); const was = accounts[m.account].provider; accounts[m.account].provider = "google"; const can = canReportPhish(Object.assign({}, m, { box: "inbox" })); accounts[m.account].provider = was; return can; }), false, "not for Gmail");
+});
+
+test("Categorize: tick several, one save when the menu closes; add a new category (#176)", { fake: true }, async ({ p, calls, clear, rightClick }) => {
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); });
+  await clear();
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="categorize"]'); await wait(300);
+  await p.click('#row-menu [data-cat="Jobs"]'); await wait(150);
+  await p.click('#row-menu [data-cat="Urgent"]'); await wait(150);
+  same(await p.evaluate(() => [document.getElementById("row-menu").hidden, [...document.querySelectorAll("#row-menu [data-cat]")].map(b => b.getAttribute("aria-checked"))]), [false, ["true", "true"]], "the menu stays open with both ticked");
+  same((await calls("set_categories")).length, 0, "nothing sent yet");
+  await p.click('#row-menu [data-cat-done]'); await wait(400);
+  same((await calls("set_categories")).map(a => a.categories), [["Jobs", "Urgent"]], "one save with both");
+  same(await p.$eval("#toast", t => t.textContent), "Categories changed", "one toast");
+  // Ticking one off and on again sends nothing.
+  await clear();
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="categorize"]'); await wait(300);
+  await p.click('#row-menu [data-cat="Jobs"]'); await p.click('#row-menu [data-cat="Jobs"]'); await wait(100);
+  await p.mouse.click(5, 300); await wait(400);
+  same((await calls("set_categories")).length, 0, "no change, no call");
+  // New category: made on the server and put on the message.
+  await clear();
+  await rightClick('.row[data-id="m2"]');
+  await p.click('#row-menu [data-act="categorize"]'); await wait(300);
+  await p.click('#row-menu [data-cat-new]'); await wait(300);
+  same(await p.$eval("#category-dialog [name=cat-colour]:checked", e => e.value), "preset1", "a colour not yet in use is suggested");
+  await p.type("#name-dialog-input", "Suppliers");
+  await p.click('#category-dialog .cat-swatch input[value="preset7"]');
+  await p.click('#category-dialog button[type=submit]'); await wait(500);
+  same((await calls("create_category")).map(a => [a.name, a.color]), [["Suppliers", "preset7"]], "created with the chosen colour");
+  same((await calls("set_categories")).map(a => a.categories), [["Suppliers"]], "and put on the message");
+  // A name the server already has is refused, in words.
+  await p.evaluate(() => { window.__categoryTaken = "Clients"; });
+  await rightClick('.row[data-id="m2"]');
+  await p.click('#row-menu [data-act="categorize"]'); await wait(300);
+  expect(await p.$('#row-menu [data-cat="Suppliers"]'), "the new category is in the menu");
+  await p.click('#row-menu [data-cat-new]'); await wait(300);
+  await p.type("#name-dialog-input", "Clients");
+  await p.click('#category-dialog button[type=submit]'); await wait(400);
+  same(await p.$eval("#toast", t => t.textContent), "There is already a category called Clients.", "the refusal is a sentence");
 });
 
 test("rules: create from a message, list, turn off", { fake: true }, async ({ p, calls, clear, rightClick }) => {

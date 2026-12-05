@@ -5977,6 +5977,7 @@ function bulkPanelHtml() {
       ${where !== "archive" && where !== "trash" ? btn("archive", "Archive") : ""}
       ${btn("move", "Move to…")}${where !== "trash" ? btn("delete", "Delete") : ""}
       ${list.some(inJunk) ? btn("not-junk", "Not junk") : list.some(canReportJunk) ? btn("report-junk", "Report junk") : ""}
+      ${!list.some(inJunk) && list.some(canReportPhish) ? btn("report-phish", "Report phishing") : ""}
     </div>
     <button type="button" class="linkish" data-bulk="clear">Clear selection</button>
   </div>`;
@@ -6011,6 +6012,10 @@ function bulkAction(act) {
   if (act === "report-junk" || act === "not-junk") {
     if (act === "report-junk") reportJunk(list); else notJunk(list);
     return done();
+  }
+  if (act === "report-phish") {
+    reportPhish(list).then(sent => { if (sent) done(); });
+    return;
   }
   if (act === "move") {
     const accountsIn = new Set(list.map(m => m.account));
@@ -7170,26 +7175,48 @@ async function showCategoryMenu(x, y, targets) {
         const on = list.every(m => (m.categories || []).includes(c.name));
         return `<button type="button" role="menuitemcheckbox" data-cat="${esc(c.name)}" aria-checked="${on}"><span class="cat-dot" style="background:${CATEGORY_COLOURS[c.color] || "#8a8886"}"></span>${esc(c.name)}</button>`;
       }).join("")
-    : `<p class="menu-note">No categories yet. Add them in Outlook; they appear here.</p>`;
+    : `<p class="menu-note">No categories yet.</p>`;
+  menu.innerHTML += `<div class="menu-rule"></div><button type="button" role="menuitem" data-cat-new="1">New category…</button>${cats.length ? `<button type="button" role="menuitem" data-cat-done="1">Done</button>` : ""}`;
   menu.dataset.menu = "category";
   menu.dataset.id = "";
   menu.setAttribute("aria-label", "Categorize");
   placeMenu(menu, x, y);
 }
 
-async function toggleCategory(name) {
+// The Categorize menu stays open so several can be ticked (#176). The ticks
+// change the messages at once; the server hears once, when the menu closes.
+let categoryPending = null;
+
+function pickCategory(name, btn) {
   const list = categoryTargets;
   if (!list.length) return;
+  if (!categoryPending) categoryPending = { list, before: list.map(m => (m.categories || []).slice()) };
   const adding = !list.every(m => (m.categories || []).includes(name));
-  const before = list.map(m => (m.categories || []).slice());
   list.forEach(m => {
     const cats = (m.categories || []).filter(c => c !== name);
     if (adding) cats.push(name);
     m.categories = cats;
   });
+  if (btn) btn.setAttribute("aria-checked", String(adding));
+}
+
+async function flushCategoryPicks() {
+  const pending = categoryPending;
+  categoryPending = null;
+  if (!pending) return;
+  const { list, before } = pending;
+  const same = (a, b) => a.length === b.length && a.every(c => b.includes(c));
+  const changed = list.filter((m, i) => !same(m.categories || [], before[i]));
+  if (!changed.length) return;
   render();
+  const added = new Set();
+  const removed = new Set();
+  list.forEach((m, i) => {
+    (m.categories || []).forEach(c => { if (!before[i].includes(c)) added.add(c); });
+    before[i].forEach(c => { if (!(m.categories || []).includes(c)) removed.add(c); });
+  });
   const groups = new Map();
-  list.forEach(m => { if (!serverMessage(m)) return; const k = JSON.stringify(m.categories); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m.id); });
+  changed.forEach(m => { if (!serverMessage(m)) return; const k = JSON.stringify(m.categories || []); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m.id); });
   try {
     for (const [k, ids] of groups) {
       await tauriInvoke("set_categories", { email: accounts[list[0].account].email, messageIds: ids, categories: JSON.parse(k) });
@@ -7199,7 +7226,74 @@ async function toggleCategory(name) {
     render();
     return toast(String(err && err.message || err));
   }
-  toast((adding ? "Added " : "Removed ") + name);
+  const names = [...added, ...removed];
+  toast(names.length !== 1 ? "Categories changed" : (added.size ? "Added " : "Removed ") + names[0]);
+}
+
+// A new Outlook category, put straight on the messages the menu was for.
+async function newCategory(list) {
+  const targets = (list || []).filter(m => m && !m.pendingSend);
+  const accountId = targets[0] ? targets[0].account : account;
+  const acct = accounts[accountId];
+  if (!acct || isGoogleAccount(accountId)) return;
+  const taken = new Set((acct.categories || []).map(c => c.color));
+  const color = Object.keys(CATEGORY_COLOURS).slice(0, 11).find(key => !taken.has(key)) || "preset0";
+  const picked = await categoryDialog(color);
+  if (!picked) return;
+  if ((acct.categories || []).some(c => c.name.toLowerCase() === picked.name.toLowerCase())) {
+    if (targets.length) addCategories(targets, (acct.categories.find(c => c.name.toLowerCase() === picked.name.toLowerCase())).name);
+    return;
+  }
+  let made;
+  try {
+    made = await tauriInvoke("create_category", { email: acct.email, name: picked.name, color: picked.color });
+  } catch (err) {
+    return toast(String(err && err.message || err));
+  }
+  acct.categories = (acct.categories || []).concat({ name: made.name, color: made.color });
+  if (targets.length) await addCategories(targets, made.name);
+  else toast("Added the category " + made.name);
+}
+
+function categoryDialog(color) {
+  return new Promise(resolve => {
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    const swatches = Object.entries(CATEGORY_COLOURS).slice(0, 11).map(([key, hex]) =>
+      `<label class="cat-swatch" title="${esc(key)}"><input type="radio" name="cat-colour" value="${esc(key)}"${key === color ? " checked" : ""} aria-label="Colour ${esc(key.replace("preset", ""))}"><span style="background:${hex}"></span></label>`).join("");
+    layer.innerHTML = `
+      <div class="backdrop dim" data-choose-dismiss></div>
+      <form class="dialog choose-dialog name-dialog" id="category-dialog" role="dialog" aria-modal="true" aria-label="New category">
+        <h2>New category</h2>
+        <input id="name-dialog-input" autocomplete="off" spellcheck="false" aria-label="Name" placeholder="Name">
+        <div class="cat-swatches" role="radiogroup" aria-label="Colour">${swatches}</div>
+        <p class="dialog-note">Outlook shows it too.</p>
+        <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="submit">Add</button></div>
+      </form>`;
+    document.body.appendChild(layer);
+    const input = layer.querySelector("#name-dialog-input");
+    const done = (value) => {
+      document.removeEventListener("keydown", onKey, true);
+      layer.remove();
+      resolve(value);
+    };
+    function onKey(ev) {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      done(null);
+    }
+    document.addEventListener("keydown", onKey, true);
+    layer.querySelectorAll("[data-choose-dismiss]").forEach(el => { el.onclick = () => done(null); });
+    layer.querySelector("form").addEventListener("submit", ev => {
+      ev.preventDefault();
+      const name = input.value.trim();
+      if (!name) return input.focus();
+      const chosen = layer.querySelector("[name=cat-colour]:checked");
+      done({ name, color: chosen ? chosen.value : color });
+    });
+    input.focus();
+  });
 }
 
 async function addCategories(list, name) {
@@ -9554,6 +9648,33 @@ function reportJunk(targets) {
   return true;
 }
 
+// Report phishing (#176), Microsoft only (Gmail has no API for it): Microsoft
+// gets the report and the message goes to Junk. Asked first, because the
+// report can't be taken back; Undo only moves the message back.
+function canReportPhish(m) {
+  return canReportJunk(m) && !isGoogleAccount(m.account);
+}
+
+async function reportPhish(targets) {
+  const list = (targets || []).filter(canReportPhish);
+  if (!list.length) return false;
+  const one = list.length === 1;
+  const sure = await chooseDialog(
+    one ? "Report this message as phishing?" : "Report " + list.length + " messages as phishing?",
+    "Microsoft is told " + (one ? "it is" : "they are") + " a phishing attempt and " + (one ? "it moves" : "they move") + " to Junk. A report can't be taken back.",
+    [{ value: "yes", label: "Report phishing", danger: true }]
+  );
+  if (sure !== "yes") return false;
+  const byAccount = new Map();
+  list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
+  const from = new Map(list.map(m => [m, messageBox(m)]));
+  const pending = [];
+  byAccount.forEach((group, accountId) => pending.push(moveConversation({ messages: group }, junkKey(accountId), "phish")));
+  lastMove = { at: Date.now(), pending: Promise.all(pending), serverKind: "phish", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) };
+  toastMove(one ? "Reported as phishing" : "Reported " + list.length + " messages as phishing");
+  return true;
+}
+
 // Not junk: back to the Inbox, and the sender comes off the blocked list.
 function notJunk(targets) {
   const list = (targets || []).filter(m => serverMessage(m) && inJunk(m));
@@ -9977,7 +10098,7 @@ function moveConversation(conv, next, serverKind) {
       msg.previousBox = item.previousBox;
       msg.unread = item.unread;
     });
-  }, prior, kind === "move" || kind === "junk" ? { id: folder ? folder.id : (kind === "junk" ? "" : next), key: next } : null);
+  }, prior, kind === "move" || kind === "junk" || kind === "phish" ? { id: folder ? folder.id : (kind === "junk" || kind === "phish" ? "" : next), key: next } : null);
   if (!undoing) {
     lastMove = { at: Date.now(), pending, serverKind: kind, items: moving.map(message => ({ message, id: message.id, box: fromBox.get(message) || "inbox" })) };
   }
@@ -10252,6 +10373,7 @@ function renderReading() {
   const snoozeIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10.8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8.2 8.6h3.6l-3.6 4.2h3.6M4.4 3.6 2.8 5.2M15.6 3.6l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const sweepIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 2.8 9.4 9.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M7.2 9.2l4.4 2.6-1.9 4.6c-.2.4-.6.6-1 .4L4 14.2c-.4-.2-.5-.7-.2-1l3.4-4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 13.6l1.6-1.8M8.2 15.2l1-2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`;
   const moveIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.8 5.3c0-.6.4-1 1-1h3.6l1.5 1.6h7.3c.6 0 1 .4 1 1v8c0 .6-.4 1-1 1H3.8c-.6 0-1-.4-1-1V5.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M7.5 11h5M10.8 8.8 13 11l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const phishIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.2l7 12.6H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 8.2v3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="13.9" r=".9" fill="currentColor"/></svg>`;
   const junkIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 14.4l8.8-8.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
   const inboxIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11.2h14l-1.8 4.6H4.8L3 11.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 3.2v7M7.4 7.6L10 10.2l2.6-2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const printIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 7.2V3.2h8v4M6 13.6H4a1 1 0 0 1-1-1V8.2a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v4.4a1 1 0 0 1-1 1h-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 11.2h8v5.6H6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
@@ -10308,6 +10430,7 @@ function renderReading() {
           ${where !== "drafts" && where !== "outbox" && !isGoogleAccount(conv.latest.account) ? item("categorize", "Categorize", tagIcon) : ""}
           ${sweepSource(conv.messages.filter(m => messageBox(m) === where)) ? item("sweep", "Sweep…", sweepIcon) : ""}
           ${conv.messages.some(canReportJunk) ? item("report-junk", "Report junk", junkIcon) : ""}
+          ${conv.messages.some(canReportPhish) ? item("report-phish", "Report phishing", phishIcon) : ""}
           ${item("print", "Print (Ctrl+P)", printIcon)}`)}`;
   const subjectLine = conv.topic;
   const threadCount = shown.length;
@@ -10508,6 +10631,8 @@ function renderReading() {
   if (toInbox) toInbox.onclick = () => moveToInbox(conv.messages);
   const reportBtn = document.getElementById("report-junk");
   if (reportBtn) reportBtn.onclick = () => reportJunk(conv.messages);
+  const phishBtn = document.getElementById("report-phish");
+  if (phishBtn) phishBtn.onclick = () => reportPhish(conv.messages);
   const notJunkBtn = document.getElementById("not-junk");
   if (notJunkBtn) notJunkBtn.onclick = () => notJunk(conv.messages);
   const filesBtn = document.getElementById("thread-files");
@@ -11389,7 +11514,7 @@ function shiftFolderCount(accountId, key, totalDelta, unreadDelta) {
 }
 
 function applyMailShifts(prior, rawKind, destKey) {
-  const kind = rawKind === "junk" ? "move" : rawKind === "notjunk" ? "inbox" : rawKind;
+  const kind = rawKind === "junk" || rawKind === "phish" ? "move" : rawKind === "notjunk" ? "inbox" : rawKind;
   (prior || []).filter(item => item.live && accounts[item.account] && accounts[item.account].signedIn).forEach(item => {
     if (kind === "read" && item.unread) shiftFolderCount(item.account, item.box, 0, -1);
     if (kind === "unread" && !item.unread) shiftFolderCount(item.account, item.box, 0, 1);
@@ -11467,7 +11592,7 @@ function queueMailAction(kind, batch, destination, prior) {
 function queuedBox(entry) {
   const kind = entry.kind === "notjunk" ? "inbox" : entry.kind;
   if (kind === "archive" || kind === "trash" || kind === "inbox") return kind;
-  if (kind === "move" || kind === "junk") return entry.destination && entry.destination.key || "";
+  if (kind === "move" || kind === "junk" || kind === "phish") return entry.destination && entry.destination.key || "";
   return "";
 }
 
@@ -12347,6 +12472,8 @@ function renderOmarchySettings(body) {
 }
 
 function placeMenu(menu, x, y) {
+  // Another menu taking this one's place still sends the categories ticked.
+  if (categoryPending) flushCategoryPicks();
   menu.hidden = false;
   menu.style.left = x + "px";
   menu.style.top = y + "px";
@@ -12542,6 +12669,7 @@ function showRowMenu(x, y, id, child) {
   const junked = targets.some(m => serverMessage(m) && inJunk(m));
   const back = !junked && targets.some(canMoveToInbox);
   const reportable = !junked && targets.some(canReportJunk);
+  const phishable = !junked && targets.some(canReportPhish);
   const google = targets.some(m => isGoogleAccount(m.account));
   const invite = rowInvite(targets);
   const answered = invite && invite.liveInvite ? invite.liveInvite.response : "";
@@ -12568,7 +12696,8 @@ function showRowMenu(x, y, id, child) {
     <div class="menu-rule"></div>` : ""}${back ? `
     <button type="button" role="menuitem" data-act="to-inbox">Move to Inbox</button>` : ""}${junked ? `
     <button type="button" role="menuitem" data-act="not-junk">Not junk</button>` : ""}${reportable ? `
-    <button type="button" role="menuitem" data-act="report-junk">Report junk</button>` : ""}`;
+    <button type="button" role="menuitem" data-act="report-junk">Report junk</button>` : ""}${phishable ? `
+    <button type="button" role="menuitem" data-act="report-phish">Report phishing</button>` : ""}`;
   menu.dataset.id = id;
   menu.dataset.child = child ? "1" : "";
   menu.dataset.menu = "mail";
@@ -12607,6 +12736,7 @@ function showEventMenu(x, y, id, kind) {
 function hideRowMenu() {
   const menu = document.getElementById("row-menu");
   if (menu) menu.hidden = true;
+  if (categoryPending) flushCategoryPicks();
 }
 
 document.getElementById("row-menu").onclick = (ev) => {
@@ -12616,10 +12746,13 @@ document.getElementById("row-menu").onclick = (ev) => {
   const child = menu.dataset.child === "1";
   const menuKind = menu.dataset.menu;
   const eventKind = menu.dataset.kind;
+  // Ticking a category leaves the menu open for the next one.
+  if (menuKind === "category" && btn && btn.dataset.cat) return pickCategory(btn.dataset.cat, btn);
+  const forCategories = categoryTargets;
   hideRowMenu();
   if (!btn) return;
   if (menuKind === "category") {
-    if (btn.dataset.cat) toggleCategory(btn.dataset.cat);
+    if (btn.dataset.catNew) newCategory(forCategories);
     return;
   }
   if (menuKind === "media") {
@@ -12689,6 +12822,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   if (btn.dataset.act === "open-window") popOutMessage(id);
   else if (btn.dataset.act === "to-inbox") moveToInbox(rowTargets(id, child));
   else if (btn.dataset.act === "report-junk") reportJunk(rowTargets(id, child));
+  else if (btn.dataset.act === "report-phish") reportPhish(rowTargets(id, child));
   else if (btn.dataset.act === "not-junk") notJunk(rowTargets(id, child));
   else if (btn.dataset.act === "move") showMoveDialog(rowTargets(id, child));
   else if (btn.dataset.act === "snooze") snoozeMessages(rowTargets(id, child));
@@ -21969,7 +22103,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.17";
+const APP_VERSION = "2.0.18";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

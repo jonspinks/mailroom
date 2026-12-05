@@ -110,6 +110,7 @@ fn main() {
             "mark_folder_read",
             "empty_folder",
             "mail_categories",
+            "create_category",
             "set_categories",
             "mail_aliases",
             "list_search_folders",

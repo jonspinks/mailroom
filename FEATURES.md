@@ -74,12 +74,13 @@ compares them with this list, and opens an issue for anything new.
 |---|---|
 | Archive, delete, move | ✅ with Undo |
 | Report junk, Not junk | ✅ blocks or unblocks the sender (Gmail: Spam label), with Undo |
+| Report phishing | **M** asks first, reports to Microsoft and moves to Junk; Undo moves it back (the report stays) |
 | Multi-select | ✅ |
 | Pin | ✅ (this computer) |
 | Snooze | ✅ Later today, Tomorrow, This weekend, Next week |
 | Follow-up reminders | ✅ only when nobody has answered |
 | Flags | ✅ (Gmail: star) |
-| Categories | **M** |
+| Categories | **M** tick several in one menu (one save when it closes); New category… with a colour |
 | Rules | **M** create from a message, turn off, delete; select several to turn on or off or delete at once; find a rule by name, sender or words |
 | Forwarding warning | **M** a banner while a rule that is on forwards mail elsewhere; Review rule or Dismiss |
 | Automatic replies | **M** |
