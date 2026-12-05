@@ -6044,6 +6044,9 @@ let updateWaiting = null;
 // An update this copy started is still building.
 let updateRunning = false;
 
+// What scripts/mailroom-release says when it refuses a release.
+const UPDATE_REFUSED = /so it was not installed\.$|release-signers|names no key/;
+
 // Quietly look for a newer version; say so once per version.
 async function checkForUpdate(quiet) {
   if (!inDesktop() || sideWindow) return null;
@@ -6052,6 +6055,17 @@ async function checkForUpdate(quiet) {
     status = await tauriInvoke("check_update");
   } catch (err) {
     if (!quiet) throw err;
+    // A release the signature check refused (#96) is said once, even in the
+    // background: it can mean someone tampered with the repository.
+    const why = String(err && err.message || err);
+    if (UPDATE_REFUSED.test(why)) {
+      let told = "";
+      try { told = localStorage.getItem("mailroom-update-refused") || ""; } catch (e) {}
+      if (told !== why) {
+        toast(why, { label: "Open", run: () => showSettings("software") });
+        try { localStorage.setItem("mailroom-update-refused", why); } catch (e) {}
+      }
+    }
     return null;
   }
   updateWaiting = status && status.behind > 0 ? status : null;
@@ -22426,7 +22440,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.1";
+const APP_VERSION = "2.1.2";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

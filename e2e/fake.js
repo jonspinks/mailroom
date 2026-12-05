@@ -166,7 +166,8 @@
       { date: "2026-11-08", title: "rand 0.10; no build warnings", version: "", pr: 12 },
       { date: "2026-11-08", title: "Mailroom 1.0.0", version: "", pr: 0 }
     ],
-    check_update: () => window.__update || { current: "0.13.2", latest: "0.14.0", behind: 3, changes: ["Settings > Software", "Left-click the tray icon"], localChanges: false, repo: "/home/user/src/mailroom" },
+    // __updateFail: what scripts/mailroom-release said when it refused (#96).
+    check_update: () => window.__updateFail ? Promise.reject(window.__updateFail) : window.__update || { current: "0.13.2", latest: "0.14.0", behind: 3, changes: ["Settings > Software", "Left-click the tray icon"], localChanges: false, repo: "/home/user/src/mailroom" },
     run_update: () => !window.__updateDeclined, update_progress: () => window.__progress || { stage: "idle", detail: "", elapsed: 0, estimate: 0 }, update_log: () => window.__updateLog || "", restart_app: () => null,
     // __ruleFail: rule ids whose save or delete is refused.
     mail_rules: () => window.__rules || [],

@@ -45,14 +45,6 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// "version": "x.y.z" from a tauri.conf.json.
-pub fn version_in(conf: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(conf)
-        .ok()
-        .and_then(|v| v["version"].as_str().map(String::from))
-        .unwrap_or_default()
-}
-
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
@@ -67,10 +59,40 @@ pub struct UpdateStatus {
     pub repo: String,
 }
 
+/// The newest signed release this copy may move to, from
+/// scripts/mailroom-release (#96): Some((tag, version)), None when up to
+/// date, or the reason it refused (unsigned, another key, not a
+/// fast-forward). The updater runs the same script, so the two agree.
+fn signed_release(repo: &Path) -> Result<Option<(String, String)>, String> {
+    let out = Command::new(repo.join("scripts").join("mailroom-release"))
+        .arg("latest")
+        .current_dir(repo)
+        .env("MAILROOM_DIR", repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| "The release check could not be run.".to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(err.lines().last().unwrap_or("The release check failed.").trim().to_string());
+    }
+    Ok(release_line(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// "v2.1.2 2.1.2" → ("v2.1.2", "2.1.2"); anything else is no release.
+fn release_line(text: &str) -> Option<(String, String)> {
+    let mut parts = text.split_whitespace();
+    let (tag, version) = (parts.next()?, parts.next()?);
+    (parts.next().is_none() && tag.strip_prefix('v') == Some(version) && is_version(version)).then(|| (tag.to_string(), version.to_string()))
+}
+
 pub fn check(current: &str) -> Result<UpdateStatus, String> {
     let repo = repo_dir().ok_or_else(not_a_clone)?;
-    git(&repo, &["fetch", "--quiet", "origin"]).map_err(|e| format!("Could not reach GitHub: {e}"))?;
-    let upstream = git(&repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]).unwrap_or_else(|_| "origin/main".into());
+    let release = signed_release(&repo)?;
+    let upstream = match &release {
+        Some((tag, _)) => format!("{tag}^{{commit}}"),
+        None => "HEAD".to_string(),
+    };
     let behind: usize = git(&repo, &["rev-list", "--count", &format!("HEAD..{upstream}")])?.parse().unwrap_or(0);
     let changes = if behind > 0 {
         git(&repo, &["log", "--format=%s", "-n", "15", &format!("HEAD..{upstream}")])?
@@ -81,8 +103,10 @@ pub fn check(current: &str) -> Result<UpdateStatus, String> {
     } else {
         Vec::new()
     };
-    let latest = version_in(&git(&repo, &["show", &format!("{upstream}:src-tauri/tauri.conf.json")]).unwrap_or_default());
-    let local_changes = !git(&repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty();
+    let latest = release.map(|(_, version)| version).unwrap_or_default();
+    // The build rewrites Tauri's generated schemas, and the updater puts
+    // them back first, so they are not edits that would stop it.
+    let local_changes = !git(&repo, &["status", "--porcelain", "--untracked-files=no", "--", ".", ":!src-tauri/gen/schemas"])?.is_empty();
     Ok(UpdateStatus {
         current: current.to_string(),
         latest: if latest.is_empty() { current.to_string() } else { latest },
@@ -267,9 +291,12 @@ mod tests {
     }
 
     #[test]
-    fn version_comes_from_the_config() {
-        assert_eq!(super::version_in(r#"{ "productName": "Mailroom", "version": "0.14.0" }"#), "0.14.0");
-        assert_eq!(super::version_in("not json"), "");
+    fn a_release_line_is_a_tag_and_its_version() {
+        assert_eq!(super::release_line("v2.1.2 2.1.2\n"), Some(("v2.1.2".into(), "2.1.2".into())));
+        assert_eq!(super::release_line(""), None);
+        assert_eq!(super::release_line("v2.1.2 2.1.3"), None);
+        assert_eq!(super::release_line("v2.1 2.1"), None);
+        assert_eq!(super::release_line("v2.1.2 2.1.2 extra"), None);
     }
 
     #[test]

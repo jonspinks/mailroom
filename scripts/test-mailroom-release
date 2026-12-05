@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Tests for scripts/mailroom-release (#96), on throwaway repositories and keys.
+#   scripts/test-mailroom-release scripts/mailroom-release
+set -uo pipefail
+script="$(readlink -f "${1:?path to mailroom-release}")"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+cd "$work"
+export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name Test; git config --global user.email test@example.invalid
+git config --global init.defaultBranch main; git config --global advice.detachedHead false
+ssh-keygen -q -t ed25519 -N "" -C a -f keyA; ssh-keygen -q -t ed25519 -N "" -C b -f keyB
+signer() { echo "mailroom-release namespaces=\"git\" $(cut -d' ' -f1,2 "$work/$1.pub")"; }
+fails=0
+check() { local what="$1" want="$2" got="$3"; if [ "$got" = "$want" ]; then echo "ok    $what"; else echo "FAIL  $what: want [$want] got [$got]"; fails=$((fails+1)); fi; }
+
+git init -q --bare origin.git
+git clone -q origin.git dev 2>/dev/null; cd dev
+mkdir -p src-tauri scripts; cp "$script" scripts/mailroom-release
+setver() { printf '{\n  "version": "%s"\n}\n' "$1" > src-tauri/tauri.conf.json; }
+release() { # version key [extra-tag-args]
+  setver "$1"; git add -A; git commit -qm "Mailroom $1"
+  git -c gpg.format=ssh -c user.signingkey="$work/$2.pub" tag -s "v$1" -m "Mailroom $1"
+  git push -q origin main "v$1"
+}
+signer keyA > release-signers; release 1.0.0 keyA
+cd "$work"; git clone -q origin.git install
+run() { (cd "$work/install" && scripts/mailroom-release latest 2>&1); }
+advance() { (cd "$work/install" && git merge -q --ff-only "$1^{commit}"); }
+cd "$work/dev"
+
+check "up to date: nothing" "" "$(run)"
+release 1.0.1 keyA
+check "a newer tag signed with the pinned key" "v1.0.1 1.0.1" "$(run)"
+advance v1.0.1
+
+setver 1.0.2; git commit -qam "Mailroom 1.0.2"; git tag -a v1.0.2 -m "unsigned"; git push -q origin main v1.0.2
+check "an unsigned tag is refused" "Mailroom 1.0.2 is not signed with the Mailroom release key, so it was not installed." "$(run)"
+git tag -d -q v1.0.2 2>/dev/null || git tag -d v1.0.2 >/dev/null; git push -q origin :v1.0.2
+git tag v1.0.2; git push -q origin v1.0.2
+check "a lightweight tag is refused" "Mailroom 1.0.2 is not a signed release tag, so it was not installed." "$(run)"
+git tag -d v1.0.2 >/dev/null; git push -q origin :v1.0.2; (cd "$work/install" && git tag -d v1.0.2 >/dev/null)
+
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.2 -m "Mailroom 1.0.2"; git push -q origin v1.0.2
+check "a tag signed by another key is refused" "Mailroom 1.0.2 is not signed with the Mailroom release key, so it was not installed." "$(run)"
+git tag -d v1.0.2 >/dev/null; git push -q origin :v1.0.2
+
+# Someone who controls the repository swaps the key and signs with theirs.
+signer keyB > release-signers; setver 1.0.2; git commit -qam "swap key"
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.2 -m x; git push -q origin main v1.0.2
+check "a key swapped in the same release is not trusted" "Mailroom 1.0.2 is not signed with the Mailroom release key, so it was not installed." "$(run)"
+git tag -d v1.0.2 >/dev/null; git push -q origin :v1.0.2
+# The maintainer rotates the key properly: the old key signs the release that names the new one.
+git -c gpg.format=ssh -c user.signingkey="$work/keyA.pub" tag -s v1.0.2 -m "Mailroom 1.0.2"; git push -q origin v1.0.2
+check "a new key arrives in a release the old key signed" "v1.0.2 1.0.2" "$(run)"
+advance v1.0.2
+release 1.0.3 keyA
+check "after rotating, the old key is no longer trusted" "Mailroom 1.0.3 is not signed with the Mailroom release key, so it was not installed." "$(run)"
+git tag -d v1.0.3 >/dev/null; git push -q origin :v1.0.3
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.3 -m "Mailroom 1.0.3"; git push -q origin v1.0.3
+check "and the new one is" "v1.0.3 1.0.3" "$(run)"
+advance v1.0.3
+
+setver 1.0.9; git commit -qam "wrong version"
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.4 -m x; git push -q origin main v1.0.4
+check "a tag whose version doesn't match the build is refused" "The tag v1.0.4 does not hold Mailroom 1.0.4, so it was not installed." "$(run)"
+git tag -d v1.0.4 >/dev/null; git push -q origin :v1.0.4
+
+git checkout -q -b side v1.0.2; setver 1.0.5; git commit -qam side
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.5 -m x; git push -q origin v1.0.5
+check "a signed tag off to one side is refused" "Mailroom 1.0.5 does not follow on from this copy, so it was not installed." "$(run)"
+git checkout -q main; git tag -d v1.0.5 >/dev/null; git push -q origin :v1.0.5
+
+git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v0.9.0 "v1.0.0^{}" -m old; git push -q origin v0.9.0
+check "an older signed tag is never a downgrade" "" "$(run)"
+
+(cd "$work/install" && git rm -q release-signers && git commit -qm "no key")
+check "a copy without release-signers refuses" "This copy of Mailroom has no release-signers file, so no update can be checked." "$(run)"
+
+echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

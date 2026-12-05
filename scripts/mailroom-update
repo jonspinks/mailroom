@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Update Mailroom: pull, build the release version, and restart it.
+# Update Mailroom: move to the newest signed release, build it, and restart.
+# Only a release tag signed with the key in release-signers is installed
+# (scripts/mailroom-release, #96); anything else stops the update.
 #   mailroom-update            # the copy this script belongs to
 #   MAILROOM_DIR=... mailroom-update
 # Install with: ln -s <clone>/scripts/mailroom-update ~/.local/bin/
@@ -13,7 +15,15 @@ cd "$dir"
 
 echo "Fetching the new version…"
 before="$(git rev-parse --short HEAD)"
-git pull --ff-only --quiet
+# The build rewrites these (Tauri's generated schemas); a stale copy must not
+# stop the next update, as it did on 4 December 2026.
+git checkout --quiet -- src-tauri/gen/schemas 2>/dev/null || true
+release="$("$dir/scripts/mailroom-release" latest)"
+if [ -n "$release" ]; then
+  tag="${release%% *}"
+  echo "Mailroom ${release#* } is signed with the Mailroom release key."
+  git merge --ff-only --quiet "${tag}^{commit}"
+fi
 after="$(git rev-parse --short HEAD)"
 version="$(grep -m1 -o '"version": "[0-9.]*"' src-tauri/tauri.conf.json | grep -o '[0-9][0-9.]*' || true)"
 
