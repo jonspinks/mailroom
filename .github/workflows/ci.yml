@@ -3,10 +3,26 @@ name: CI
 # A branch push that also opens or updates a pull request would otherwise
 # run twice and mail a failure twice. Pull requests cover branches. Main
 # covers the merge.
+#
+# A change that only touches words or pictures no test reads (README and
+# other Markdown, the landing page, the screenshots and the script that
+# takes them) skips the build and tests. One code file in the change runs
+# everything. If these jobs ever become required checks, a skipped run
+# leaves them waiting: add a stub job of the same name first.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "screenshots/**"
+      - "e2e/screenshots.mjs"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "screenshots/**"
+      - "e2e/screenshots.mjs"
   workflow_dispatch:
 
 # Read the code, nothing more: the jobs only build and test.
