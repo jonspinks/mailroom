@@ -82,6 +82,7 @@
     "allow-empty-folder",
     "allow-mail-categories",
     "allow-create-category",
+    "allow-recent-mail",
     "allow-set-categories",
     "allow-mail-aliases",
     "allow-list-search-folders",

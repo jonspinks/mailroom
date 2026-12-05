@@ -1585,6 +1585,21 @@ async fn mail_categories(email: String) -> Result<Vec<mailbox::Category>, String
     .await
 }
 
+/// New mail in every folder since `since` (#174), for the alert list only:
+/// read, matched by the page, never stored.
+#[tauri::command]
+async fn recent_mail(email: String, since: String) -> Result<Vec<graph::MailSearchHit>, String> {
+    in_background(move || {
+        let email = email.trim().to_string();
+        if auth::is_google(&email) {
+            google::recent_mail(&email, &since)
+        } else {
+            graph::recent_mail(&email, &since)
+        }
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_category(email: String, name: String, color: String) -> Result<mailbox::Category, String> {
     in_background(move || {
@@ -1979,8 +1994,8 @@ async fn respond_invite(email: String, event_id: String, response: String, comme
 }
 
 #[tauri::command]
-async fn notify_mail(app: tauri::AppHandle, title: String, body: String, message_id: Option<String>) -> Result<(), String> {
-    in_background(move || notify::new_mail(app, &title, &body, message_id.as_deref().unwrap_or(""))).await
+async fn notify_mail(app: tauri::AppHandle, title: String, body: String, message_id: Option<String>, sound: Option<bool>) -> Result<(), String> {
+    in_background(move || notify::new_mail(app, &title, &body, message_id.as_deref().unwrap_or(""), sound.unwrap_or(false))).await
 }
 
 #[tauri::command]
@@ -2931,6 +2946,7 @@ pub fn run() {
             empty_folder,
             mail_categories,
             create_category,
+            recent_mail,
             set_categories,
             mail_aliases,
             list_search_folders,

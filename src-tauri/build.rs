@@ -111,6 +111,7 @@ fn main() {
             "empty_folder",
             "mail_categories",
             "create_category",
+            "recent_mail",
             "set_categories",
             "mail_aliases",
             "list_search_folders",
