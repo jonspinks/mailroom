@@ -6265,6 +6265,17 @@ function renderRules(body) {
     <label class="field"${signed.length > 1 ? "" : " hidden"}>Account
       <select id="rule-account">${signed.map(([id, a]) => `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(a.name)} · ${esc(a.email)}</option>`).join("")}</select>
     </label>
+    <div class="rule-tools" id="rule-tools" hidden>
+      <label class="check-row rule-all"><input type="checkbox" id="rule-all"> Select all</label>
+      <input type="search" id="rule-find" placeholder="Find a rule" aria-label="Find a rule" autocomplete="off" hidden>
+    </div>
+    <div class="rule-bulk" id="rule-bulk" role="toolbar" aria-label="Selected rules" hidden>
+      <span id="rule-count" aria-live="polite"></span>
+      <button type="button" class="ghost" data-rule-bulk="on">Turn on</button>
+      <button type="button" class="ghost" data-rule-bulk="off">Turn off</button>
+      <button type="button" class="ghost danger" data-rule-bulk="delete">Delete</button>
+      <button type="button" class="ghost" data-rule-bulk="clear">Clear</button>
+    </div>
     <div class="rule-list" id="rule-list"><p class="field-hint">Loading…</p></div>
     <form class="rule-form" id="rule-form">
       <h2>New rule</h2>
@@ -6283,18 +6294,124 @@ function renderRules(body) {
   const form = body.querySelector("#rule-form");
   const email = () => accounts[accountSelect.value].email;
   let current = [];
+  // Ticked rules, by id; the Find box narrows what Select all and the list show (#175).
+  const picked = new Set();
+  let bulkBusy = false;
+  const tools = body.querySelector("#rule-tools");
+  const findBox = body.querySelector("#rule-find");
+  const allBox = body.querySelector("#rule-all");
+  const bulkBar = body.querySelector("#rule-bulk");
+  const countNote = body.querySelector("#rule-count");
+  const shownRules = () => {
+    const q = findBox.value.trim().toLowerCase();
+    if (!q) return current;
+    return current.filter(r => (String(r.name || "") + "\n" + ruleSummary(r, accountSelect.value)).toLowerCase().includes(q));
+  };
+  const paintBulk = () => {
+    [...picked].forEach(id => { if (!current.some(r => r.id === id)) picked.delete(id); });
+    const shown = shownRules();
+    tools.hidden = current.length < 2;
+    findBox.hidden = current.length <= 5;
+    allBox.checked = shown.length > 0 && shown.every(r => picked.has(r.id));
+    allBox.indeterminate = !allBox.checked && shown.some(r => picked.has(r.id));
+    bulkBar.hidden = !picked.size;
+    if (!bulkBusy) countNote.textContent = picked.size === 1 ? "1 selected" : picked.size + " selected";
+    bulkBar.querySelectorAll("button").forEach(b => { b.disabled = bulkBusy; });
+  };
+  // One rule after another, so a failure names its rule and the rest still run.
+  const runBulk = async (rules, work, doing) => {
+    bulkBusy = true;
+    const failed = [];
+    const done = [];
+    for (let i = 0; i < rules.length; i++) {
+      countNote.textContent = doing + " " + (i + 1) + " of " + rules.length + "…";
+      paintBulk();
+      try { await work(rules[i]); done.push(rules[i]); } catch (err) { failed.push(rules[i]); }
+    }
+    bulkBusy = false;
+    noteForwardRules(accountSelect.value, current);
+    paintList();
+    return { done, failed };
+  };
+  const failNote = failed => failed.length ? " · " + failed.length + " failed: " + failed.map(r => r.name).join(", ") : "";
+  const rulesWord = n => n === 1 ? "1 rule" : n + " rules";
+  const setEnabled = async (rules, on) => {
+    const changing = rules.filter(r => !!r.enabled !== on);
+    const { done, failed } = await runBulk(changing, async rule => {
+      const next = Object.assign({}, rule, { enabled: on });
+      const saved = Object.assign({}, next, await tauriInvoke("save_rule", { email: email(), rule: next }));
+      const at = current.indexOf(rule);
+      if (at >= 0) current[at] = saved;
+    }, on ? "Turning on" : "Turning off");
+    return { done, failed, skipped: rules.length - changing.length };
+  };
+  const bulk = async (kind) => {
+    if (bulkBusy) return;
+    if (kind === "clear") { picked.clear(); return paintList(); }
+    const rules = current.filter(r => picked.has(r.id));
+    if (!rules.length) return;
+    if (kind === "delete") {
+      const sure = await chooseDialog("Delete " + rulesWord(rules.length) + "?", "Deleted rules can't be brought back.", [{ value: "yes", label: "Delete", danger: true }]);
+      if (sure !== "yes") return;
+      const { done, failed } = await runBulk(rules, async rule => {
+        await tauriInvoke("delete_rule", { email: email(), id: rule.id });
+        current = current.filter(r => r !== rule);
+        picked.delete(rule.id);
+      }, "Deleting");
+      paintList();
+      return toast("Deleted " + rulesWord(done.length) + failNote(failed));
+    }
+    const on = kind === "on";
+    const { done, failed, skipped } = await setEnabled(rules, on);
+    if (!done.length && !failed.length) return toast((skipped === 1 ? "That rule is" : "Those rules are") + " already " + (on ? "on." : "off."));
+    const ids = done.map(r => r.id);
+    toast("Turned " + (on ? "on " : "off ") + rulesWord(done.length) + failNote(failed), done.length ? {
+      label: "Undo",
+      run: async () => {
+        const back = await setEnabled(current.filter(r => ids.includes(r.id)), !on);
+        toast(back.failed.length ? "Could not undo " + rulesWord(back.failed.length) : "Undone");
+      }
+    } : null);
+  };
+  bulkBar.querySelectorAll("[data-rule-bulk]").forEach(btn => { btn.onclick = () => bulk(btn.dataset.ruleBulk); });
+  allBox.onchange = () => {
+    shownRules().forEach(r => { if (allBox.checked) picked.add(r.id); else picked.delete(r.id); });
+    paintList();
+  };
+  findBox.oninput = () => paintList();
+  list.onkeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !e.target.matches("input[type=text], input[type=search], textarea")) {
+      e.preventDefault();
+      shownRules().forEach(r => picked.add(r.id));
+      paintList();
+    }
+  };
   const paintFolders = () => {
     form.querySelector("[name=moveTo]").innerHTML = `<option value="">Do not move</option>` + ruleFolders(accountSelect.value).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
   };
   const paintList = () => {
-    list.innerHTML = current.length
-      ? current.map((r, i) => `<div class="rule-item"><label class="rule-on"><input type="checkbox" data-rule-on="${i}"${r.enabled ? " checked" : ""} aria-label="On"></label><div class="rule-text"><b>${esc(r.name)}</b><small>${esc(ruleSummary(r, accountSelect.value))}</small></div><button type="button" class="ghost" data-rule-delete="${i}">Delete</button></div>`).join("")
-      : `<p class="field-hint">No rules yet.</p>`;
+    const shown = shownRules();
+    list.innerHTML = !current.length
+      ? `<p class="field-hint">No rules yet.</p>`
+      : !shown.length
+      ? `<p class="field-hint">No rule matches “${esc(findBox.value.trim())}”.</p>`
+      : shown.map(r => { const i = current.indexOf(r); return `<div class="rule-item${picked.has(r.id) ? " picked" : ""}"><input type="checkbox" class="rule-pick" data-rule-pick="${i}"${picked.has(r.id) ? " checked" : ""} aria-label="Select ${esc(r.name)}"><div class="rule-text"><b>${esc(r.name)}</b><small>${esc(ruleSummary(r, accountSelect.value))}</small></div><label class="rule-on"><input type="checkbox" role="switch" data-rule-on="${i}"${r.enabled ? " checked" : ""} aria-label="${esc(r.name)} on"><span>${r.enabled ? "On" : "Off"}</span></label><button type="button" class="ghost" data-rule-delete="${i}">Delete</button></div>`; }).join("");
+    paintBulk();
+    list.querySelectorAll("[data-rule-pick]").forEach(box => {
+      box.onchange = () => {
+        const rule = current[Number(box.dataset.rulePick)];
+        if (box.checked) picked.add(rule.id); else picked.delete(rule.id);
+        box.closest(".rule-item").classList.toggle("picked", box.checked);
+        paintBulk();
+      };
+    });
     list.querySelectorAll("[data-rule-on]").forEach(box => {
+      const word = box.nextElementSibling;
       box.onchange = async () => {
         const rule = Object.assign({}, current[Number(box.dataset.ruleOn)], { enabled: box.checked });
+        word.textContent = box.checked ? "On" : "Off";
         try { current[Number(box.dataset.ruleOn)] = Object.assign({}, rule, await tauriInvoke("save_rule", { email: email(), rule })); noteForwardRules(accountSelect.value, current); toast(rule.enabled ? "Rule on" : "Rule off"); }
-        catch (err) { box.checked = !box.checked; toast(String(err && err.message || err)); }
+        catch (err) { box.checked = !box.checked; word.textContent = box.checked ? "On" : "Off"; toast(String(err && err.message || err)); }
       };
     });
     list.querySelectorAll("[data-rule-delete]").forEach(btn => {
@@ -6310,6 +6427,8 @@ function renderRules(body) {
   const load = async () => {
     paintFolders();
     list.innerHTML = `<p class="field-hint">Loading…</p>`;
+    picked.clear();
+    findBox.value = "";
     try { current = await tauriInvoke("mail_rules", { email: email() }); noteForwardRules(accountSelect.value, current); paintList(); }
     catch (err) { list.innerHTML = `<p class="form-error">${esc(String(err && err.message || err))}</p>`; }
   };
@@ -21850,7 +21969,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.16";
+const APP_VERSION = "2.0.17";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

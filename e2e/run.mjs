@@ -2466,6 +2466,57 @@ test("rules: create from a message, list, turn off", { fake: true }, async ({ p,
   same((await calls("save_rule")).map(a => a.rule.enabled), [false], "turned off");
 });
 
+test("rules: find, select several, turn off with Undo, delete with one confirm (#175)", { fake: true, setup: () => {
+  const rule = (id, name, from, enabled, forwardsTo) => ({ id, name, enabled, from: [from], subject: [], moveTo: "", markRead: true, delete: false, stop: true, other: false, forwardsTo: forwardsTo || [] });
+  window.__rules = [
+    rule("r1", "Rule 7", "accounts@supplier.example", true),
+    rule("r2", "Newsletters", "news@shop.example", true),
+    rule("r3", "Receipts", "accounts@bank.example", false),
+    rule("r4", "Forward invoices", "invoices@supplier.example", true, ["bookkeeper@elsewhere.example"]),
+    rule("r5", "Old project", "pm@old.example", true),
+    rule("r6", "Alerts", "alerts@monitor.example", true)
+  ];
+} }, async ({ p, calls, clear }) => {
+  // No meeting reminder toast in the middle of these toasts.
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); showSettings("rules"); }); await wait(600);
+  same(await p.evaluate(() => [document.getElementById("rule-tools").hidden, document.getElementById("rule-find").hidden, document.getElementById("rule-bulk").hidden]), [false, false, true], "Select all and Find shown, the bulk bar waits for a tick");
+  const names = () => p.$$eval("#rule-list .rule-text b", els => els.map(e => e.textContent));
+  await p.type("#rule-find", "accounts@"); await wait(200);
+  same(await names(), ["Rule 7", "Receipts"], "Find matches the sender in the summary, not just the name");
+  await p.click("#rule-all"); await wait(200);
+  same(await p.$eval("#rule-count", e => e.textContent), "2 selected", "Select all ticks only what Find shows");
+  await clear();
+  await p.click('[data-rule-bulk="off"]'); await wait(500);
+  same((await calls("save_rule")).map(a => [a.rule.id, a.rule.enabled]), [["r1", false]], "only the rule that was on is changed");
+  expect((await p.$eval("#toast", e => e.textContent)).startsWith("Turned off 1 rule"), "one toast");
+  await clear();
+  await p.click("#toast .toast-action"); await wait(500);
+  same((await calls("save_rule")).map(a => [a.rule.id, a.rule.enabled]), [["r1", true]], "Undo turns it back on");
+  await p.click('[data-rule-bulk="clear"]'); await wait(100);
+  await p.$eval("#rule-find", e => { e.value = ""; e.dispatchEvent(new Event("input")); }); await wait(200);
+  same((await names()).length, 6, "clearing Find shows every rule");
+  // The forwarding rule, turned off in bulk, takes the forwarding banner down.
+  const banner = () => p.evaluate(() => { const b = document.getElementById("forward-banner"); return b ? b.textContent : ""; });
+  expect((await banner()).includes("Forward invoices"), "a forwarding rule is on: the banner shows", await banner());
+  await p.click('[data-rule-pick="3"]'); await wait(100);
+  await p.click('[data-rule-bulk="off"]'); await wait(500);
+  same(await banner(), "", "turned off in bulk, the warning goes");
+  await p.click('[data-rule-bulk="clear"]'); await wait(100);
+  await p.click('[data-rule-pick="3"]'); await p.click('[data-rule-pick="4"]'); await p.click('[data-rule-pick="5"]'); await wait(100);
+  await p.evaluate(() => { window.__ruleFail = ["r5"]; });
+  await clear();
+  await p.click('[data-rule-bulk="delete"]'); await wait(300);
+  expect((await p.$eval(".dialog, #choose-dialog", e => e.textContent)).includes("Delete 3 rules?"), "one confirm for all three");
+  await p.evaluate(() => [...document.querySelectorAll(".dialog button")].find(b => b.textContent === "Delete").click()); await wait(600);
+  same((await calls("delete_rule")).map(a => a.id), ["r4", "r5", "r6"], "each deleted in turn, the rest still run after a failure");
+  same(await names(), ["Rule 7", "Newsletters", "Receipts", "Old project"], "the failed one stays");
+  same(await p.$eval("#toast", e => e.textContent), "Deleted 2 rules · 1 failed: Old project", "the toast names the failure");
+  same(await p.$eval("#rule-count", e => e.textContent), "1 selected", "the failed rule stays ticked");
+  await p.focus('[data-rule-pick="0"]');
+  await p.keyboard.down("Control"); await p.keyboard.press("a"); await p.keyboard.up("Control"); await wait(200);
+  same(await p.$eval("#rule-count", e => e.textContent), "4 selected", "Ctrl+A in the list selects every rule shown");
+});
+
 test("spelling: on by default, pick a language, turn it off", { fake: true }, async ({ p, calls, clear }) => {
   same((await calls("set_spelling")).map(a => a.enabled), [true], "turned on at start");
   await clear();
