@@ -382,6 +382,31 @@ pub fn messages_url(folder_id: &str, since: &str) -> Result<String, String> {
     Ok(url)
 }
 
+/// New mail since a moment, in every folder (#174). The Inbox sync never sees
+/// mail a rule moved elsewhere; the alert list still wants to hear of it.
+/// Only read, never stored. The newest 25 are plenty between two checks.
+pub const RECENT_PAGE: usize = 25;
+
+pub fn recent_mail_url(since: &str) -> Result<String, String> {
+    let since = since.trim();
+    if !valid_sync_stamp(since) {
+        return Err("Choose a time.".into());
+    }
+    let mut url = format!(
+        "https://graph.microsoft.com/v1.0/me/messages?$top={RECENT_PAGE}&$select={LIST_SELECT},parentFolderId&$orderby=receivedDateTime%20desc&$filter="
+    );
+    url.push_str(&path_segment(&format!("receivedDateTime gt {since}")));
+    Ok(url)
+}
+
+pub fn recent_mail(email: &str, since: &str) -> Result<Vec<MailSearchHit>, String> {
+    let url = recent_mail_url(since)?;
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    let value = graph_get(&client, &token, &url)?;
+    Ok(value["value"].as_array().into_iter().flatten().cloned().filter_map(hit_from).collect())
+}
+
 fn sync_stamp(since: &str) -> Result<Option<&str>, String> {
     let since = since.trim();
     if since.is_empty() {
@@ -3815,6 +3840,15 @@ mod tests {
         let phish = vec![mail_action_request("phish", "a").unwrap()];
         let reported = apply_each(&ids[..1], &phish, |_| Ok(serde_json::json!({ "id": "junk-a" })));
         assert_eq!(reported.moved, vec![MovedId { from: "a".into(), to: "junk-a".into() }]);
+    }
+
+    #[test]
+    fn recent_mail_asks_every_folder_since_the_mark() {
+        let url = recent_mail_url("2026-12-05T16:30:00Z").unwrap();
+        assert!(url.starts_with("https://graph.microsoft.com/v1.0/me/messages?$top=25&$select="), "{url}");
+        assert!(url.contains(",parentFolderId&$orderby=receivedDateTime%20desc&$filter=receivedDateTime%20gt%202026-12-05T16"), "{url}");
+        assert!(recent_mail_url("yesterday").is_err());
+        assert!(recent_mail_url("2026-12-05T16:30:00Z' or 1 eq 1").is_err());
     }
 
     #[test]

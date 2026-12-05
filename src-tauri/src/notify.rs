@@ -35,18 +35,51 @@ fn logo_path() -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-pub fn new_mail(app: AppHandle, title: &str, body: &str, message_id: &str) -> Result<(), String> {
+/// The freedesktop sound-theme name for new mail. libcanberra falls back
+/// from it to "message" in themes without it (the freedesktop theme).
+pub const MAIL_SOUND: &str = "message-new-email";
+const SOUND_FILE: &str = "/usr/share/sounds/freedesktop/stereo/message.oga";
+
+/// Plays the new-mail sound when the notification server can't (#174):
+/// Omarchy's shell lists no "sound" capability and ignores the hint.
+fn play_sound() {
+    let tries: [(&str, Vec<&str>); 2] = [
+        ("canberra-gtk-play", vec!["-i", MAIL_SOUND, "-d", "Mailroom"]),
+        ("pw-play", vec![SOUND_FILE]),
+    ];
+    std::thread::spawn(move || {
+        for (program, args) in tries {
+            if let Ok(status) = std::process::Command::new(program)
+                .args(&args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+            {
+                if status.success() {
+                    return;
+                }
+            }
+        }
+    });
+}
+
+pub fn new_mail(app: AppHandle, title: &str, body: &str, message_id: &str, sound: bool) -> Result<(), String> {
     let icon = logo_path().unwrap_or_else(|| crate::omarchy::APP_ID.into());
-    let handle = notify_rust::Notification::new()
-        .appname("Mailroom")
+    let mut note = notify_rust::Notification::new();
+    note.appname("Mailroom")
         .summary(&plain(title, 80))
         .body(&plain(body, 160))
         .icon(&icon)
         .hint(notify_rust::Hint::DesktopEntry(crate::omarchy::APP_ID.into()))
         .hint(notify_rust::Hint::Category("email.arrived".into()))
-        .action("default", "Open")
-        .show()
-        .map_err(|_| "Notifications are not available on this desktop.".to_string())?;
+        .action("default", "Open");
+    if sound {
+        note.hint(notify_rust::Hint::SoundName(MAIL_SOUND.into()));
+    }
+    let handle = note.show().map_err(|_| "Notifications are not available on this desktop.".to_string())?;
+    if sound && !notify_rust::get_capabilities().map(|caps| caps.iter().any(|c| c == "sound")).unwrap_or(false) {
+        play_sound();
+    }
     let message_id = message_id.to_string();
     std::thread::spawn(move || {
         handle.wait_for_action(|action| {

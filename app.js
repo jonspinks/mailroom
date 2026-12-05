@@ -12685,7 +12685,8 @@ function showRowMenu(x, y, id, child) {
     ${google ? "" : `<button type="button" role="menuitem" data-act="categorize">Categorize…</button>`}
     <button type="button" role="menuitem" data-act="snooze">Snooze…</button>${sweepSource(targets) ? `
     <button type="button" role="menuitem" data-act="sweep">Sweep…</button>` : ""}
-    ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${focusedInbox && !google && rowTargets(id, child).some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
+    ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messages.find(x => x.id === id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
+    <button type="button" role="menuitem" data-act="alert-sender">Always alert me for mail from ${esc(m.from || email)}</button>` : ""; })()}${focusedInbox && !google && rowTargets(id, child).some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
       const to = rowTargets(id, child).every(m => focusOf(m) === "other") ? "focused" : "other";
       const label = to === "other" ? "Other" : "Focused";
       return `
@@ -12828,6 +12829,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   else if (btn.dataset.act === "snooze") snoozeMessages(rowTargets(id, child));
   else if (btn.dataset.act === "sweep") sweep(sweepSource(rowTargets(id, child)));
   else if (btn.dataset.act === "rule") createRuleFrom(id);
+  else if (btn.dataset.act === "alert-sender") alertFromSender(id);
   else if (btn.dataset.act === "categorize") showCategoryMenu(Number(menu.dataset.x) || 200, Number(menu.dataset.y) || 200, rowTargets(id, child));
   else if (btn.dataset.act === "unread") markUnread(id);
   else markRead(id, !child);
@@ -16963,6 +16965,18 @@ function renderMailSettings(body) {
       <label class="check-row"><input type="checkbox" id="notify-new-mail"${notifyNewMail ? " checked" : ""}> Show a desktop notification for new mail in the Inbox</label>
       <p class="field-hint">Notifications appear only when the window is not in front.</p>
     </section>
+    <section class="notify-setting" id="alert-setting">
+      <h2>Always alert me for</h2>
+      <p class="field-hint">Mail from these senders, or with these words in the subject, always gets its own notification: in any folder, even one a rule moved it to; in Other; and even with the notification above off. Not Junk, Deleted, Sent or Drafts.</p>
+      <div class="alert-list" id="alert-list"></div>
+      <form class="alert-add" id="alert-add">
+        <select name="kind" aria-label="Kind"><option value="sender">From</option><option value="words">Subject has</option></select>
+        <input name="value" autocomplete="off" spellcheck="false" aria-label="Sender or words" placeholder="name@example.com, or @example.com">
+        <select name="account" aria-label="Account"${Object.keys(accounts).length > 1 ? "" : " hidden"}><option value="">All accounts</option>${Object.entries(accounts).map(([id, a]) => `<option value="${esc(id)}">${esc(a.name || a.email)}</option>`).join("")}</select>
+        <button class="ghost" type="submit">Add</button>
+      </form>
+      <p class="form-error" id="alert-error" hidden></p>
+    </section>
     <section class="sync-window">
       <h2>Sync</h2>
       <p class="field-hint">How much is kept on this computer. Search deeper still finds older mail on the server.</p>
@@ -17011,6 +17025,7 @@ function renderMailSettings(body) {
     if (inDesktop() && !sideWindow) armMailPolling();
     toast(pollLabel(pollMinutes));
   };
+  bindAlertSetting(body);
   const notifyBox = body.querySelector("#notify-new-mail");
   notifyBox.onchange = () => {
     notifyNewMail = notifyBox.checked;
@@ -22103,7 +22118,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.18";
+const APP_VERSION = "2.0.19";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -23780,6 +23795,164 @@ function notifiedMarks() {
 
 // Notify about unread Inbox mail newer than the last mail seen for this
 // account. The first look at an account only sets the mark.
+// ---- Always alert me (#174) ----
+// Senders (an address, or @domain) and subject words that always get their
+// own notification: outside the Inbox too, from Other, and with general
+// new-mail alerts off. Outlook does this with a rule's "Display a desktop
+// alert"; Graph rules can't, so Mailroom does it here, for Gmail as well.
+const ALERT_KEY = "mailroom-alert-list";
+const ALERT_SEEN_KEY = "mailroom-alert-seen";
+
+function alertValueError(kind, value) {
+  const v = String(value || "").trim();
+  if (!v) return kind === "sender" ? "Enter an address, or @ and a domain." : "Enter a word or two.";
+  if (v.length > 120) return "That is too long.";
+  if (kind === "sender" && !/^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/.test(v)) return "Enter an address, such as name@example.com, or @example.com for anyone there.";
+  return "";
+}
+
+function alertList() {
+  try {
+    const list = JSON.parse(localStorage.getItem(ALERT_KEY) || "[]");
+    return Array.isArray(list) ? list.filter(e => e && (e.kind === "sender" || e.kind === "words") && !alertValueError(e.kind, e.value)) : [];
+  } catch (e) { return []; }
+}
+
+function saveAlertList(list) {
+  try { localStorage.setItem(ALERT_KEY, JSON.stringify(list)); } catch (e) {}
+}
+
+function addAlert(entry) {
+  const list = alertList();
+  const value = String(entry.value || "").trim().toLowerCase();
+  const same = list.find(e => e.kind === entry.kind && e.value === value && (e.account || "") === (entry.account || ""));
+  if (same) return same;
+  const made = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: entry.kind, value, sound: !!entry.sound, open: !!entry.open, account: entry.account || "" };
+  saveAlertList(list.concat(made));
+  return made;
+}
+
+function alertFor(m, accountId) {
+  const email = String(m.email || m.fromEmail || "").toLowerCase();
+  const subject = String(m.subject || "").toLowerCase();
+  return alertList().find(e => {
+    if (e.account && e.account !== accountId) return false;
+    if (e.kind === "sender") return e.value.startsWith("@") ? email.endsWith(e.value) : email === e.value;
+    const words = e.value.split(/\s+/).filter(Boolean);
+    return words.length > 0 && words.every(w => subject.includes(w));
+  }) || null;
+}
+
+function alertWanted(entry) {
+  return entry.open || document.hidden || !document.hasFocus();
+}
+
+function sendAlert(title, body, messageId, entry) {
+  const call = tauriInvoke("notify_mail", { title, body, messageId, sound: !!entry.sound });
+  if (call && call.catch) call.catch(() => {});
+}
+
+function isoSeconds(ms) {
+  return new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+// Mail a rule moved out of the Inbox never reaches the Inbox sync, so with an
+// alert list each check also asks for new mail in every folder since the last.
+async function checkAlertFolders(accountId) {
+  const acct = accounts[accountId];
+  if (!acct || !acct.email || !acct.signedIn || !accountInProfile(accountId)) return;
+  if (!alertList().some(e => !e.account || e.account === accountId)) return;
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(ALERT_SEEN_KEY) || "{}") || {}; } catch (e) {}
+  const state = seen[accountId] && typeof seen[accountId] === "object" ? seen[accountId] : null;
+  const now = Date.now();
+  const keep = (mark, ids) => {
+    seen[accountId] = { mark, ids: ids.slice(-50) };
+    try { localStorage.setItem(ALERT_SEEN_KEY, JSON.stringify(seen)); } catch (e) {}
+  };
+  // The first check only sets the mark; mail from while Mailroom was closed
+  // is not news, so the window never reaches back past two check intervals.
+  if (!state || !state.mark) return keep(isoSeconds(now), []);
+  const floor = now - Math.max(pollMinutes || 30, 5) * 2 * 60 * 1000;
+  const since = Date.parse(state.mark) > floor ? state.mark : isoSeconds(floor);
+  let hits;
+  try { hits = await tauriInvoke("recent_mail", { email: acct.email, since }); } catch (e) { return; }
+  if (!Array.isArray(hits)) return;
+  const own = ownAddresses();
+  const ids = Array.isArray(state.ids) ? state.ids.slice() : [];
+  let mark = since;
+  hits.slice().reverse().forEach(hit => {
+    if (!hit || typeof hit.id !== "string" || ids.includes(hit.id)) return;
+    ids.push(hit.id);
+    const received = String(hit.received || "");
+    if (Date.parse(received) > Date.parse(mark)) mark = isoSeconds(Date.parse(received));
+    if (!hit.unread || own.has(String(hit.fromEmail || "").toLowerCase())) return;
+    const folder = (acct.liveFolders || []).find(f => f.id === hit.parentFolderId);
+    const kind = folder ? folderKind(folder.key, accountId) : "";
+    // The Inbox has its own alerts (noteNewMail); these never alert.
+    if (folder && (folder.key === "inbox" || ["junk", "trash", "drafts", "sent", "outbox"].includes(kind) || ["trash", "drafts", "sent", "outbox"].includes(folder.key))) return;
+    const entry = alertFor(hit, accountId);
+    if (!entry || !alertWanted(entry)) return;
+    const where = folder ? " · " + folder.name : "";
+    sendAlert((hit.fromName || hit.fromEmail || "New mail") + where, (hit.subject || "(No subject)") + (hit.preview ? " — " + hit.preview : ""), "link:" + JSON.stringify([acct.email, hit.id]), entry);
+  });
+  keep(mark, ids);
+}
+
+function alertLabel(e) {
+  return (e.kind === "sender" ? (e.value.startsWith("@") ? "Anyone at " + e.value.slice(1) : "From " + e.value) : "Subject has “" + e.value + "”")
+    + (e.account && accounts[e.account] ? " · " + (accounts[e.account].name || accounts[e.account].email) : "");
+}
+
+function bindAlertSetting(body) {
+  const listEl = body.querySelector("#alert-list");
+  const form = body.querySelector("#alert-add");
+  if (!listEl || !form) return;
+  const note = body.querySelector("#alert-error");
+  const kindSel = form.querySelector("[name=kind]");
+  const input = form.querySelector("[name=value]");
+  kindSel.onchange = () => { input.placeholder = kindSel.value === "sender" ? "name@example.com, or @example.com" : "Words, all of them"; };
+  const paint = () => {
+    const list = alertList();
+    listEl.innerHTML = list.length ? list.map(e => `<div class="alert-item" data-alert="${esc(e.id)}">
+        <span class="alert-what">${esc(alertLabel(e))}</span>
+        <label class="check-row"><input type="checkbox" data-alert-sound${e.sound ? " checked" : ""}> Sound</label>
+        <label class="check-row"><input type="checkbox" data-alert-open${e.open ? " checked" : ""}> Even when Mailroom is open</label>
+        <button type="button" class="ghost" data-alert-remove aria-label="Remove ${esc(alertLabel(e))}">Remove</button>
+      </div>`).join("") : `<p class="field-hint">Nothing yet. Right-click a message for “Always alert me for mail from…”.</p>`;
+    listEl.querySelectorAll("[data-alert]").forEach(row => {
+      const id = row.dataset.alert;
+      const change = (fn) => { saveAlertList(alertList().map(e => e.id === id ? fn(Object.assign({}, e)) : e)); };
+      row.querySelector("[data-alert-sound]").onchange = (ev) => change(e => { e.sound = ev.target.checked; return e; });
+      row.querySelector("[data-alert-open]").onchange = (ev) => change(e => { e.open = ev.target.checked; return e; });
+      row.querySelector("[data-alert-remove]").onclick = () => { saveAlertList(alertList().filter(e => e.id !== id)); paint(); };
+    });
+  };
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const kind = kindSel.value === "words" ? "words" : "sender";
+    const problem = alertValueError(kind, input.value);
+    note.hidden = !problem;
+    note.textContent = problem;
+    if (problem) return input.focus();
+    addAlert({ kind, value: input.value, account: form.querySelector("[name=account]").value, sound: false, open: false });
+    input.value = "";
+    paint();
+  };
+  paint();
+}
+
+// From the row menu: one click, with Undo.
+function alertFromSender(id) {
+  const msg = messages.find(m => m.id === id);
+  const email = msg && String(msg.email || "").trim().toLowerCase();
+  if (!email || alertValueError("sender", email)) return toast("That message has no sender address.");
+  const before = alertList();
+  const made = addAlert({ kind: "sender", value: email });
+  if (before.some(e => e.id === made.id)) return toast("Mail from " + email + " already alerts you.");
+  toast("Mail from " + email + " will always alert you", { label: "Undo", run: () => saveAlertList(alertList().filter(e => e.id !== made.id)) });
+}
+
 function noteNewMail(accountId) {
   const own = ownAddresses();
   const inbox = messages.filter(m => m.live && m.account === accountId && messageBox(m) === "inbox" && m.received);
@@ -23790,9 +23963,19 @@ function noteNewMail(accountId) {
   marks[accountId] = newest;
   try { localStorage.setItem("mailroom-notified", JSON.stringify(marks)); } catch (e) {}
   if (!mark || !accountInProfile(accountId)) return;
-  const fresh = inbox
-    .filter(m => m.unread && m.received > mark && !own.has(String(m.email || "").toLowerCase()) && (!focusedInbox || focusOf(m) === "focused"))
+  const arrived = inbox
+    .filter(m => m.unread && m.received > mark && !own.has(String(m.email || "").toLowerCase()))
     .sort((a, b) => (a.received < b.received ? 1 : -1));
+  // The alert list first (#174): each match its own notification, never
+  // folded into a burst, from Other too, and whatever the setting below says.
+  const alerted = new Set();
+  arrived.forEach(m => {
+    const entry = alertFor(m, accountId);
+    if (!entry) return;
+    alerted.add(m);
+    if (alertWanted(entry)) sendAlert(m.from || m.email || "New mail", m.subject + (m.preview ? " — " + m.preview : ""), m.id, entry);
+  });
+  const fresh = arrived.filter(m => !alerted.has(m) && (!focusedInbox || focusOf(m) === "focused"));
   if (!fresh.length || !notifyNewMail || (!document.hidden && document.hasFocus())) return;
   const shown = fresh.length > 3 ? [] : fresh;
   shown.forEach(m => {
@@ -23823,6 +24006,13 @@ function burstSenders(fresh) {
 
 // A click on a notification opens the message, or the meeting.
 function openFromNotification(id) {
+  // An alert for mail in another folder (#174): [address, message id].
+  if (String(id).startsWith("link:")) {
+    let pair = null;
+    try { pair = JSON.parse(String(id).slice(5)); } catch (e) {}
+    if (Array.isArray(pair) && pair.length === 2) openFromLink(String(pair[0]), String(pair[1]));
+    return;
+  }
   if (String(id).startsWith("event:")) {
     const ev = events.find(e => e.id === String(id).slice(6)) || allday.find(e => e.id === String(id).slice(6));
     if (!ev) return setView("calendar");
@@ -23879,6 +24069,7 @@ async function pollMail() {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
         noteNewMail(id);
+        await checkAlertFolders(id);
       } catch (err) {
         // A failed check waits for the next one. A dropped connection is
         // tried again shortly. Sign-in problems show in the banner.

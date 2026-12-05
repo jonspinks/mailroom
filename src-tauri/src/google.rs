@@ -1316,6 +1316,29 @@ pub fn search_mail(email: &str, folder_id: &str, query: &str, from: &str, to: &s
     Ok(MailSearchPage { messages, next_link: if next.is_empty() { String::new() } else { format!("{PAGE}{next}") } })
 }
 
+/// Mail that arrived since a moment outside the Inbox (#174): what a filter
+/// labelled and skipped the Inbox with. Sent, drafts, spam and trash never
+/// alert. `since` is UTC, as "2026-12-05T16:30:00Z".
+pub fn recent_query(since: &str) -> Result<String, String> {
+    let s = since.trim().as_bytes();
+    let num = |from: usize, to: usize| -> Option<i64> { std::str::from_utf8(s.get(from..to)?).ok()?.parse().ok() };
+    let shape = s.len() >= 20 && s[4] == b'-' && s[7] == b'-' && s[10] == b'T' && s[13] == b':' && s[16] == b':' && s.ends_with(b"Z");
+    let parts = shape.then(|| Some((num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?))).flatten();
+    let Some((year, month, day, hour, minute, second)) = parts.filter(|p| (1..=12).contains(&p.1) && (1..=31).contains(&p.2) && p.3 < 24 && p.4 < 60 && p.5 < 61) else {
+        return Err("Choose a time.".into());
+    };
+    let epoch = days_from_civil(year, month as u32, day as u32) * 86400 + hour * 3600 + minute * 60 + second;
+    Ok(format!("after:{epoch} -in:inbox -in:sent -in:drafts -in:spam -in:trash -in:chats"))
+}
+
+pub fn recent_mail(email: &str, since: &str) -> Result<Vec<MailSearchHit>, String> {
+    let q = recent_query(since)?;
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    let (ids, _) = list_ids(&client, &token, "", &q, graph::RECENT_PAGE, "")?;
+    hits(parallel(&ids, |id| fetch_listed(&client, &token, id)))
+}
+
 /// Every message in a Gmail thread, from any folder.
 pub fn conversation_mail(email: &str, thread_id: &str) -> Result<MailSearchPage, String> {
     let id = thread_id.trim();
@@ -2256,6 +2279,17 @@ pub fn discard_draft(email: &str, draft_id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_mail_skips_the_inbox_and_what_never_alerts() {
+        assert_eq!(
+            recent_query("2026-12-05T16:30:00Z").unwrap(),
+            "after:1796488200 -in:inbox -in:sent -in:drafts -in:spam -in:trash -in:chats"
+        );
+        assert_eq!(recent_query("1970-01-01T00:00:00.000Z").unwrap().split(' ').next(), Some("after:0"));
+        assert!(recent_query("2026-13-05T16:30:00Z").is_err());
+        assert!(recent_query("soon").is_err());
+    }
 
     #[test]
     fn labels_nest_by_name_and_only_user_labels_change() {

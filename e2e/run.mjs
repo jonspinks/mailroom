@@ -1757,6 +1757,90 @@ test("a burst of new mail is one notification naming the account; a click opens 
   same(await p.evaluate(() => [view, account, box]), ["mail", acct, "inbox"], "a click opens that Inbox");
 });
 
+test("Always alert me: a listed sender gets its own alert, inside a burst, from Other, with alerts off (#174)", { fake: true }, async ({ p, calls, clear }) => {
+  await clear();
+  await p.evaluate(() => {
+    localStorage.setItem("mailroom-alert-list", JSON.stringify([
+      { id: "a1", kind: "sender", value: "boss@timberworks.example", sound: true, open: false, account: "" },
+      { id: "a2", kind: "words", value: "server down", sound: false, open: true, account: "" }
+    ]));
+    notifyNewMail = false;
+    const now = Date.now();
+    const mail = (id, name, email, subject, i) => window.__inbox.push({ id, thread: "conv-" + id, subject, fromName: name, fromEmail: email, received: new Date(now - i * 1000).toISOString().replace(/\.\d+Z$/, "Z"), preview: "x", bodyHtml: "<p>x</p>", unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [] });
+    ["Eve", "Finn", "Gus", "Hal"].forEach((name, i) => mail("b-" + i, name, name.toLowerCase() + "@example.org", "Note " + i, i + 2));
+    mail("boss-1", "The Boss", "Boss@Timberworks.example", "Quick one", 0);
+    document.hasFocus = () => false;
+  });
+  await p.evaluate(() => pollMail()); await wait(400);
+  same((await calls("notify_mail")).map(n => [n.title, n.messageId, n.sound]), [["The Boss", "boss-1", true]], "only the listed sender, with sound, though general alerts are off and it came in a burst");
+  // Words in the subject, while Mailroom is in front: only an entry that says "even when open".
+  await clear();
+  await p.evaluate(() => {
+    notifyNewMail = true;
+    document.hasFocus = () => true;
+    const now = new Date(Date.now() + 5000).toISOString().replace(/\.\d+Z$/, "Z");
+    window.__inbox.push({ id: "down-1", thread: "conv-down-1", subject: "Server is DOWN again", fromName: "Monitor", fromEmail: "alerts@monitor.example", received: now, preview: "", bodyHtml: "", unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [] });
+    window.__inbox.push({ id: "boss-2", thread: "conv-boss-2", subject: "Another", fromName: "The Boss", fromEmail: "boss@timberworks.example", received: now, preview: "", bodyHtml: "", unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [] });
+  });
+  await p.evaluate(() => pollMail()); await wait(400);
+  same((await calls("notify_mail")).map(n => n.messageId), ["down-1"], "subject words match in any case; the sender entry waits for the window to be in the background");
+});
+
+test("Always alert me: mail a rule moved to another folder alerts once, and a click opens it there (#174)", { fake: true }, async ({ p, calls, clear }) => {
+  const acct = await p.evaluate(() => Object.keys(accounts)[0]);
+  await p.evaluate(() => {
+    localStorage.setItem("mailroom-alert-list", JSON.stringify([{ id: "a1", kind: "sender", value: "@supplier.example", sound: false, open: true, account: "" }]));
+    localStorage.removeItem("mailroom-alert-seen");
+  });
+  await clear();
+  await p.evaluate(() => pollMail()); await wait(300);
+  same((await calls("recent_mail")).length, 0, "the first check only sets the mark");
+  const mark = await p.evaluate(a => JSON.parse(localStorage.getItem("mailroom-alert-seen"))[a].mark, acct);
+  expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(mark), "a UTC mark in seconds", mark);
+  await p.evaluate(() => {
+    const later = new Date(Date.now() + 60000).toISOString().replace(/\.\d+Z$/, "Z");
+    const hit = (id, email, folder, unread) => ({ id, thread: "t-" + id, subject: "Invoice " + id, fromName: "Accounts", fromEmail: email, received: later, preview: "Due", bodyHtml: "", unread, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [], parentFolderId: folder });
+    window.__recent = [hit("r1", "accounts@supplier.example", "f-jobs", true), hit("r2", "accounts@supplier.example", "f-jobs", false), hit("r3", "someone@else.example", "f-jobs", true)];
+  });
+  await clear();
+  await p.evaluate(() => pollMail()); await wait(400);
+  const asked = await calls("recent_mail");
+  same(asked.map(a => a.since), [mark], "asked for mail since the mark");
+  const sent = await calls("notify_mail");
+  same(sent.map(n => [n.title, n.body]), [["Accounts · Jobs", "Invoice r1 — Due"]], "only the unread match, naming its folder");
+  await clear();
+  await p.evaluate(() => pollMail()); await wait(400);
+  same((await calls("notify_mail")).length, 0, "the same message never alerts twice");
+  // The click opens it where it is.
+  await p.evaluate(() => { window.__server = { r1: window.__recent[0] }; setView("calendar"); });
+  await p.evaluate(id => openFromNotification(id), sent[0].messageId); await wait(600);
+  same(await p.evaluate(() => [view, box, selected]), ["mail", "f-jobs", "r1"], "a click opens the message in its folder");
+});
+
+test("Always alert me: Settings add and remove, and the row menu adds a sender with Undo (#174)", { fake: true }, async ({ p, rightClick }) => {
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); localStorage.removeItem("mailroom-alert-list"); showSettings("mail"); }); await wait(500);
+  await p.type("#alert-add [name=value]", "not an address");
+  await p.click("#alert-add button[type=submit]"); await wait(100);
+  expect(!(await p.$eval("#alert-error", e => e.hidden)), "a bad address is refused in words");
+  await p.$eval("#alert-add [name=value]", e => { e.value = ""; });
+  await p.type("#alert-add [name=value]", "@Supplier.example");
+  await p.click("#alert-add button[type=submit]"); await wait(100);
+  await p.select("#alert-add [name=kind]", "words");
+  await p.type("#alert-add [name=value]", "payment failed");
+  await p.click("#alert-add button[type=submit]"); await wait(100);
+  same(await p.$$eval("#alert-list .alert-what", e => e.map(x => x.textContent)), ["Anyone at supplier.example", "Subject has “payment failed”"], "both listed, the address in lower case");
+  await p.click("#alert-list [data-alert-sound]"); await wait(100);
+  same(await p.evaluate(() => alertList().map(e => e.sound)), [true, false], "Sound is kept per entry");
+  await p.click('#alert-list [data-alert-remove]'); await wait(100);
+  same(await p.evaluate(() => alertList().map(e => e.value)), ["payment failed"], "Remove");
+  await p.evaluate(() => setView("mail")); await wait(300);
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="alert-sender"]'); await wait(200);
+  same(await p.evaluate(() => alertList().map(e => [e.kind, e.value])), [["words", "payment failed"], ["sender", "ada@example.org"]], "the row menu adds the sender");
+  await p.click("#toast .toast-action"); await wait(100);
+  same(await p.evaluate(() => alertList().length), 1, "Undo takes it off");
+});
+
 test("two or three new messages still notify one by one", { fake: true }, async ({ p, calls, clear }) => {
   await clear();
   await p.evaluate(() => {

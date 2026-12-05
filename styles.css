@@ -3910,6 +3910,13 @@
 .rule-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-width: 640px; padding: 6px 10px; border-radius: min(6px, var(--r-max)); background: var(--hover); }
 .rule-bulk #rule-count { margin-right: auto; font-weight: var(--weight-semibold); }
 .rule-item.picked { border-color: var(--blue); }
+/* Always alert me for (#174). */
+.alert-list { display: grid; gap: 6px; margin: 8px 0; max-width: 640px; }
+.alert-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 14px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: min(6px, var(--r-max)); }
+.alert-item .alert-what { min-width: 0; overflow-wrap: anywhere; }
+.alert-item .check-row { margin: 0; white-space: nowrap; }
+.alert-add { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
+.alert-add input { flex: 1 1 220px; min-width: 0; }
 /* A rule's on/off is a switch, so it can't be mistaken for the select box (#175). */
 .rule-on { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-label); cursor: pointer; white-space: nowrap; }
 .rule-on input { appearance: none; -webkit-appearance: none; margin: 0; width: 30px; height: 16px; border-radius: 8px; background: var(--line-strong); position: relative; cursor: pointer; transition: background .15s; }
