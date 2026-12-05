@@ -1,0 +1,4 @@
+# Mailroom's release-signing key (#96). An update installs only a release tag
+# signed with a key listed here, checked against the copy of this file the
+# installed Mailroom already has. Format: ssh-keygen's allowed_signers.
+jonspinks@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDbEPcqxcUFN2KxMFK6qeyE4rzPC847VwK67lvY8R3Bx

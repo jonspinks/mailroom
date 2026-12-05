@@ -184,6 +184,25 @@ ln -s ~/.local/opt/mailroom/scripts/mailroom-update ~/.local/bin/mailroom-update
 
 Point the launcher entry at `~/.local/opt/mailroom/src-tauri/target/release/mailroom`, and add `--hidden` to start it in the tray at login. Settings > Software, or `mailroom-update`, updates it from then on.
 
+### Signed releases
+
+An update installs only a **release tag signed with Mailroom's release key**.
+The key's public half is pinned in [`release-signers`](release-signers), and
+`scripts/mailroom-release` checks each new tag against the copy of that file
+you already have, never the one just downloaded. So a release that swapped in
+another key, an unsigned tag, a tag that isn't a fast-forward of what you run,
+or a tag whose version doesn't match its build is refused, and Settings >
+Software says why. A new key only arrives in a release signed by the old one.
+
+To check a release by hand:
+
+```
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v2.1.2
+```
+
+Running your own fork? Put your own SSH key in `release-signers` and sign
+your tags (`git tag -s`, with `gpg.format ssh`).
+
 ## On Omarchy
 
 Mailroom notices when it runs on [Omarchy](https://omarchy.org) (it looks for `~/.local/state/omarchy/current/theme/colors.toml`). Nowhere else does any of this happen.

@@ -2689,6 +2689,24 @@ test("Gmail stars keep their date and note on this computer (#173)", { fake: tru
   same(r, [{ due: "2026-12-12", note: "Book the van" }, { due: "", note: "" }, { due: "", note: "" }], "kept while starred, dropped when cleared");
 });
 
+test("A release the signature check refuses is said once, even in a background check (#96)", { fake: true }, async ({ p }) => {
+  const why = "Mailroom 2.1.9 is not signed with the Mailroom release key, so it was not installed.";
+  const r = await p.evaluate(async (why) => {
+    const said = [];
+    const real = window.toast;
+    window.toast = (text) => { said.push(String(text)); };
+    window.__updateFail = "Could not reach GitHub.";
+    await checkForUpdate(true);
+    const offline = said.length;
+    window.__updateFail = why;
+    await checkForUpdate(true);
+    await checkForUpdate(true);
+    window.toast = real;
+    return [offline, said];
+  }, why);
+  same(r, [0, [why]], "an offline check stays quiet; a refusal is said once");
+});
+
 test("rules: create from a message, list, turn off", { fake: true }, async ({ p, calls, clear, rightClick }) => {
   await rightClick('.row[data-id="m1"]');
   await p.click('#row-menu [data-act="rule"]'); await wait(500);

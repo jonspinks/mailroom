@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The newest Mailroom release this clone may update to (#96).
+#   mailroom-release latest     # prints "<tag> <version>", or nothing when up to date
+# A release is a tag vX.Y.Z, newer than the version this clone runs, that
+#  - carries a signature from a key in release-signers, read from the commit
+#    this clone runs now (never from what was just fetched: a key can only be
+#    replaced by a release the old key signed),
+#  - names the same version as the tauri.conf.json it tags, and
+#  - is a fast-forward of what runs now.
+# Anything else is refused with a reason on stderr and exit status 2.
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+dir="${MAILROOM_DIR:-$here}"
+cd "$dir"
+
+refuse() { echo "$*" >&2; exit 2; }
+version_at() { git show "$1:src-tauri/tauri.conf.json" 2>/dev/null | grep -m1 -o '"version": "[0-9.]*"' | grep -o '[0-9][0-9.]*' || true; }
+
+[ "${1:-}" = "latest" ] || { echo "usage: mailroom-release latest" >&2; exit 64; }
+
+signers="$(mktemp)"
+trap 'rm -f "$signers"' EXIT
+git show HEAD:release-signers > "$signers" 2>/dev/null || refuse "This copy of Mailroom has no release-signers file, so no update can be checked."
+grep -q '^[^#[:space:]]' "$signers" || refuse "release-signers names no key, so no update can be checked."
+
+git fetch --quiet --force --prune --prune-tags --tags origin || refuse "Could not reach GitHub."
+
+current="$(version_at HEAD)"
+[ -n "$current" ] || refuse "Could not read this copy's version."
+newest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+[ -n "$newest" ] || exit 0
+version="${newest#v}"
+# Not newer than what runs: nothing to do.
+[ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n1)" = "$version" ] && [ "$version" != "$current" ] || exit 0
+
+[ "$(git cat-file -t "$newest")" = "tag" ] || refuse "Mailroom $version is not a signed release tag, so it was not installed."
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$newest" >/dev/null 2>&1 \
+  || refuse "Mailroom $version is not signed with the Mailroom release key, so it was not installed."
+[ "$(version_at "$newest")" = "$version" ] || refuse "The tag $newest does not hold Mailroom $version, so it was not installed."
+git merge-base --is-ancestor HEAD "$newest^{commit}" || refuse "Mailroom $version does not follow on from this copy, so it was not installed."
+echo "$newest $version"
