@@ -2609,6 +2609,8 @@ test("Categorize: tick several, one save when the menu closes; add a new categor
   await p.type("#name-dialog-input", "Clients");
   await p.click('#category-dialog button[type=submit]'); await wait(400);
   same(await p.$eval("#toast", t => t.textContent), "There is already a category called Clients.", "the refusal is a sentence");
+  // Only a real account: "__proto__" must not reach Object.prototype (CodeQL alert 30).
+  same(await p.evaluate(async () => { await newCategory([{ account: "__proto__" }]); return [document.getElementById("category-dialog") === null, ({}).categories === undefined]; }), [true, true], "no dialog and no pollution for a made-up account id");
 });
 
 test("rules: create from a message, list, turn off", { fake: true }, async ({ p, calls, clear, rightClick }) => {
