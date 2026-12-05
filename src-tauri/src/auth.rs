@@ -242,6 +242,21 @@ pub fn sign_out_account(email: &str) -> Result<(), String> {
     keep(&mut turn, &store)
 }
 
+/// The service will not refresh this sign-in any more: the refresh token
+/// expired or was revoked, or the tenant wants fresh multi-factor sign-in
+/// (2026-12-05: AADSTS50078 showed as raw JSON in the banner).
+fn refusal_needs_sign_in(err: &str) -> bool {
+    err.contains(" refused the sign-in (") && (err.contains("invalid_grant") || err.contains("interaction_required"))
+}
+
+/// The page finds the account's address in this sentence and offers its
+/// Sign in button (app.js `SIGN_IN_AGAIN`).
+fn sign_in_again(provider: Provider, saved: &str, asked: &str) -> String {
+    let email = if saved.trim().is_empty() { asked.trim() } else { saved.trim() };
+    let who = if provider == Provider::Google { "Google" } else { "Microsoft" };
+    format!("{who} wants you to sign in to {email} again.")
+}
+
 /// An access token is used until a minute before it runs out.
 fn fresh(tokens: &Tokens, now: u64) -> bool {
     tokens.expires_at > now + 60
@@ -264,10 +279,12 @@ pub fn access_token_for(email: &str) -> Result<String, String> {
         return Ok(current.access_token);
     }
     // The network call holds no store lock, so other accounts carry on.
-    let refreshed = match current.provider() {
-        Provider::Google => refresh_google(&google_client()?, &current)?,
-        Provider::Microsoft => refresh(&client_id()?, &current)?,
-    };
+    let provider = current.provider();
+    let refreshed = match provider {
+        Provider::Google => refresh_google(&google_client()?, &current),
+        Provider::Microsoft => refresh(&client_id()?, &current),
+    }
+    .map_err(|err| if refusal_needs_sign_in(&err) { sign_in_again(provider, &current.email, email) } else { err })?;
     let mut turn = store_turn();
     let mut store = stored(&mut turn)?;
     if settle_refresh(&mut store, &key, &current, refreshed)? {
@@ -549,13 +566,7 @@ fn refresh_google(client: &GoogleClient, current: &Tokens) -> Result<Tokens, Str
         form_encode(&client.client_secret),
         form_encode(&current.refresh_token),
     );
-    let value = token_json(GOOGLE_TOKEN, "Google", &body).map_err(|err| {
-        if err.contains("invalid_grant") {
-            "Google signed this account out. Sign in again.".to_string()
-        } else {
-            err
-        }
-    })?;
+    let value = token_json(GOOGLE_TOKEN, "Google", &body)?;
     let access_token = value["access_token"].as_str().unwrap_or("").to_string();
     if access_token.is_empty() {
         return Err("Google did not return an access token.".into());
@@ -1178,6 +1189,18 @@ mod tests {
         let file = r#"{"installed":{"client_id":"9-z.apps.googleusercontent.com","client_secret":"GOCSPX-s","redirect_uris":["http://localhost"]}}"#;
         assert_eq!(google_client_from_json(file).unwrap().client_secret, "GOCSPX-s");
         assert!(google_client_from_json("not json").is_none());
+    }
+
+    #[test]
+    fn a_refused_refresh_asks_for_sign_in_by_address() {
+        let mfa = r#"Microsoft refused the sign-in (400 Bad Request). {"error":"invalid_grant","error_description":"AADSTS50078: Presented multi-factor authentication has expired"}"#;
+        assert!(refusal_needs_sign_in(mfa));
+        assert!(refusal_needs_sign_in(r#"Microsoft refused the sign-in (400 Bad Request). {"error":"interaction_required"}"#));
+        assert!(refusal_needs_sign_in(r#"Google refused the sign-in (400 Bad Request). {"error":"invalid_grant"}"#));
+        assert!(!refusal_needs_sign_in(r#"Microsoft refused the sign-in (500 Internal Server Error). {"error":"server_error"}"#));
+        assert!(!refusal_needs_sign_in("Could not reach Microsoft: dns error"));
+        assert_eq!(sign_in_again(Provider::Microsoft, "sam@timberworks.example", "x"), "Microsoft wants you to sign in to sam@timberworks.example again.");
+        assert_eq!(sign_in_again(Provider::Google, "", "sam@gmail.example"), "Google wants you to sign in to sam@gmail.example again.");
     }
 
     #[test]

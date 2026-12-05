@@ -4013,6 +4013,25 @@ test("an error banner can be closed; a sign-in banner cannot", { fake: true, set
   same(await p.evaluate(() => [!!document.querySelector("#auth-banner .auth-link"), !!document.querySelector("#auth-banner .auth-close")]), [true, false], "a sign-in prompt has no close button");
 });
 
+test("a refused token refresh asks that account to sign in again", { fake: true, setup: unreadPair }, async ({ p }) => {
+  const r = await p.evaluate(() => {
+    const id = Object.keys(accounts)[0];
+    const email = accounts[id].email;
+    noteSyncProblem(new Error("Microsoft wants you to sign in to " + email.toUpperCase() + " again."));
+    const banner = document.getElementById("auth-banner");
+    return {
+      id, needs: accountNeedsSignIn(id), problem: authProblem,
+      link: (banner.querySelector(".auth-link") || {}).textContent || "",
+      close: !!banner.querySelector(".auth-close"), hidden: banner.hidden,
+      name: accounts[id].name
+    };
+  });
+  same([r.needs, r.problem, r.hidden, r.close], [true, "", false, false], "the account needs sign-in, shown as a prompt that cannot be closed");
+  same(r.link, r.name + " needs you to sign in again.", "the banner names the account");
+  await p.click("#auth-banner .auth-link"); await wait(400);
+  expect(await p.evaluate(id => !!document.querySelector(`[data-sign-in="${id}"], #account-sign-in`), r.id), "it opens Accounts with a Sign in button");
+});
+
 test("dark mode turns a designed mail over colour by colour, with no filter on the letter", { fake: true, setup: () => {
   // A tall designed mail: a filter on a letter this size vanished in
   // WebKitGTK's GPU compositing (2026-10-26, PetSmart).

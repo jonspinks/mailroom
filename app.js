@@ -21850,7 +21850,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.15";
+const APP_VERSION = "2.0.16";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -22542,10 +22542,28 @@ const consentAgain = new Set();
 const sendConsent = new Set();
 const answerConsent = new Set();
 const directorySync = {};
+// Microsoft or Google stopped refreshing an account's sign-in (expired
+// token, or the tenant wants fresh multi-factor sign-in). auth.rs says so
+// as "Microsoft wants you to sign in to sam@example.com again."
+const SIGN_IN_AGAIN = /\b(?:Microsoft|Google) wants you to sign in to (\S+@\S+) again\./;
+const signInExpired = new Set();
+
+// Turns that sentence, wherever it surfaced, into the account's sign-in
+// prompt. Says whether it did.
+function noteSignInExpired(err) {
+  const found = SIGN_IN_AGAIN.exec(String(err && err.message || err || ""));
+  const match = found && accountByEmail(found[1]);
+  if (!match) return false;
+  const fresh = !signInExpired.has(match[0]);
+  signInExpired.add(match[0]);
+  if (SIGN_IN_AGAIN.test(authProblem)) authProblem = "";
+  if (fresh && view === "settings" && settingsPage === "accounts") render();
+  return true;
+}
 
 function accountNeedsSignIn(id) {
   const acct = accounts[id];
-  return !!(inDesktop() && acct && (!acct.signedIn || consentAgain.has(id) || sendConsent.has(id) || answerConsent.has(id)));
+  return !!(inDesktop() && acct && (!acct.signedIn || signInExpired.has(id) || consentAgain.has(id) || sendConsent.has(id) || answerConsent.has(id)));
 }
 
 function recordDirectory(accountId, kind, err) {
@@ -22601,7 +22619,7 @@ function applySavedSignIns(status) {
 async function signInAccount(id) {
   if (signingIn || !inDesktop()) return;
   const acct = accounts[id];
-  if (!acct || (acct.signedIn && !consentAgain.has(id) && !sendConsent.has(id) && !answerConsent.has(id))) return;
+  if (!acct || !accountNeedsSignIn(id)) return;
   const hint = String(acct.email || "").trim();
   if (!hint) return;
   signingIn = true;
@@ -22635,6 +22653,8 @@ async function signInAccount(id) {
     authProblem = "";
     sendConsent.delete(match[0]);
     answerConsent.delete(match[0]);
+    signInExpired.delete(match[0]);
+    signInExpired.delete(id);
     messages.forEach(item => {
       if (item.account !== match[0] || !item.pendingSend) return;
       item.sendError = "";
@@ -22683,6 +22703,8 @@ function authBannerState() {
   const pending = Object.values(accounts).filter(acct => !acct.signedIn);
   const needsConsent = [...consentAgain].some(id => accounts[id] && accounts[id].signedIn);
   const hasAccounts = Object.keys(accounts).length > 0;
+  const expired = [...signInExpired].filter(id => accounts[id]).map(id => accounts[id].name || accounts[id].email || "An account");
+  if (expired.length) return { text: expired.length === 1 ? expired[0] + " needs you to sign in again." : expired.join(" and ") + " need you to sign in again.", problem: true, link: true };
   if (sendConsent.size) return { text: SEND_AGAIN, problem: true, link: true };
   if (answerConsent.size) return { text: ANSWER_AGAIN, problem: true, link: true };
   if (hasAccounts && authProblem && authProblem !== CONSENT_AGAIN && authProblem !== SEND_AGAIN && authProblem !== ANSWER_AGAIN) return { text: authProblem, problem: true, link: false };
@@ -22694,6 +22716,7 @@ function authBannerState() {
 function refreshAuthBanner() {
   const banner = document.getElementById("auth-banner");
   if (!banner) return;
+  noteSignInExpired(authProblem);
   const state = inDesktop() ? authBannerState() : { text: "", problem: false, link: false };
   banner.hidden = !state.text;
   banner.classList.toggle("problem", !!state.problem);
@@ -22976,6 +22999,7 @@ function installLiveContacts(accountId, items) {
 }
 
 function noteSyncProblem(err) {
+  if (noteSignInExpired(err)) return refreshAuthBanner();
   if (mailServerBusy(err && err.message || err)) return;
   if (noteUnreachable(err)) return;
   if (!authProblem) authProblem = String(err && err.message || err);
