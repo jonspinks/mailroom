@@ -3910,6 +3910,14 @@
 .rule-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-width: 640px; padding: 6px 10px; border-radius: min(6px, var(--r-max)); background: var(--hover); }
 .rule-bulk #rule-count { margin-right: auto; font-weight: var(--weight-semibold); }
 .rule-item.picked { border-color: var(--blue); }
+/* Flags with a due date and a note (#173). */
+.flag-due { margin-left: 3px; font-size: var(--text-label); color: var(--muted); white-space: nowrap; }
+.flag-due.overdue, .flag-strip .overdue { color: var(--red-ink, #c42b1c); }
+.flag-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; padding: 6px 10px; border-left: 3px solid #c42b1c; background: var(--hover); border-radius: min(4px, var(--r-max)); font-size: var(--text-ui); }
+.flag-strip.done { border-left-color: var(--line-strong); color: var(--muted); }
+.flag-strip .flag-strip-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.flag-note { font-style: italic; }
+.menu-hint { float: right; margin-left: 18px; color: var(--muted); }
 /* Always alert me for (#174). */
 .alert-list { display: grid; gap: 6px; margin: 8px 0; max-width: 640px; }
 .alert-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 14px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: min(6px, var(--r-max)); }

@@ -1851,6 +1851,7 @@ async function loadTaskBoxes() {
           messages.push(message);
         });
       } catch (err) {}
+      if (box === "task:flagged") await loadFlagNotes(id);
       const snoozed = snoozedFolderKey(id);
       if (snoozed) {
         try { await ensureFolderMessages(id, snoozed); } catch (err) {}
@@ -5584,7 +5585,7 @@ function paintList() {
     const when = m.draft && !m.pendingSend ? "Draft" : wake ? "Back " + wake.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : ((sort.by === "size" || sort.by === "due") && sortWhen(sort.by, m, opts.shownAll)) || m.time;
     const folderPill = searchScope === "all" ? `<span class="pill">${esc(boxLabel(messageBox(m), m.account))}</span>` : "";
     const count = opts.count > 1 ? `<span class="thread-n">${opts.count}</span>` : "";
-    const flag = opts.flagged ? flagSvg : "";
+    const flag = opts.flagged ? flagSvg + flagDueHtml(m.flagged ? m : (opts.shownAll || []).find(x => x.flagged && x.due)) : "";
     const subject = opts.topic || m.subject;
     const draftPill = (opts.draft || m.draft) ? `<span class="pill draft-pill">Draft</span>` : "";
     const subjectLine = opts.child
@@ -5609,7 +5610,7 @@ function paintList() {
         <span>
           <span class="who-line"><span class="who">${acctDot(m)}<span class="who-name">${esc(who)}</span><span class="pill acct-pill ${accounts[m.account].cls}">${esc(accounts[m.account].name)}</span></span>${externalPill(m)}${folderPill}${importanceMark(m)}${categoryDots(m)}${flag}${opts.shortcut ? `<span class="row-clip" title="Has attachments" aria-label="Has attachments">${rowClipIcon}</span>` : ""}${m.pendingAction ? `<span class="pending-mark" title="Waiting to reach the server" aria-label="Waiting to reach the server"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>` : ""}<span class="when${when === "Draft" ? " draft-when" : ""}">${esc(when)}</span></span>
           ${subjectLine}
-          <span class="preview">${esc(m.preview)}</span>
+          <span class="preview">${box === "task:flagged" && m.flagNote ? `<span class="flag-note">${esc(m.flagNote)}</span> · ` : ""}${esc(m.preview)}</span>
         </span>
       </button>
       ${actions}
@@ -7937,6 +7938,7 @@ function messageBlock(m, open, many, isLatest) {
         </div>
       </div>
     </header>
+    ${flagStrip(m)}
     ${unsubscribeBar(m)}
     ${m.importance === "high" ? `<p class="importance-note high">This message was sent with High importance.</p>` : m.importance === "low" ? `<p class="importance-note">This message was sent with Low importance.</p>` : ""}
     ${messageFileRow(m)}
@@ -9589,11 +9591,239 @@ function startForward(msg) {
   if (readWindow) popReaderReply(draft.id);
 }
 
+// ---- Flags with a due date, Mark complete and a note (#173) ----
+// Microsoft keeps all three (the note is Outlook's flag text, read when a
+// message opens: Graph's sync can't carry it). A Gmail star has no date or
+// text, so for Gmail those stay on this computer, as Snooze does.
+const FLAG_LOCAL_KEY = "mailroom-flag-local";
+const flagNoteLoading = new Set();
+let flagTargets = [];
+
+function flagLocal() {
+  try { const map = JSON.parse(localStorage.getItem(FLAG_LOCAL_KEY) || "{}"); return map && typeof map === "object" ? map : {}; } catch (e) { return {}; }
+}
+
+function keepFlagLocal(list, entry) {
+  const map = flagLocal();
+  list.forEach(m => {
+    const key = m.account + "\n" + m.id;
+    if (entry && (entry.due || entry.note)) map[key] = { due: entry.due || "", note: entry.note || "" };
+    else delete map[key];
+  });
+  try { localStorage.setItem(FLAG_LOCAL_KEY, JSON.stringify(map)); } catch (e) {}
+}
+
+function flagIso(d) {
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function flagDate(day) {
+  const [y, mo, d] = String(day).split("-").map(Number);
+  return new Date(y, mo - 1, d);
+}
+
+// Outlook's quick dates: This week is Friday (or today from Friday on);
+// Next week is next Monday.
+function flagDays(now) {
+  const at = n => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n); return flagIso(d); };
+  const dow = now.getDay();
+  return {
+    today: at(0),
+    tomorrow: at(1),
+    "this-week": dow >= 1 && dow <= 4 ? at(5 - dow) : at(0),
+    "next-week": at(((8 - dow) % 7) || 7)
+  };
+}
+
+function dueLabel(day, now) {
+  const days = flagDays(now || new Date());
+  if (day === days.today) return "Today";
+  if (day === days.tomorrow) return "Tomorrow";
+  const d = flagDate(day);
+  const gap = Math.round((d - flagDate(days.today)) / 86400000);
+  if (gap > 1 && gap < 7) return d.toLocaleDateString(undefined, { weekday: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === (now || new Date()).getFullYear() ? undefined : "numeric" });
+}
+
+function flagDueHtml(m) {
+  if (!m || !m.flagged || !m.due) return "";
+  const late = m.due < flagDays(new Date()).today;
+  return `<span class="flag-due${late ? " overdue" : ""}" title="${late ? "Overdue: was due " : "Due "}${esc(flagDate(m.due).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}">${esc(dueLabel(m.due))}</span>`;
+}
+
+// Under a message's header: what the flag says, when it's due, and the two
+// things people do next.
+function flagStrip(m) {
+  if (!m || m.draft) return "";
+  if (m.flagDone && !m.flagged) return `<div class="flag-strip done" data-flag-strip="${esc(m.id)}"><span class="flag-strip-what">Completed</span><button type="button" class="linkish" data-flag-menu="${esc(m.id)}">Flag again…</button></div>`;
+  if (!m.flagged) return "";
+  const late = m.due && m.due < flagDays(new Date()).today;
+  const what = m.flagNote ? esc(m.flagNote) : "Follow up";
+  const due = m.due ? ` · <span class="${late ? "overdue" : ""}">${late ? "overdue, was due" : "due"} ${esc(dueLabel(m.due))}</span>` : "";
+  return `<div class="flag-strip${late ? " late" : ""}" data-flag-strip="${esc(m.id)}"><span class="flag-strip-what"><b>${what}</b>${due}</span><button type="button" class="linkish" data-flag-menu="${esc(m.id)}">Change…</button><button type="button" class="linkish" data-flag-complete="${esc(m.id)}">Mark complete</button></div>`;
+}
+
+function ensureFlagNote(m) {
+  if (!m || !m.flagged || m.flagNote !== undefined || !serverMessage(m) || isGoogleAccount(m.account) || flagNoteLoading.has(m.id)) return;
+  flagNoteLoading.add(m.id);
+  openPart(m, "flagnote").then(note => { m.flagNote = String(note || "").trim(); paintReadingSoon(); })
+    .catch(() => { m.flagNote = ""; })
+    .finally(() => flagNoteLoading.delete(m.id));
+}
+
+// Every flagged message's note in one call, for the Flagged view.
+async function loadFlagNotes(accountId) {
+  const acct = accounts[accountId];
+  if (!acct || !acct.email || isGoogleAccount(accountId)) return;
+  let notes;
+  try { notes = await tauriInvoke("flag_notes", { email: acct.email }); } catch (e) { return; }
+  const byId = new Map((Array.isArray(notes) ? notes : []).map(n => [n.id, String(n.note || "")]));
+  messages.forEach(m => { if (m.account === accountId && m.flagged && byId.has(m.id)) m.flagNote = byId.get(m.id); });
+}
+
+function flagZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { return "UTC"; }
+}
+
+// choice: { status: "flagged" | "complete" | "notFlagged", due?: day or "", note?: text }.
+// A due or note left out keeps what each message has.
+async function setFlag(targets, choice) {
+  const list = (targets || []).filter(m => m && !m.draft && !m.pendingSend);
+  if (!list.length) return false;
+  const before = list.map(m => ({ m, flagged: m.flagged, due: m.due, note: m.flagNote, done: m.flagDone }));
+  list.forEach(m => {
+    if (choice.status === "flagged") {
+      m.flagged = true;
+      m.flagDone = false;
+      if (choice.due !== undefined) m.due = choice.due;
+    } else {
+      m.flagged = false;
+      m.due = "";
+      m.flagDone = choice.status === "complete";
+    }
+    if (choice.note !== undefined) m.flagNote = choice.note;
+  });
+  render();
+  const today = flagDays(new Date()).today;
+  const byAccount = new Map();
+  list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
+  try {
+    for (const [accountId, group] of byAccount) {
+      const acct = accounts[accountId];
+      const live = group.filter(serverMessage);
+      if (isGoogleAccount(accountId)) {
+        group.forEach(m => keepFlagLocal([m], m.flagged ? { due: m.due, note: m.flagNote } : null));
+        if (live.length) pushMailAction(live, choice.status === "flagged" ? "flag" : "unflag", () => {}, rememberMessages(live));
+        continue;
+      }
+      if (!live.length || !acct || !acct.email) continue;
+      // The flag is sent whole, so messages with different due dates go apart.
+      const byDue = new Map();
+      live.forEach(m => { const k = choice.status === "flagged" ? (m.due || "") : ""; if (!byDue.has(k)) byDue.set(k, []); byDue.get(k).push(m); });
+      for (const [due, ms] of byDue) {
+        await tauriInvoke("set_flag", { email: acct.email, messageIds: ms.map(m => m.id), status: choice.status, start: today, due, zone: flagZone(), note: choice.note === undefined ? null : choice.note });
+      }
+    }
+  } catch (err) {
+    before.forEach(b => { b.m.flagged = b.flagged; b.m.due = b.due; b.m.flagNote = b.note; b.m.flagDone = b.done; });
+    render();
+    toast(String(err && err.message || err));
+    return false;
+  }
+  const n = list.length === 1 ? "" : " " + list.length + " messages";
+  if (choice.status === "complete") toast("Marked" + n + " complete");
+  else if (choice.status === "notFlagged") toast("Flag cleared" + (n ? " on" + n : ""));
+  else if (choice.note !== undefined && choice.due === undefined) toast(choice.note ? "Note saved" : "Note removed");
+  else toast(list[0].due ? "Flagged" + n + ", due " + dueLabel(list[0].due) : "Flagged" + n);
+  return true;
+}
+
+function showFlagMenu(x, y, targets) {
+  const list = (targets || []).filter(m => m && !m.draft && !m.pendingSend);
+  if (!list.length) return;
+  flagTargets = list;
+  const days = flagDays(new Date());
+  const hint = key => `<span class="menu-hint">${esc(dueLabel(days[key]) === "Today" || dueLabel(days[key]) === "Tomorrow" ? flagDate(days[key]).toLocaleDateString(undefined, { weekday: "short" }) : dueLabel(days[key]))}</span>`;
+  const anyNote = list.some(m => m.flagNote);
+  const anyFlag = list.some(m => m.flagged);
+  const google = list.every(m => isGoogleAccount(m.account));
+  const menu = document.getElementById("row-menu");
+  menu.innerHTML = `
+    <button type="button" role="menuitem" data-flag-pick="today">Today ${hint("today")}</button>
+    <button type="button" role="menuitem" data-flag-pick="tomorrow">Tomorrow ${hint("tomorrow")}</button>
+    <button type="button" role="menuitem" data-flag-pick="this-week">This week ${hint("this-week")}</button>
+    <button type="button" role="menuitem" data-flag-pick="next-week">Next week ${hint("next-week")}</button>
+    <button type="button" role="menuitem" data-flag-pick="none">No date</button>
+    <button type="button" role="menuitem" data-flag-pick="date">Pick a date…</button>
+    <div class="menu-rule"></div>
+    <button type="button" role="menuitem" data-flag-pick="note">${anyNote ? "Change the note…" : "Add a note…"}</button>${anyNote ? `
+    <button type="button" role="menuitem" data-flag-pick="unnote">Remove the note</button>` : ""}${anyFlag ? `
+    <div class="menu-rule"></div>
+    <button type="button" role="menuitem" data-flag-pick="complete">Mark complete</button>
+    <button type="button" role="menuitem" data-flag-pick="clear">Clear flag</button>` : ""}${google ? `
+    <p class="menu-note">Dates and notes on Gmail stars are kept on this computer.</p>` : ""}`;
+  menu.dataset.menu = "flag";
+  menu.dataset.id = "";
+  menu.setAttribute("aria-label", "Flag");
+  placeMenu(menu, x, y);
+}
+
+async function runFlagPick(pick, list) {
+  if (!list || !list.length) return;
+  const days = flagDays(new Date());
+  if (days[pick]) return setFlag(list, { status: "flagged", due: days[pick] });
+  if (pick === "none") return setFlag(list, { status: "flagged", due: "" });
+  if (pick === "complete") return setFlag(list, { status: "complete" });
+  if (pick === "clear") return setFlag(list, { status: "notFlagged" });
+  if (pick === "unnote") return setFlag(list, { status: "flagged", note: "" });
+  if (pick === "date") {
+    const day = await flagDateDialog(list.find(m => m.due) ? list.find(m => m.due).due : days.tomorrow);
+    if (day) return setFlag(list, { status: "flagged", due: day });
+    return;
+  }
+  if (pick === "note") {
+    const text = await nameDialog("Note on the flag", "What to do about it. Outlook shows the same note.", list.find(m => m.flagNote) ? list.find(m => m.flagNote).flagNote : "", "Save");
+    if (text === null || text === undefined) return;
+    const clean = String(text).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 255);
+    return setFlag(list, { status: "flagged", note: clean });
+  }
+}
+
+function flagDateDialog(day) {
+  return new Promise(resolve => {
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    layer.innerHTML = `
+      <div class="backdrop dim" data-choose-dismiss></div>
+      <form class="dialog choose-dialog name-dialog" id="flag-date-dialog" role="dialog" aria-modal="true" aria-label="Due date">
+        <h2>Due date</h2>
+        <input type="date" id="flag-date-input" aria-label="Due date" value="${esc(day || "")}">
+        <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="submit">Flag</button></div>
+      </form>`;
+    document.body.appendChild(layer);
+    const input = layer.querySelector("#flag-date-input");
+    const done = value => { document.removeEventListener("keydown", onKey, true); layer.remove(); resolve(value); };
+    function onKey(ev) { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); done(null); } }
+    document.addEventListener("keydown", onKey, true);
+    layer.querySelectorAll("[data-choose-dismiss]").forEach(el => { el.onclick = () => done(null); });
+    layer.querySelector("form").addEventListener("submit", ev => {
+      ev.preventDefault();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(input.value)) done(input.value);
+      else input.focus();
+    });
+    input.focus();
+  });
+}
+
 function toggleFlag(id) {
   const msg = messages.find(m => m.id === id);
   if (!msg) return;
   const prior = rememberMessages([msg]);
   msg.flagged = !msg.flagged;
+  // A plain flag is sent bare, which takes Outlook's due date off too.
+  msg.due = "";
+  msg.flagDone = false;
+  if (isGoogleAccount(msg.account)) keepFlagLocal([msg], null);
   toast(msg.flagged ? "Flagged" : "Flag removed");
   render();
   pushMailAction([msg], msg.flagged ? "flag" : "unflag", () => {
@@ -10261,6 +10491,7 @@ function warmOpenReading(conv, ordered, openMessage, folderDraft, showDraftCard,
   (ordered || []).forEach(m => {
     if (!openMessage(m)) return;
     ensureMessageFiles(m);
+    ensureFlagNote(m);
     ensureInvite(m);
     ensureUnsubscribe(m);
     ensureInlineImages(m);
@@ -10432,6 +10663,7 @@ function renderReading() {
           ${item("mark-read", "Mark as read", readIcon)}
           ${item("mark-unread", "Mark as unread", unreadIcon)}
           ${item("flag", "Flag", flagIcon)}
+          ${item("flag-options", "Flag with a date or note…", flagIcon)}
           ${where !== "drafts" && where !== "outbox" ? item("move-to", "Move to…", moveIcon) : ""}
           ${where !== "drafts" && where !== "outbox" && !isGoogleAccount(conv.latest.account) ? item("categorize", "Categorize", tagIcon) : ""}
           ${sweepSource(conv.messages.filter(m => messageBox(m) === where)) ? item("sweep", "Sweep…", sweepIcon) : ""}
@@ -10660,6 +10892,25 @@ function renderReading() {
     flag.setAttribute("aria-pressed", msg && msg.flagged ? "true" : "false");
     flag.onclick = () => { if (msg) toggleFlag(msg.id); };
   }
+  const flagOptions = document.getElementById("flag-options");
+  if (flagOptions) flagOptions.onclick = (ev) => {
+    const msg = messages.find(m => m.id === selected) || conv.latest;
+    const r = flagOptions.getBoundingClientRect();
+    ev.stopPropagation();
+    closeMoreActions();
+    if (msg) setTimeout(() => showFlagMenu(r.left, r.bottom + 4, [msg]), 0);
+  };
+  reading.querySelectorAll("[data-flag-menu]").forEach(btn => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const msg = messages.find(m => m.id === btn.dataset.flagMenu);
+      const r = btn.getBoundingClientRect();
+      if (msg) setTimeout(() => showFlagMenu(r.left, r.bottom + 4, [msg]), 0);
+    };
+  });
+  reading.querySelectorAll("[data-flag-complete]").forEach(btn => {
+    btn.onclick = () => { const msg = messages.find(m => m.id === btn.dataset.flagComplete); if (msg) setFlag([msg], { status: "complete" }); };
+  });
   reading.querySelectorAll("[data-clash-day]").forEach(btn => {
     btn.onclick = () => {
       calFocus = dateFromDay(Number(btn.dataset.clashDay));
@@ -12689,6 +12940,7 @@ function showRowMenu(x, y, id, child) {
     <button type="button" role="menuitem" data-act="read">Mark as read</button>
     <button type="button" role="menuitem" data-act="move">Move to…</button>
     ${google ? "" : `<button type="button" role="menuitem" data-act="categorize">Categorize…</button>`}
+    <button type="button" role="menuitem" data-act="flag-menu">Flag…</button>
     <button type="button" role="menuitem" data-act="snooze">Snooze…</button>${sweepSource(targets) ? `
     <button type="button" role="menuitem" data-act="sweep">Sweep…</button>` : ""}
     ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messages.find(x => x.id === id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
@@ -12766,6 +13018,10 @@ document.getElementById("row-menu").onclick = (ev) => {
     if (btn.dataset.act) runMediaAction(btn.dataset.act);
     return;
   }
+  if (menuKind === "flag") {
+    if (btn.dataset.flagPick) runFlagPick(btn.dataset.flagPick, flagTargets);
+    return;
+  }
   if (menuKind === "files") {
     const msg = messages.find(m => m.id === (btn.dataset.fileMsg || btn.dataset.filesAll));
     if (!msg) return;
@@ -12833,6 +13089,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   else if (btn.dataset.act === "not-junk") notJunk(rowTargets(id, child));
   else if (btn.dataset.act === "move") showMoveDialog(rowTargets(id, child));
   else if (btn.dataset.act === "snooze") snoozeMessages(rowTargets(id, child));
+  else if (btn.dataset.act === "flag-menu") { const x = Number(menu.dataset.x) || 0, y = Number(menu.dataset.y) || 0, list = rowTargets(id, child); setTimeout(() => showFlagMenu(x, y, list), 0); }
   else if (btn.dataset.act === "sweep") sweep(sweepSource(rowTargets(id, child)));
   else if (btn.dataset.act === "rule") createRuleFrom(id);
   else if (btn.dataset.act === "alert-sender") alertFromSender(id);
@@ -22124,7 +22381,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.21";
+const APP_VERSION = "2.0.22";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -22536,11 +22793,19 @@ function liveMessage(accountId, item, boxKey) {
     invite: !!item.invite,
     focus: item.focus === "other" ? "other" : item.focus === "focused" ? "focused" : "",
     size: Math.max(0, Number(item.size) || 0),
-    due: /^\d{4}-\d{2}-\d{2}$/.test(String(item.due || "")) ? item.due : "",
+    due: /^\d{4}-\d{2}-\d{2}$/.test(String(item.due || "")) ? item.due : localFlag(accountId, item).due,
+    flagNote: isGoogleAccount(accountId) ? localFlag(accountId, item).note : undefined,
     draft: boxKey === "drafts",
     bodyHtml: item.bodyHtml || "",
     needsBody: !item.bodyHtml
   };
+}
+
+// A Gmail star's date and note, kept here (#173); only while it is starred.
+function localFlag(accountId, item) {
+  if (!item || !item.flagged || !isGoogleAccount(accountId)) return { due: "", note: "" };
+  const entry = flagLocal()[accountId + "\n" + item.id];
+  return { due: entry && /^\d{4}-\d{2}-\d{2}$/.test(entry.due) ? entry.due : "", note: entry ? String(entry.note || "").slice(0, 255) : "" };
 }
 
 async function loadCachedDrafts(accountId) {

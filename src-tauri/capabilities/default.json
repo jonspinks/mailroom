@@ -83,6 +83,8 @@
     "allow-mail-categories",
     "allow-create-category",
     "allow-recent-mail",
+    "allow-set-flag",
+    "allow-flag-notes",
     "allow-set-categories",
     "allow-mail-aliases",
     "allow-list-search-folders",
