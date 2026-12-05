@@ -80,7 +80,7 @@ compares them with this list, and opens an issue for anything new.
 | Follow-up reminders | ✅ only when nobody has answered |
 | Flags | ✅ (Gmail: star) |
 | Categories | **M** |
-| Rules | **M** create from a message, turn off, delete |
+| Rules | **M** create from a message, turn off, delete; select several to turn on or off or delete at once; find a rule by name, sender or words |
 | Forwarding warning | **M** a banner while a rule that is on forwards mail elsewhere; Review rule or Dismiss |
 | Automatic replies | **M** |
 | Favourites | ✅ Flagged (across every folder and account in view) and Snoozed (with when each comes back) lead while they hold mail; then any folder, category or search folder you pin |

@@ -3897,6 +3897,20 @@
 .rule-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: min(6px, var(--r-max)); }
 .rule-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
 .rule-text small { color: var(--muted); }
+.rule-tools { display: flex; align-items: center; gap: 12px; margin-top: 12px; max-width: 640px; }
+.rule-tools .rule-all { margin: 0; white-space: nowrap; }
+.rule-tools #rule-find { flex: 1 1 auto; min-width: 0; }
+.rule-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-width: 640px; padding: 6px 10px; border-radius: min(6px, var(--r-max)); background: var(--hover); }
+.rule-bulk #rule-count { margin-right: auto; font-weight: var(--weight-semibold); }
+.rule-item.picked { border-color: var(--blue); }
+/* A rule's on/off is a switch, so it can't be mistaken for the select box (#175). */
+.rule-on { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-label); cursor: pointer; white-space: nowrap; }
+.rule-on input { appearance: none; -webkit-appearance: none; margin: 0; width: 30px; height: 16px; border-radius: 8px; background: var(--line-strong); position: relative; cursor: pointer; transition: background .15s; }
+.rule-on input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.rule-on input:checked { background: var(--blue); }
+.rule-on input:checked::after { transform: translateX(14px); }
+.rule-on input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.rule-on span { min-width: 2em; }
 .rule-form { display: grid; gap: 10px; max-width: 520px; }
 .rule-form h2 { margin: 0; font-size: var(--text-title); }
 
