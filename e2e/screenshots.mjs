@@ -68,6 +68,10 @@ function stage(look) {
   );
   const when = { "launch-1": "2026-10-12", "launch-2": "2026-10-15", photos: "2026-10-15", brief: "2026-10-14", rates: "2026-10-12", invoice: "2026-10-14", tickets: "2026-10-14", climb: "2026-10-12", draft: "2026-10-12", news: "2026-10-09" };
   messages.forEach(m => { m.date = when[m.id]; });
+  // Flags with a due date and a note (2.1), due from today so they read "Tomorrow" and "Fri".
+  const ahead = n => { const t = new Date(); t.setDate(t.getDate() + n); return flagDays(t).today; };
+  Object.assign(messages.find(m => m.id === "brief"), { flagged: true, due: ahead(1), flagNote: "First layout to Ana" });
+  Object.assign(messages.find(m => m.id === "invoice"), { flagged: true, due: ahead(3), flagNote: "Pay INV-4471" });
   const d = i => dayFromDate(new Date(2026, 9, 12 + i));
   const tw = { account: "timberworks", calendar: "cal-timberworks" };
   const home = { account: "personal", calendar: "cal-personal" };
