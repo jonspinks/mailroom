@@ -4136,6 +4136,8 @@ html[data-omarchy] .history-body { font-family: var(--read-font); }
 html[data-omarchy][data-list-font="read"] #rows { font-family: var(--read-font); }
 html[data-omarchy][data-list-font="read"] #rows .when { font-variant-numeric: tabular-nums; }
 html[data-look="omarchy"] #app-mark stop { stop-color: var(--blue); }
+/* Omarchy's monospace on titles only, by default (Settings > Omarchy). */
+html[data-look="omarchy"] :is(.brand, #list-title, #cal-title, #settings-title, .read-subject h2, .date-group, .omarchy-card h3) { font-family: var(--title-font, var(--font)); }
 /* Avatars carry their account's colour inline; on the Omarchy theme they
    take the theme's version of it. */
 html[data-look="omarchy"] .event-avatar[style*="#0f6cbd"] { background: var(--work) !important; }

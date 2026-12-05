@@ -12171,6 +12171,20 @@ function readableFaint(fg, bg, selection) {
   return fg;
 }
 
+// Text lifted towards white (or black, on a light theme) until it reads at
+// least `target`:1 on `ground`. Themes such as Everforest are soft by design
+// (7.4:1 for body text); Mailroom's own dark reads about 16:1. Lifting keeps
+// the theme's hue, so the text still looks like the theme's (2026-12-05).
+function readableOn(colour, ground, target, light) {
+  if (!OMARCHY_HEX.test(colour) || !OMARCHY_HEX.test(ground)) return colour;
+  const pole = light ? "#000000" : "#ffffff";
+  for (let share = 100; share >= 0; share -= 4) {
+    const lifted = hexMix(colour, pole, share);
+    if (hexContrast(lifted, ground) >= target) return lifted;
+  }
+  return pole;
+}
+
 function omarchyVars(look) {
   const c = (look && look.colors) || {};
   const pick = (...keys) => { for (const key of keys) if (OMARCHY_HEX.test(c[key] || "")) return c[key]; return ""; };
@@ -12187,11 +12201,21 @@ function omarchyVars(look) {
   const lifted = pick("lighter_background") || mix(fg, bg, 8);
   const sunk = pick("dark_background") || bg;
   const edge = pick("muted") || mix(fg, bg, 35);
+  // Depth as in Outlook: the folders and the open message sit on the theme's
+  // darker ground, the message list on its own background. A light theme
+  // keeps one ground (its "dark" background is often a grey band).
+  const deep = !light && sunk !== bg && hexLuminance(sunk) < hexLuminance(bg) ? sunk : bg;
+  // The panes' grounds set the lift; a hover or selected row is lighter, so
+  // there 7:1 is enough (even white reads only about 9.5:1 on Everforest's).
+  const reads = (colour, target) => [[bg, target], [deep, target], [pick("selection") || bg, Math.min(target, 7)], [lifted, Math.min(target, 7)]]
+    .reduce((c, [g, t]) => readableOn(c, g, t, light), colour);
+  const text = reads(fg, 12);
+  const muted = reads(hexMix(fg, bg, 82), 7.5);
   const vars = {
-    "--bg": bg, "--panel": bg, "--side": bg, "--seam": sunk,
-    "--ink": fg, "--muted": mix(fg, bg, 82), "--faint": readableFaint(fg, bg, pick("selection")),
+    "--bg": deep, "--panel": bg, "--side": deep, "--seam": pick("darker_background") || sunk,
+    "--ink": text, "--muted": muted, "--faint": readableFaint(fg, bg, pick("selection")),
     // Plain mail text in dark mode, white in Mailroom's own dark.
-    "--mail-ink": pick("bright_foreground", "light_foreground") || fg,
+    "--mail-ink": reads(pick("bright_foreground", "light_foreground") || fg, 13),
     "--line": mix(edge, bg, 55), "--line-strong": edge,
     "--hover": lifted, "--selected": pick("selection") || mix(accent, bg, 25), "--row-on": pick("selection") || lifted,
     "--search": lifted, "--field": bg, "--soft": lifted, "--seg": sunk, "--seg-on": lifted,
@@ -12239,12 +12263,27 @@ function clearOmarchyColours() {
 
 // Omarchy's monospace font and window corners go with its theme. Mailroom's
 // own theme has Mailroom's own font and corners, at once (2026-10-25).
+// Where Omarchy's monospace goes (Settings > Omarchy): "titles" (the
+// default: Mailroom's own font for lists, folders and buttons, which read
+// more easily, and the monospace for titles), "all", or "none".
+function omarchyFontMode() {
+  try { const v = localStorage.getItem("mailroom-omarchy-font"); return v === "all" || v === "none" ? v : "titles"; } catch (e) { return "titles"; }
+}
+
+function setOmarchyFontMode(mode) {
+  try { localStorage.setItem("mailroom-omarchy-font", mode === "all" || mode === "none" ? mode : "titles"); } catch (e) {}
+  paintOmarchyChrome();
+}
+
 function paintOmarchyChrome() {
   const root = document.documentElement;
   const look = omarchyLook;
   const font = look && /^[A-Za-z0-9 ._-]{1,80}$/.test(look.font || "") ? `"${look.font}", ui-monospace, monospace` : "";
+  const mode = omarchyFontMode();
+  if (look && savedTheme() === "omarchy" && font && mode === "titles") root.style.setProperty("--title-font", font);
+  else root.style.removeProperty("--title-font");
   if (look && savedTheme() === "omarchy") {
-    if (font) root.style.setProperty("--font", font);
+    if (font && mode === "all") root.style.setProperty("--font", font);
     else root.style.removeProperty("--font");
     root.style.setProperty("--r-max", Math.max(0, Math.min(24, Math.round(Number(look.rounding) || 0))) + "px");
   } else {
@@ -12654,16 +12693,21 @@ function renderOmarchySettings(body) {
     <section class="omarchy-settings">
       <div class="omarchy-card">
         <h3>Theme</h3>
-        <p class="field-hint">Following ${theme}, Mailroom takes its colours, Omarchy's monospace font and its window corners, and changes when the theme does. Mailroom's own keeps Mailroom's colours, font and corners. Messages keep a reading font either way.</p>
+        <p class="field-hint">Following ${theme}, Mailroom takes its colours and window corners, and changes when the theme does. Text is lifted where the theme is soft, so it reads as clearly as Mailroom's own. Mailroom's own keeps Mailroom's colours, font and corners.</p>
         <div class="seg" role="group" aria-label="Colours">
           <button type="button" id="omarchy-theme-follow" aria-pressed="${following}">${theme}</button>
           <button type="button" id="omarchy-theme-own" aria-pressed="${!following}">Mailroom's own</button>
         </div>
       </div>
       <div class="omarchy-card">
-        <h3>Message list</h3>
-        <label class="check-row"><input type="checkbox" id="omarchy-list-font"${listFont === "read" ? " checked" : ""}> Proportional font in the message list</label>
-        <p class="field-hint">Senders, subjects and previews in the reading font, so each line shows more words. The rest of Mailroom keeps Omarchy's monospace font.</p>
+        <h3>Monospace font</h3>
+        <div class="seg" role="group" aria-label="Where Omarchy's monospace font goes">
+          <button type="button" data-omarchy-font="titles" aria-pressed="${omarchyFontMode() === "titles"}">Titles</button>
+          <button type="button" data-omarchy-font="all" aria-pressed="${omarchyFontMode() === "all"}">Everywhere</button>
+          <button type="button" data-omarchy-font="none" aria-pressed="${omarchyFontMode() === "none"}">Nowhere</button>
+        </div>
+        <p class="field-hint">Titles keeps Omarchy's monospace for headings and uses Mailroom's font for lists, folders and buttons, which read more easily. Messages keep a reading font either way.</p>${omarchyFontMode() === "all" ? `
+        <label class="check-row"><input type="checkbox" id="omarchy-list-font"${listFont === "read" ? " checked" : ""}> Proportional font in the message list</label>` : ""}
       </div>
       <div class="omarchy-card">
         <h3>Mail app</h3>
@@ -12686,7 +12730,8 @@ function renderOmarchySettings(body) {
     </section>`;
   body.querySelector("#omarchy-theme-follow").onclick = () => { setTheme("omarchy"); renderSettings(); };
   const listFontBox = body.querySelector("#omarchy-list-font");
-  listFontBox.onchange = () => setListFont(listFontBox.checked ? "read" : "chrome");
+  if (listFontBox) listFontBox.onchange = () => setListFont(listFontBox.checked ? "read" : "chrome");
+  body.querySelectorAll("[data-omarchy-font]").forEach(btn => { btn.onclick = () => { setOmarchyFontMode(btn.dataset.omarchyFont); renderSettings(); }; });
   body.querySelector("#omarchy-theme-own").onclick = () => { setTheme("dark"); renderSettings(); };
   const paint = (status) => {
     if (!document.body.contains(body.querySelector("#omarchy-mail-state"))) return;
@@ -22381,7 +22426,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.1.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

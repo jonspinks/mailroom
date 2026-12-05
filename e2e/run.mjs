@@ -4376,7 +4376,7 @@ test("off Omarchy, nothing Omarchy shows or changes", { fake: true }, async ({ p
   same(await p.$$eval("#theme-choice option", o => o.map(x => x.value)), ["system", "light", "dark"], "no Omarchy theme choice");
 });
 
-test("on Omarchy: theme colours, font and corners follow, and change live", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p, toast }) => {
+test("on Omarchy: theme colours, font and corners follow, and change live", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)}; localStorage.setItem("mailroom-omarchy-font", "all");` }, async ({ p, toast }) => {
   const read = () => p.evaluate(() => {
     const root = document.documentElement;
     const css = getComputedStyle(root);
@@ -4388,7 +4388,7 @@ test("on Omarchy: theme colours, font and corners follow, and change live", { fa
     return out;
   });
   let got = await read();
-  same([got.omarchy, got.look, got.theme, got.bg, got.rmax], ["1", "omarchy", "dark", "#1a1b26", "0px"], "follows Tokyo Night, sharp corners");
+  same([got.omarchy, got.look, got.theme, got.bg, got.rmax], ["1", "omarchy", "dark", "#13141c", "0px"], "follows Tokyo Night (folders and reading pane on its darker ground), sharp corners");
   expect(got.chrome.includes("JetBrainsMono Nerd Font"), "chrome in the Omarchy font", got.chrome);
   expect(got.reading.includes("Segoe UI"), "messages keep a reading font", got.reading);
   same(got.item, "Omarchy (Tokyo Night)", "the theme choice names the theme");
@@ -4414,7 +4414,7 @@ test("on Omarchy: theme colours, font and corners follow, and change live", { fa
   same(kept, ["dark", ""], "the choice is kept; a theme change does not take it back");
 });
 
-test("on Omarchy: the message list can take a proportional font, and keeps it (#137)", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p }) => {
+test("on Omarchy: the message list can take a proportional font, and keeps it (#137)", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)}; localStorage.setItem("mailroom-omarchy-font", "all");` }, async ({ p }) => {
   const fonts = () => p.evaluate(() => ({ rows: getComputedStyle(document.getElementById("rows")).fontFamily, folders: getComputedStyle(document.getElementById("folders")).fontFamily, when: (() => { const w = document.querySelector("#rows .when"); return w ? getComputedStyle(w).fontVariantNumeric : ""; })() }));
   let f = await fonts();
   expect(f.rows.includes("JetBrainsMono"), "monospace by default", f.rows);
@@ -4429,6 +4429,31 @@ test("on Omarchy: the message list can take a proportional font, and keeps it (#
   await p.reload({ waitUntil: "load" }); await wait(1200);
   f = await fonts();
   expect(f.rows.includes("Segoe UI"), "kept after a reload", f.rows);
+});
+
+test("on Omarchy: monospace on titles only by default, and soft themes lifted to read clearly", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p }) => {
+  const fonts = () => p.evaluate(() => ({ body: getComputedStyle(document.body).fontFamily, rows: getComputedStyle(document.getElementById("rows")).fontFamily, title: getComputedStyle(document.getElementById("list-title")).fontFamily }));
+  let f = await fonts();
+  expect(f.body.includes("Segoe UI") && f.rows.includes("Segoe UI"), "lists, folders and buttons in Mailroom's font", f);
+  expect(f.title.includes("JetBrainsMono"), "titles keep Omarchy's monospace", f.title);
+  // Everforest: body text 7.4:1 and grey text 5.5:1 as the theme gives them.
+  const r = await p.evaluate(() => {
+    const v = omarchyVars({ mode: "dark", colors: { background: "#2d353b", foreground: "#d3c6aa", dark_background: "#21272c", lighter_background: "#343f44", selection: "#3d484d", muted: "#475258", accent: "#7fbbb3" } });
+    return { ink: [hexContrast(v["--ink"], v["--bg"]), hexContrast(v["--ink"], v["--panel"]), hexContrast(v["--ink"], "#343f44")], muted: hexContrast(v["--muted"], v["--panel"]), bg: v["--bg"], panel: v["--panel"] };
+  });
+  expect(r.ink[0] >= 12 && r.ink[1] >= 12 && r.ink[2] >= 7, "body text reaches 12:1 on the panes and 7:1 on a hover row", r.ink);
+  expect(r.muted >= 7.5, "grey text reaches 7.5:1", r.muted);
+  same([r.bg, r.panel], ["#21272c", "#2d353b"], "folders and reading pane on the darker ground, the list on the theme's own");
+  await p.evaluate(() => showSettings("omarchy")); await wait(300);
+  same(await p.$eval('[data-omarchy-font="titles"]', e => e.getAttribute("aria-pressed")), "true", "Titles is the default");
+  same(await p.$("#omarchy-list-font"), null, "the list-font box only shows with Everywhere");
+  await p.click('[data-omarchy-font="all"]'); await wait(300);
+  f = await fonts();
+  expect(f.body.includes("JetBrainsMono"), "Everywhere puts the monospace back", f.body);
+  expect(!!(await p.$("#omarchy-list-font")), "and offers the proportional list again");
+  await p.click('[data-omarchy-font="none"]'); await wait(300);
+  f = await fonts();
+  expect(!f.title.includes("JetBrainsMono") && !f.body.includes("JetBrainsMono"), "Nowhere: no monospace at all", f);
 });
 
 test("on Omarchy: Settings makes Mailroom the mail app and puts unread in the bar", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p, calls, clear }) => {
