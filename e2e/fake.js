@@ -179,7 +179,7 @@
     delete_contact_list: () => null,
     // One call when a message opens (#104): each part from its own answer.
     open_message: (a) => {
-      const parts = { body: ["cached_body", { email: a.email, messageId: a.messageId }], files: ["message_files", { email: a.email, messageId: a.messageId }], verified: ["sender_verified", { email: a.email, messageId: a.messageId, from: a.from }], unsubscribe: ["unsubscribe_options", { email: a.email, messageId: a.messageId }] };
+      const parts = { body: ["cached_body", { email: a.email, messageId: a.messageId }], files: ["message_files", { email: a.email, messageId: a.messageId }], verified: ["sender_verified", { email: a.email, messageId: a.messageId, from: a.from }], unsubscribe: ["unsubscribe_options", { email: a.email, messageId: a.messageId }], flagnote: ["flag_note", { email: a.email, messageId: a.messageId }] };
       const out = {};
       return Promise.all((a.want || []).map(async part => {
         const [cmd, args] = parts[part] || [];
@@ -217,6 +217,10 @@
     save_draft: (a) => { const id = a.draftId || ("srv-draft-" + (++window.__draftSerial)); return window.__slowSave ? new Promise(r => setTimeout(() => r(id), 1200)) : id; },
     forget_mail: () => null,
     discard_draft: () => null, send_mail: () => (window.__sendHang ? new Promise(() => {}) : window.__sendError ? Promise.reject(window.__sendError) : window.__failSend ? (window.__failSend--, Promise.reject("Microsoft refused that message while listing attachments: Could not find a property named 'contentId'.")) : null), apply_mail: () => (window.__applyFail ? Promise.reject(window.__applyFail) : []), notify_mail: () => null, recent_mail: () => window.__recent || [],
+    // Flags (#173): __flagNotes holds Outlook's flag text by message id; __flagFail refuses set_flag.
+    flag_note: (a) => (window.__flagNotes || {})[a.messageId] || "",
+    flag_notes: () => Object.entries(window.__flagNotes || {}).map(([id, note]) => ({ id, note })),
+    set_flag: (a) => (window.__flagFail ? Promise.reject(window.__flagFail) : null),
     stage_file: (a) => { window.__staged = (window.__staged || 0) + 1; const r = { id: String(window.__staged).padStart(32, "0"), size: Math.floor(a.data.length * 3 / 4) }; return window.__slowStage ? new Promise(ok => setTimeout(() => ok(r), 1500)) : r; },
     // Omarchy: __omarchy is the look on an Omarchy desktop; null elsewhere.
     omarchy_look: () => window.__omarchy || null,

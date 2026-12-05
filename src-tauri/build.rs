@@ -112,6 +112,8 @@ fn main() {
             "mail_categories",
             "create_category",
             "recent_mail",
+            "set_flag",
+            "flag_notes",
             "set_categories",
             "mail_aliases",
             "list_search_folders",

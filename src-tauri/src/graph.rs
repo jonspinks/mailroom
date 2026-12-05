@@ -1896,6 +1896,145 @@ pub fn mail_action_request(kind: &str, message_id: &str) -> Result<MailRequest, 
     })
 }
 
+// ---- Follow-up flags with dates and a note (#173) ----
+
+/// Outlook's flag text, PidLidFlagRequest. Graph's followupFlag has no text,
+/// so it goes as an extended property; Outlook shows what Mailroom writes.
+/// Graph's delta refuses $expand of it (400, probed 2026-12-05), so the sync
+/// never carries it: it is read when a message opens, or for the Flagged view.
+pub const FLAG_NOTE_PROP: &str = "String {00062008-0000-0000-C000-000000000046} Id 0x8530";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlagChoice {
+    /// "flagged", "complete" or "notFlagged".
+    pub status: String,
+    /// Today and the due day, "YYYY-MM-DD", in the user's zone. Graph wants a
+    /// start whenever there is a due date.
+    pub start: String,
+    pub due: String,
+    /// IANA zone name, as the calendar sends.
+    pub zone: String,
+    /// Some("") clears the note; None leaves it as it is.
+    pub note: Option<String>,
+}
+
+fn flag_day(day: &str) -> Option<&str> {
+    let b = day.as_bytes();
+    (b.len() == 10 && b[4] == b'-' && b[7] == b'-' && day.bytes().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())).then_some(day)
+}
+
+fn flag_zone(zone: &str) -> &str {
+    let z = zone.trim();
+    if !z.is_empty() && z.len() <= 64 && z.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+')) { z } else { "UTC" }
+}
+
+/// Noon, not midnight: a date-only reading of the UTC time Graph answers
+/// with stays on the same day for every zone from UTC-12 to UTC+11.
+fn flag_stamp(day: &str, zone: &str) -> serde_json::Value {
+    serde_json::json!({ "dateTime": format!("{day}T12:00:00"), "timeZone": zone })
+}
+
+pub fn flag_request(message_id: &str, choice: &FlagChoice) -> Result<MailRequest, String> {
+    let id = message_id.trim();
+    if id.is_empty() {
+        return Err("Choose a message.".into());
+    }
+    let zone = flag_zone(&choice.zone);
+    let start = flag_day(choice.start.trim());
+    let flag = match choice.status.as_str() {
+        "flagged" => match (flag_day(choice.due.trim()), start) {
+            (Some(due), Some(start)) => serde_json::json!({
+                "flagStatus": "flagged",
+                "startDateTime": flag_stamp(start.min(due), zone),
+                "dueDateTime": flag_stamp(due, zone),
+            }),
+            (None, _) if choice.due.trim().is_empty() => serde_json::json!({ "flagStatus": "flagged" }),
+            _ => return Err("Choose a due date.".into()),
+        },
+        "complete" => match start {
+            Some(day) => serde_json::json!({ "flagStatus": "complete", "completedDateTime": flag_stamp(day, zone) }),
+            None => serde_json::json!({ "flagStatus": "complete" }),
+        },
+        "notFlagged" => serde_json::json!({ "flagStatus": "notFlagged" }),
+        _ => return Err("That flag is not available.".into()),
+    };
+    let mut body = serde_json::json!({ "flag": flag });
+    if let Some(note) = &choice.note {
+        let note = note.trim();
+        if note.chars().count() > 255 || note.chars().any(char::is_control) {
+            return Err("Keep the note to one line of 255 characters.".into());
+        }
+        body["singleValueExtendedProperties"] = serde_json::json!([{ "id": FLAG_NOTE_PROP, "value": note }]);
+    }
+    Ok(MailRequest {
+        method: "PATCH".into(),
+        url: format!("https://graph.microsoft.com/v1.0/me/messages/{}", path_segment(id)),
+        body,
+    })
+}
+
+pub fn set_flag(email: &str, message_ids: &[String], choice: &FlagChoice) -> Result<MailApplied, String> {
+    if message_ids.is_empty() || message_ids.len() > 40 {
+        return Err("Choose up to 40 messages.".into());
+    }
+    let requests = message_ids.iter().map(|id| flag_request(id, choice)).collect::<Result<Vec<_>, _>>()?;
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    Ok(apply_each(message_ids, &requests, |request| graph_send(&client, &token, request)))
+}
+
+fn note_expand() -> String {
+    format!("$expand=singleValueExtendedProperties($filter={})", path_segment(&format!("id eq '{FLAG_NOTE_PROP}'")))
+}
+
+fn note_of(value: &serde_json::Value) -> String {
+    value["singleValueExtendedProperties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"].as_str().map(|id| id.eq_ignore_ascii_case(FLAG_NOTE_PROP)).unwrap_or(false))
+        .and_then(|p| p["value"].as_str())
+        .map(|s| s.trim().chars().take(255).collect())
+        .unwrap_or_default()
+}
+
+pub fn flag_note_url(message_id: &str) -> Result<String, String> {
+    if !linkable_id(message_id) {
+        return Err("Choose a message.".into());
+    }
+    Ok(format!("https://graph.microsoft.com/v1.0/me/messages/{}?$select=id&{}", path_segment(message_id), note_expand()))
+}
+
+/// The note on one message's flag, "" when there is none.
+pub fn flag_note(email: &str, message_id: &str) -> Result<String, String> {
+    let url = flag_note_url(message_id.trim())?;
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    Ok(note_of(&graph_get(&client, &token, &url)?))
+}
+
+pub fn flagged_notes_url() -> String {
+    format!(
+        "https://graph.microsoft.com/v1.0/me/messages?$top=200&$select=id&$filter={}&{}",
+        path_segment("flag/flagStatus eq 'flagged'"),
+        note_expand()
+    )
+}
+
+/// Every flagged message's note, in one call, for the Flagged view.
+pub fn flagged_notes(email: &str) -> Result<Vec<(String, String)>, String> {
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    let value = graph_get(&client, &token, &flagged_notes_url())?;
+    Ok(value["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| Some((row["id"].as_str()?.to_string(), note_of(row))))
+        .filter(|(_, note)| !note.is_empty())
+        .collect())
+}
+
 /// Move a message to any folder, by the folder's server id.
 pub fn move_request(message_id: &str, folder_id: &str) -> Result<MailRequest, String> {
     let id = message_id.trim();
@@ -3840,6 +3979,46 @@ mod tests {
         let phish = vec![mail_action_request("phish", "a").unwrap()];
         let reported = apply_each(&ids[..1], &phish, |_| Ok(serde_json::json!({ "id": "junk-a" })));
         assert_eq!(reported.moved, vec![MovedId { from: "a".into(), to: "junk-a".into() }]);
+    }
+
+    #[test]
+    fn a_flag_with_a_due_date_a_note_or_done() {
+        let choice = |status: &str, due: &str, note: Option<&str>| FlagChoice {
+            status: status.into(),
+            start: "2026-12-05".into(),
+            due: due.into(),
+            zone: "America/Toronto".into(),
+            note: note.map(str::to_string),
+        };
+        let due = flag_request("m", &choice("flagged", "2026-12-12", Some(" chase by Friday "))).unwrap();
+        assert_eq!((due.method.as_str(), due.url.as_str()), ("PATCH", "https://graph.microsoft.com/v1.0/me/messages/m"));
+        assert_eq!(due.body["flag"], serde_json::json!({
+            "flagStatus": "flagged",
+            "startDateTime": { "dateTime": "2026-12-05T12:00:00", "timeZone": "America/Toronto" },
+            "dueDateTime": { "dateTime": "2026-12-12T12:00:00", "timeZone": "America/Toronto" }
+        }));
+        assert_eq!(due.body["singleValueExtendedProperties"], serde_json::json!([{ "id": FLAG_NOTE_PROP, "value": "chase by Friday" }]));
+        // A due day before today starts that day, as Graph needs start <= due.
+        let late = flag_request("m", &choice("flagged", "2026-12-01", None)).unwrap();
+        assert_eq!(late.body["flag"]["startDateTime"]["dateTime"], "2026-12-01T12:00:00");
+        assert!(late.body.get("singleValueExtendedProperties").is_none(), "no note asked, none sent");
+        assert_eq!(flag_request("m", &choice("flagged", "", None)).unwrap().body["flag"], serde_json::json!({ "flagStatus": "flagged" }));
+        assert_eq!(flag_request("m", &choice("complete", "", None)).unwrap().body["flag"]["flagStatus"], "complete");
+        assert_eq!(flag_request("m", &choice("notFlagged", "", Some(""))).unwrap().body["singleValueExtendedProperties"][0]["value"], "");
+        assert!(flag_request("m", &choice("flagged", "Friday", None)).is_err());
+        assert!(flag_request("m", &choice("flagged", "2026-12-12", Some("two\nlines"))).is_err());
+        assert!(flag_request("m", &choice("pinned", "", None)).is_err());
+        let odd = FlagChoice { zone: "'); drop".into(), ..choice("flagged", "2026-12-12", None) };
+        assert_eq!(flag_request("m", &odd).unwrap().body["flag"]["dueDateTime"]["timeZone"], "UTC");
+    }
+
+    #[test]
+    fn flag_notes_are_read_from_the_extended_property() {
+        assert!(flagged_notes_url().contains("$filter=flag%2FflagStatus%20eq%20%27flagged%27&$expand=singleValueExtendedProperties("));
+        assert!(flag_note_url("AAMk=").unwrap().ends_with("?$select=id&$expand=singleValueExtendedProperties($filter=id%20eq%20%27String%20%7B00062008-0000-0000-C000-000000000046%7D%20Id%200x8530%27)"));
+        let row = serde_json::json!({ "id": "a", "singleValueExtendedProperties": [{ "id": "String {00062008-0000-0000-c000-000000000046} Id 0x8530", "value": " Reply by Friday " }] });
+        assert_eq!(note_of(&row), "Reply by Friday");
+        assert_eq!(note_of(&serde_json::json!({ "id": "b" })), "");
     }
 
     #[test]

@@ -2613,6 +2613,82 @@ test("Categorize: tick several, one save when the menu closes; add a new categor
   same(await p.evaluate(async () => { await newCategory([{ account: "__proto__" }]); return [document.getElementById("category-dialog") === null, ({}).categories === undefined]; }), [true, true], "no dialog and no pollution for a made-up account id");
 });
 
+test("Flag with a due date and a note, then Mark complete (#173)", { fake: true }, async ({ p, calls, clear, rightClick }) => {
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); });
+  const days = await p.evaluate(() => flagDays(new Date()));
+  await clear();
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="flag-menu"]'); await wait(300);
+  same(await p.$$eval("#row-menu [data-flag-pick]", b => b.map(x => x.dataset.flagPick)), ["today", "tomorrow", "this-week", "next-week", "none", "date", "note"], "the quick dates, Pick a date and Add a note; nothing to complete yet");
+  await p.click('#row-menu [data-flag-pick="tomorrow"]'); await wait(400);
+  const first = (await calls("set_flag"))[0];
+  same([first.status, first.due, first.start, first.note], ["flagged", days.tomorrow, days.today, null], "flagged, due tomorrow, starting today, note untouched");
+  expect(typeof first.zone === "string" && first.zone.length > 0, "with the zone the dates are in", first.zone);
+  same(await p.$eval('.row[data-id="m1"] .flag-due', e => e.textContent), "Tomorrow", "the row says when it's due");
+  // A note keeps the due date: the flag is sent whole.
+  await clear();
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="flag-menu"]'); await wait(300);
+  await p.click('#row-menu [data-flag-pick="note"]'); await wait(300);
+  await p.type("#name-dialog-input", "Send the signed contract");
+  await p.keyboard.press("Enter"); await wait(400);
+  same((await calls("set_flag")).map(a => [a.status, a.due, a.note]), [["flagged", days.tomorrow, "Send the signed contract"]], "the note goes with the same due date");
+  // The open message shows it, and can be marked complete there.
+  await p.click('.row[data-id="m1"]'); await wait(500);
+  same(await p.$eval('[data-flag-strip="m1"] .flag-strip-what', e => e.textContent.trim()), "Send the signed contract · due Tomorrow", "the flag line under the header");
+  await clear();
+  await p.click('[data-flag-complete="m1"]'); await wait(400);
+  same((await calls("set_flag")).map(a => a.status), ["complete"], "Mark complete");
+  same(await p.$eval('[data-flag-strip="m1"]', e => e.textContent.includes("Completed")), true, "it says Completed");
+  same(await p.$('.row[data-id="m1"] .flag'), null, "and the row is no longer flagged");
+});
+
+test("Flag notes are read when a flagged message opens, and for the Flagged view (#173)", { fake: true, setup: () => { window.__flagNotes = { m2: "Reply by Friday" }; } }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { const m = messages.find(x => x.id === "m2"); m.flagged = true; delete m.flagNote; render(); });
+  await clear();
+  await p.click('.row[data-id="m2"]'); await wait(600);
+  expect((await calls("open_message")).some(a => (a.want || []).includes("flagnote")), "the note rides the one open_message call");
+  same(await p.$eval('[data-flag-strip="m2"] b', e => e.textContent), "Reply by Friday", "Outlook's flag text shows");
+  await clear();
+  await p.evaluate(() => { messages.find(x => x.id === "m2").flagNote = undefined; box = "task:flagged"; render(); return loadTaskBoxes(); }); await wait(500);
+  same((await calls("flag_notes")).length > 0, true, "the Flagged view asks for every note at once");
+  expect((await p.$eval('.row[data-id="m2"] .preview', e => e.textContent)).startsWith("Reply by Friday · "), "and shows the note in the row");
+});
+
+test("Pick a date, an overdue flag, and a refused change put back (#173)", { fake: true }, async ({ p, calls, clear, rightClick }) => {
+  await p.evaluate(() => { events.forEach(ev => { ev.reminder = -1; }); });
+  await rightClick('.row[data-id="m3"]');
+  await p.click('#row-menu [data-act="flag-menu"]'); await wait(300);
+  await p.click('#row-menu [data-flag-pick="date"]'); await wait(300);
+  await p.$eval("#flag-date-input", e => { e.value = "2020-01-15"; });
+  await clear();
+  await p.click('#flag-date-dialog button[type=submit]'); await wait(400);
+  same((await calls("set_flag")).map(a => a.due), ["2020-01-15"], "the picked day is sent");
+  same(await p.$eval('.row[data-id="m3"] .flag-due', e => [e.classList.contains("overdue"), e.title.startsWith("Overdue")]), [true, true], "a past due day is marked overdue");
+  await p.evaluate(() => { window.__flagFail = "Microsoft couldn't do that (500)."; });
+  await rightClick('.row[data-id="m3"]');
+  await p.click('#row-menu [data-act="flag-menu"]'); await wait(300);
+  await p.click('#row-menu [data-flag-pick="clear"]'); await wait(400);
+  same(await p.evaluate(() => { const m = messages.find(x => x.id === "m3"); return [m.flagged, m.due]; }), [true, "2020-01-15"], "a refused change is put back");
+  same(await p.$eval("#toast", e => e.textContent), "Microsoft couldn't do that (500).", "and says why");
+});
+
+test("Gmail stars keep their date and note on this computer (#173)", { fake: true }, async ({ p }) => {
+  const r = await p.evaluate(() => {
+    const acct = Object.keys(accounts)[0];
+    const was = accounts[acct].provider;
+    accounts[acct].provider = "google";
+    keepFlagLocal([{ account: acct, id: "g1" }], { due: "2026-12-12", note: "Book the van" });
+    const starred = localFlag(acct, { id: "g1", flagged: true });
+    const unstarred = localFlag(acct, { id: "g1", flagged: false });
+    keepFlagLocal([{ account: acct, id: "g1" }], null);
+    const gone = localFlag(acct, { id: "g1", flagged: true });
+    accounts[acct].provider = was;
+    return [starred, unstarred, gone];
+  });
+  same(r, [{ due: "2026-12-12", note: "Book the van" }, { due: "", note: "" }, { due: "", note: "" }], "kept while starred, dropped when cleared");
+});
+
 test("rules: create from a message, list, turn off", { fake: true }, async ({ p, calls, clear, rightClick }) => {
   await rightClick('.row[data-id="m1"]');
   await p.click('#row-menu [data-act="rule"]'); await wait(500);

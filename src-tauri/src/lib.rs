@@ -1184,7 +1184,9 @@ async fn open_message(email: String, message_id: String, from: Option<String>, w
             let files = wants("files").then(|| scope.spawn(|| files_for(&email, &id).and_then(|f| serde_json::to_value(f).map_err(|e| e.to_string()))));
             let verified = wants("verified").then(|| scope.spawn(|| senderauth::verified(&email, &id, &from).map(serde_json::Value::from)));
             let unsub = wants("unsubscribe").then(|| scope.spawn(|| unsubscribe::options(&email, &id).and_then(|o| serde_json::to_value(o).map_err(|e| e.to_string()))));
-            for (name, handle) in [("body", body), ("files", files), ("verified", verified), ("unsubscribe", unsub)] {
+            // The flag's note (#173): never in the sync, so read on opening.
+            let note = (wants("flagnote") && !auth::is_google(&email)).then(|| scope.spawn(|| graph::flag_note(&email, &id).map(serde_json::Value::from)));
+            for (name, handle) in [("body", body), ("files", files), ("verified", verified), ("unsubscribe", unsub), ("flagnote", note)] {
                 if let Some(handle) = handle {
                     let value = handle.join().unwrap_or_else(|_| Err("That part could not be read.".into()));
                     out.insert(name.to_string(), part(value));
@@ -1581,6 +1583,57 @@ async fn mail_categories(email: String) -> Result<Vec<mailbox::Category>, String
             return Ok(Vec::new());
         }
         mailbox::categories(email.trim())
+    })
+    .await
+}
+
+/// A flag with a due date, done, or cleared, and optionally its note (#173).
+/// Microsoft only: a Gmail star has no date or text, so the page keeps those.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn set_flag(
+    email: String,
+    message_ids: Vec<String>,
+    status: String,
+    start: Option<String>,
+    due: Option<String>,
+    zone: Option<String>,
+    note: Option<String>,
+) -> Result<(), String> {
+    in_background(move || {
+        let email = email.trim().to_string();
+        if auth::is_google(&email) {
+            return Err(not_for_google("Flag dates"));
+        }
+        let choice = graph::FlagChoice {
+            status,
+            start: start.unwrap_or_default(),
+            due: due.unwrap_or_default(),
+            zone: zone.unwrap_or_default(),
+            note,
+        };
+        let applied = graph::set_flag(&email, &message_ids, &choice)?;
+        let kind = if choice.status == "flagged" { "flag" } else { "unflag" };
+        if !applied.done.is_empty() {
+            let _ = store::record_mail_action(&email.to_lowercase(), kind, &applied.done);
+        }
+        match applied.failed {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
+/// The notes on an account's flagged messages, for the Flagged view (#173).
+#[tauri::command]
+async fn flag_notes(email: String) -> Result<Vec<serde_json::Value>, String> {
+    in_background(move || {
+        let email = email.trim().to_string();
+        if auth::is_google(&email) {
+            return Ok(Vec::new());
+        }
+        Ok(graph::flagged_notes(&email)?.into_iter().map(|(id, note)| serde_json::json!({ "id": id, "note": note })).collect())
     })
     .await
 }
@@ -2947,6 +3000,8 @@ pub fn run() {
             mail_categories,
             create_category,
             recent_mail,
+            set_flag,
+            flag_notes,
             set_categories,
             mail_aliases,
             list_search_folders,
