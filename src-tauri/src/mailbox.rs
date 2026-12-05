@@ -75,6 +75,38 @@ pub fn categories(email: &str) -> Result<Vec<Category>, String> {
     Ok(parse_categories(&value))
 }
 
+/// A new Outlook category (#176). It needs MailboxSettings.ReadWrite, which
+/// accounts signed in before 1.x may lack: their 403 asks to sign in again.
+pub fn create_category_body(name: &str, color: &str) -> Result<Value, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Name the category.".into());
+    }
+    if name.chars().count() > 255 || name.chars().any(|c| c.is_control() || c == ',' || c == ';') {
+        return Err("A category name can't have commas or semicolons, or be that long.".into());
+    }
+    let preset = color.strip_prefix("preset").and_then(|n| n.parse::<u8>().ok()).filter(|n| *n <= 24);
+    let color = if preset.is_some() { color } else { "none" };
+    Ok(json!({ "displayName": name, "color": color }))
+}
+
+pub fn create_category(email: &str, name: &str, color: &str) -> Result<Category, String> {
+    let body = create_category_body(name, color)?;
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    let value = call(&client, &token, "POST", &format!("{ME}/outlook/masterCategories"), Some(&body)).map_err(|(status, reason)| {
+        if status == 409 {
+            format!("There is already a category called {}.", name.trim())
+        } else {
+            refusal("categories")((status, reason))
+        }
+    })?;
+    Ok(Category {
+        name: value["displayName"].as_str().unwrap_or(name.trim()).to_string(),
+        color: value["color"].as_str().unwrap_or("none").to_string(),
+    })
+}
+
 /// Put exactly these categories on some messages.
 pub fn set_categories(email: &str, ids: &[String], names: &[String]) -> Result<(), String> {
     if ids.is_empty() || ids.len() > 200 {
@@ -566,6 +598,15 @@ mod tests {
             { "displayName": "No address" }
         ]});
         assert_eq!(parse_people(&listed), vec![Person { name: "Ada Lovelace".into(), email: "ada@x.org".into() }]);
+    }
+
+    #[test]
+    fn a_new_category_is_named_and_coloured() {
+        assert_eq!(create_category_body(" Suppliers ", "preset7").unwrap(), json!({ "displayName": "Suppliers", "color": "preset7" }));
+        assert_eq!(create_category_body("Red", "preset25").unwrap()["color"], "none");
+        assert_eq!(create_category_body("Red", "#ff0000").unwrap()["color"], "none");
+        assert!(create_category_body("  ", "preset1").is_err());
+        assert!(create_category_body("a, b", "preset1").is_err());
     }
 
     #[test]

@@ -81,6 +81,7 @@
     "allow-mark-folder-read",
     "allow-empty-folder",
     "allow-mail-categories",
+    "allow-create-category",
     "allow-set-categories",
     "allow-mail-aliases",
     "allow-list-search-folders",

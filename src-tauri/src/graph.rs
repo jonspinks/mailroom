@@ -1859,6 +1859,9 @@ pub fn mail_action_request(kind: &str, message_id: &str) -> Result<MailRequest, 
         // Not junk without moving: only unblocks the sender (undo of a report
         // that sends the mail back somewhere other than the Inbox).
         "unblock" => ("POST", format!("{beta}/markAsNotJunk"), serde_json::json!({ "MoveToInbox": false })),
+        // Report phishing (#176): v1.0, Mail.ReadWrite. Microsoft gets the
+        // report and the message goes to Junk; a report can't be taken back.
+        "phish" => ("POST", format!("{message}/reportMessage"), serde_json::json!({ "IsMessageMoveRequested": true, "ReportAction": "phish" })),
         _ => return Err("That mail action is not available.".into()),
     };
     Ok(MailRequest {
@@ -2315,8 +2318,13 @@ fn apply_each(
             }
         };
         applied.done.push(id.clone());
-        // A move gives the message a new id; so do junk and not junk.
-        if request.url.ends_with("/move") || (request.url.ends_with("/markAsJunk") || request.url.ends_with("/markAsNotJunk")) && request.body.get("MoveToJunk").or(request.body.get("MoveToInbox")) == Some(&serde_json::json!(true)) {
+        // A move gives the message a new id; so do junk, not junk and a
+        // phishing report that moves it.
+        let moves = |key: &str| request.body.get(key) == Some(&serde_json::json!(true));
+        if request.url.ends_with("/move")
+            || (request.url.ends_with("/markAsJunk") || request.url.ends_with("/markAsNotJunk")) && (moves("MoveToJunk") || moves("MoveToInbox"))
+            || request.url.ends_with("/reportMessage") && moves("IsMessageMoveRequested")
+        {
             applied.moved.extend(moved_id(id.trim(), &reply));
         }
     }
@@ -3802,6 +3810,11 @@ mod tests {
         let read = vec![mail_action_request("read", "a").unwrap()];
         let marked = apply_each(&ids[..1], &read, |_| Ok(serde_json::json!({ "id": "a" })));
         assert_eq!((marked.done.len(), marked.moved.len()), (1, 0));
+
+        // A phishing report moves the message to Junk, so its new id is kept.
+        let phish = vec![mail_action_request("phish", "a").unwrap()];
+        let reported = apply_each(&ids[..1], &phish, |_| Ok(serde_json::json!({ "id": "junk-a" })));
+        assert_eq!(reported.moved, vec![MovedId { from: "a".into(), to: "junk-a".into() }]);
     }
 
     #[test]
@@ -4271,6 +4284,9 @@ mod tests {
         assert_eq!(archived.body["destinationId"], "archive");
         assert_eq!(mail_action_request("trash", "m").unwrap().body["destinationId"], "deleteditems");
         assert_eq!(mail_action_request("inbox", "m").unwrap().body["destinationId"], "inbox");
+        let phish = mail_action_request("phish", "m").unwrap();
+        assert_eq!((phish.method.as_str(), phish.url.as_str()), ("POST", "https://graph.microsoft.com/v1.0/me/messages/m/reportMessage"));
+        assert_eq!(phish.body, serde_json::json!({ "IsMessageMoveRequested": true, "ReportAction": "phish" }));
         let junk = mail_action_request("junk", "m").unwrap();
         assert_eq!(junk.url, "https://graph.microsoft.com/beta/me/messages/m/markAsJunk");
         assert_eq!((junk.method.as_str(), junk.body["MoveToJunk"].clone()), ("POST", serde_json::json!(true)));

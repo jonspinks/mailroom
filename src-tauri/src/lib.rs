@@ -1586,6 +1586,17 @@ async fn mail_categories(email: String) -> Result<Vec<mailbox::Category>, String
 }
 
 #[tauri::command]
+async fn create_category(email: String, name: String, color: String) -> Result<mailbox::Category, String> {
+    in_background(move || {
+        if auth::is_google(email.trim()) {
+            return Err(not_for_google("Categories"));
+        }
+        mailbox::create_category(email.trim(), &name, &color)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn set_categories(email: String, message_ids: Vec<String>, categories: Vec<String>) -> Result<(), String> {
     in_background(move || {
         if auth::is_google(email.trim()) {
@@ -2008,8 +2019,8 @@ async fn apply_mail(
             match kind.as_str() {
                 "move" => store::record_move(&email, &destination, &message_ids)?,
                 // Junk goes to the account's Junk folder, which the app names.
-                "junk" if !destination.trim().is_empty() => store::record_move(&email, &destination, &message_ids)?,
-                "junk" => store::forget_messages(&email, &message_ids)?,
+                "junk" | "phish" if !destination.trim().is_empty() => store::record_move(&email, &destination, &message_ids)?,
+                "junk" | "phish" => store::forget_messages(&email, &message_ids)?,
                 "notjunk" => store::record_mail_action(&email, "inbox", &message_ids)?,
                 "unblock" => {}
                 _ => store::record_mail_action(&email, &kind, &message_ids)?,
@@ -2919,6 +2930,7 @@ pub fn run() {
             mark_folder_read,
             empty_folder,
             mail_categories,
+            create_category,
             set_categories,
             mail_aliases,
             list_search_folders,

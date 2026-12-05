@@ -145,6 +145,8 @@
     update_contact: (a) => ({ id: a.contactId, name: a.name, email: a.address, phone: a.phone, title: a.title, company: a.company }), delete_contact: () => null,
     mark_folder_read: () => 3, empty_folder: () => 2,
     mail_categories: () => [{ name: "Jobs", color: "preset4" }, { name: "Urgent", color: "preset0" }], set_categories: () => null,
+    // __categoryTaken: a name the server already has (409).
+    create_category: (a) => (a.name === window.__categoryTaken ? Promise.reject("There is already a category called " + a.name + ".") : { name: a.name, color: a.color }),
     mail_aliases: () => window.__aliases || [],
     list_search_folders: () => window.__searchFolders || [],
     save_search_folder: (a) => ({ id: "sf-1", name: a.name, filter: "contains(subject,'" + String(a.query || "").replace(/'/g, "''") + "')" }),
