@@ -7233,11 +7233,14 @@ async function flushCategoryPicks() {
 // A new Outlook category, put straight on the messages the menu was for.
 async function newCategory(list) {
   const targets = (list || []).filter(m => m && !m.pendingSend);
-  const accountId = String(targets[0] ? targets[0].account : account);
-  // Only one of the accounts themselves: an id such as "__proto__" would
-  // reach Object.prototype through accounts[…] (CodeQL alert 30).
-  if (!Object.prototype.hasOwnProperty.call(accounts, accountId)) return;
-  const acct = accounts[accountId];
+  const wanted = String(targets[0] ? targets[0].account : account);
+  // The account is picked from the list itself, never looked up by that
+  // string: an id such as "__proto__" would otherwise reach Object.prototype
+  // through accounts[…] (CodeQL alert 30; a hasOwnProperty check alone did
+  // not satisfy it).
+  const found = Object.entries(accounts).find(([id]) => id === wanted);
+  if (!found) return;
+  const [accountId, acct] = found;
   if (!acct || isGoogleAccount(accountId)) return;
   const taken = new Set((acct.categories || []).map(c => c.color));
   const color = Object.keys(CATEGORY_COLOURS).slice(0, 11).find(key => !taken.has(key)) || "preset0";
@@ -22121,7 +22124,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.0.20";
+const APP_VERSION = "2.0.21";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
