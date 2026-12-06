@@ -255,8 +255,6 @@ In the app, add an account, choose Google, and paste the client ID and secret (o
 
 Gmail labels show as folders. A message lives in one: the Inbox while it is there, its label once archived, Archive when it has none. Categories, rules, automatic replies, send later, contacts and who's free stay Microsoft-only for now.
 
-The screen is `index.html`. Scope that is not built yet is in `SPEC.md`.
-
 ## How it was made
 
 Mailroom was first written with xAI's Grok 4.7 and finished with
