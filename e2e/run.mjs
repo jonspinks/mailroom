@@ -5179,7 +5179,19 @@ test("the event window's close button works while a compose is open in the pane"
 // ---------------------------------------------------------------- runner
 
 const { server, url } = await serve();
-const browser = await puppeteer.launch({ executablePath: chromePath(), args: ["--no-sandbox"], env: { ...process.env, TZ: "America/Toronto" } });
+// A cold CI runner can take more than puppeteer's 30 s to start Chrome
+// (2026-12-03: "Timed out ... waiting for the WS endpoint URL"). Give it
+// longer, and one more go, before calling the run a failure.
+async function launchBrowser() {
+  const options = { executablePath: chromePath(), args: ["--no-sandbox"], env: { ...process.env, TZ: "America/Toronto" }, timeout: 90000 };
+  try {
+    return await puppeteer.launch(options);
+  } catch (err) {
+    console.error("Chrome did not start (" + (err && err.message || err) + "); trying once more.");
+    return puppeteer.launch(options);
+  }
+}
+const browser = await launchBrowser();
 let passed = 0, failed = 0;
 for (const t of tests.filter(t => t.name.includes(filter))) {
   const page = await browser.newPage();
