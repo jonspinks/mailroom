@@ -211,7 +211,18 @@
       ].concat(window.__farEvent && args && args.start <= window.__farEvent.start && window.__farEvent.start < args.end ? [Object.assign(ev(window.__farEvent.title), window.__farEvent)] : []).concat(window.__span ? [ev("Night shift", { id: "span-1", start: at(22), end: (() => { const x = new Date(d); x.setDate(x.getDate() + 1); x.setHours(2, 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); })() })] : []).concat(window.__allDay ? [ev("Halloween", { id: "hol-1", allDay: true, showAs: "free", start: day + "T00:00:00", end: new Date(d.getTime() + 86400000).toISOString().slice(0, 10) + "T00:00:00" })] : []).concat(window.__sharedCal ? [ev("Maya's 1:1s", { id: "shared-1", calendarId: "AAMkShared", start: at(9), end: at(9, 30), isOrganizer: false })] : []) };
     },
     event_series: () => ({ id: "ser-1", start: "2026-10-01T15:00:00", end: "2026-10-01T15:30:00", allDay: false, recurrence: { pattern: { type: "weekly", interval: 1, daysOfWeek: ["thursday"] }, range: { type: "noEnd", startDate: "2026-10-01" } } }),
-    save_event: (a) => (window.__saveEventFail ? Promise.reject(window.__saveEventFail) : a.eventId || "new-ev"), remove_event: () => null, end_series_before: () => true,
+    // With __serverKeeps, a new event and a delete are what the next
+    // sync_calendar returns, as on a real server.
+    save_event: (a) => {
+      if (window.__saveEventFail) return Promise.reject(window.__saveEventFail);
+      if (window.__serverKeeps && !a.eventId) {
+        const id = "made-" + ((window.__made = window.__made || []).length + 1);
+        window.__made.push({ id, calendarId: a.calendarId, title: a.fields.subject, start: a.fields.start, end: a.fields.end, allDay: !!a.fields.allDay, showAs: "busy", location: a.fields.location || "", notes: "", organizerName: "", organizerEmail: "", attendees: [], isOrganizer: true });
+        return id;
+      }
+      return a.eventId || "new-ev";
+    },
+    remove_event: (a) => { if (window.__serverKeeps) (window.__gone = window.__gone || []).push(a.eventId); return null; }, end_series_before: () => true,
     ai_status: () => window.__ai || { grok: false, claude: false }, message_files: (a) => { const m = window.__inbox.find(x => x.id === a.messageId); return m ? m.files : []; },
     message_invite: (a) => a.messageId === "m2" ? window.__invite || { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "Room 2", response: "", cancelled: false, organizer: false } : null,
     respond_invite: () => null,
@@ -236,6 +247,13 @@
     // parentFolderId). Anything else is a 404: null.
     link_message: (a) => { const m = (window.__server || {})[a.messageId]; return m ? Object.assign({}, m) : null; },
     "plugin:app|version": () => "0.13.2"
+  };
+  const syncCalendar = answers.sync_calendar;
+  answers.sync_calendar = (args) => {
+    const r = syncCalendar(args);
+    if (!window.__serverKeeps || !r) return r;
+    const gone = window.__gone || [];
+    return Object.assign({}, r, { events: (r.events || []).filter(e => !gone.includes(e.id)).concat(window.__made || []) });
   };
   window.__TAURI_INTERNALS__ = {
     invoke: (cmd, args) => {

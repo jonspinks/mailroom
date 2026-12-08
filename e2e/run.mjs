@@ -2267,6 +2267,59 @@ test("contacts, contact lists and a .ics file also close at once and save in the
   await p.evaluate(() => { window.__fail = {}; window.__delays = {}; closePop(); });
 });
 
+test("calendar: a new meeting shows while it saves, and a deleted one goes at once", { fake: true, tz: true, setup: () => { window.__serverKeeps = true; } }, async ({ p, calls, clear, toast }) => {
+  await p.evaluate(() => setView("calendar")); await wait(1000);
+  const onCal = t => p.evaluate(t => ({ data: events.filter(e => e.title === t).map(e => e.pending ? "pending" : e.live ? "live" : "local"), drawn: [...document.querySelectorAll("[data-event]")].some(b => b.textContent.includes(t)) }), t);
+  const day = await p.evaluate(() => dayFromDate(todayDate()) + 1);
+
+  // New: drawn at once as a stand-in; the sync after the save replaces it.
+  await p.evaluate(d => { window.__delays = { save_event: 2500 }; openEventForm({ day: d, start: 600, end: 660 }); }, day); await wait(200);
+  await p.type("[name=title]", "Glaze review");
+  await p.click('#event-form button[type="submit"]'); await wait(150);
+  same(await onCal("Glaze review"), { data: ["pending"], drawn: true }, "on the calendar before the server answers");
+  await p.evaluate(() => syncCalendars(null, true)); await wait(200);
+  same((await onCal("Glaze review")).data, ["live"], "a sync that already has it shows it once, not twice");
+  await p.evaluate(() => { window.__made = []; }); await p.evaluate(() => syncCalendars(null, true)); await wait(200);
+  same((await onCal("Glaze review")).data, [], "(the fake server forgets it, to test the stand-in alone)");
+  // A long save here, so the sync below surely starts before it is done,
+  // however slow the machine (CI was slower than 800 ms).
+  await p.evaluate(d => { window.__delays = { save_event: 4000 }; openEventForm({ day: d, start: 600, end: 660 }); }, day); await wait(200);
+  await p.type("[name=title]", "Glaze review");
+  await p.click('#event-form button[type="submit"]'); await wait(150);
+  await p.evaluate(() => { window.__made = []; }); await p.evaluate(() => syncCalendars(null, true)); await wait(200);
+  same((await onCal("Glaze review")).data, ["pending"], "a sync that hasn't got it yet leaves the stand-in");
+  await p.evaluate(() => { window.__made = [{ id: "made-x", calendarId: "AAMkCal1", title: "Glaze review", start: isoFromDay(dayFromDate(todayDate()) + 1) + "T10:00:00", end: isoFromDay(dayFromDate(todayDate()) + 1) + "T11:00:00", allDay: false, showAs: "busy", location: "", notes: "", organizerName: "", organizerEmail: "", attendees: [], isOrganizer: true }]; });
+  await p.evaluate(() => openEventEditor(events.find(e => e.title === "Glaze review").id, "timed")); await wait(100);
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "it can't be opened while saving");
+  expect((await toast()).includes("Still saving"), "and says why", await toast());
+  await p.waitForFunction(() => !events.some(e => e.pending), { timeout: 10000 }); await wait(300);
+  same(await onCal("Glaze review"), { data: ["live"], drawn: true }, "the real event takes its place, once");
+
+  // New, refused: the stand-in goes and the form comes back.
+  await p.evaluate(d => { window.__delays = { save_event: 1500 }; window.__saveEventFail = "No room."; openEventForm({ day: d, start: 720, end: 780 }); }, day); await wait(200);
+  await p.type("[name=title]", "Refused one");
+  await p.click('#event-form button[type="submit"]'); await wait(100);
+  same((await onCal("Refused one")).data, ["pending"], "shown while it saves");
+  await p.waitForFunction(() => !!document.getElementById("event-form"), { timeout: 10000 }); await wait(100);
+  same([(await onCal("Refused one")).data, await p.evaluate(() => !!document.getElementById("event-form"))], [[], true], "gone on a refusal, and the form is back");
+  await p.evaluate(() => { window.__saveEventFail = null; window.__delays = {}; closePop(); });
+
+  // Delete: gone at once, stays gone through a sync, gone for good after.
+  await p.evaluate(() => { window.__delays = { remove_event: 2500 }; deleteCalendarEvent(events.find(e => e.title === "Single").id, "timed"); }); await wait(150);
+  same(await onCal("Single"), { data: [], drawn: false }, "a deleted event goes at once");
+  await p.evaluate(() => syncCalendars(null, true)); await wait(200);
+  same((await onCal("Single")).data, [], "a sync while it deletes doesn't bring it back");
+  await wait(2800);
+  same((await onCal("Single")).data, [], "and it stays gone");
+  // Delete, refused: it comes back.
+  await p.evaluate(() => { window.__delays = { remove_event: 1500 }; window.__fail = { remove_event: "Locked." }; deleteCalendarEvent(events.find(e => e.title === "Zoom call").id, "timed"); }); await wait(100);
+  same((await onCal("Zoom call")).data, [], "gone while it deletes");
+  await p.waitForFunction(() => events.some(e => e.title === "Zoom call"), { timeout: 10000 }); await wait(100);
+  same(await onCal("Zoom call"), { data: ["live"], drawn: true }, "back when the server refuses");
+  expect((await toast()).includes("Locked."), "with the reason", await toast());
+  await p.evaluate(() => { window.__fail = {}; window.__delays = {}; });
+});
+
 test("calendar: new repeating event, edit sends only changes, series and invites", { fake: true, tz: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => setView("calendar")); await wait(1000);
   await clear();
