@@ -2157,6 +2157,50 @@ test("sanitised mail is reused, and settings read on paint stay current (#77)", 
 
 // ---------------------------------------------------------------- calendar
 
+test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, tz: true }, async ({ p, calls, clear, toast }) => {
+  await p.evaluate(() => setView("calendar")); await wait(1000);
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 1500 }; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Slow server");
+  await p.click('#event-form button[type="submit"]'); await wait(150);
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "the form closes before the server answers");
+  same((await calls("save_event")).map(a => a.fields.subject), ["Slow server"], "the save is already on its way");
+  expect((await toast()).includes("Adding event"), "says it is being added", await toast());
+  await wait(1800);
+  expect((await toast()).includes("Event added"), "confirms once the server answers", await toast());
+
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 300 }; window.__saveEventFail = "Microsoft refused the meeting."; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Refused");
+  await p.type("[name=where]", "Studio");
+  await p.click('#event-form button[type="submit"]'); await wait(100);
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "closed while saving");
+  await wait(600);
+  const back = await p.evaluate(() => {
+    const f = document.getElementById("event-form");
+    return f && { title: f.querySelector("[name=title]").value, where: f.querySelector("[name=where]").value, error: document.getElementById("event-error").textContent, shown: !document.getElementById("event-error").hidden, save: !f.querySelector('button[type="submit"]').disabled, backdrop: !!document.getElementById("backdrop") };
+  });
+  same(back, { title: "Refused", where: "Studio", error: "Microsoft refused the meeting.", shown: true, save: true, backdrop: true }, "a failed save brings the form back as it was, with the reason");
+  await p.evaluate(() => { window.__saveEventFail = null; window.__delays = {}; });
+  await clear();
+  await p.click('#event-form button[type="submit"]'); await wait(400);
+  same((await calls("save_event")).map(a => [a.fields.subject, a.fields.location]), [["Refused", "Studio"]], "and Save works again from it");
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "closed after the retry");
+
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 300 }; window.__saveEventFail = "No network."; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Behind another");
+  await p.click('#event-form button[type="submit"]'); await wait(100);
+  await p.evaluate(() => openEventForm({ day: dayFromDate(todayDate()) + 3, start: 600, end: 660 })); await wait(100);
+  await p.type("[name=title]", "Second one");
+  await wait(500);
+  same(await p.$eval("#event-form [name=title]", e => e.value), "Second one", "a form opened meanwhile is left alone");
+  expect((await toast()).includes("No network."), "the failure is told in a toast", await toast());
+  await p.click("#toast .toast-action"); await wait(150);
+  same(await p.$eval("#event-form [name=title]", e => e.value), "Behind another", "Open brings the failed one back");
+  await p.evaluate(() => { window.__saveEventFail = null; window.__delays = {}; closePop(); });
+});
+
 test("calendar: new repeating event, edit sends only changes, series and invites", { fake: true, tz: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => setView("calendar")); await wait(1000);
   await clear();

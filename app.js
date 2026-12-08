@@ -14840,8 +14840,16 @@ async function saveLiveEvent(job) {
   if (!editing || reminderPick !== seed.reminder) fields.reminder = reminderPick;
   const teamsBox = form.querySelector("[name=teams]");
   if (teamsBox && !document.getElementById("teams-row").hidden && teamsBox.checked) fields.teams = true;
-  const save = form.querySelector('button[type="submit"]');
-  if (save) save.disabled = true;
+  // Everything the save needs has been read off the form by now. The form
+  // closes straight away and the server is asked in the background: waiting
+  // for Microsoft or Google (invites, a Teams link) could take seconds, and
+  // Save looked as if it did nothing (2026-12-08). The form is kept, not
+  // rebuilt, so a failed save can bring it back exactly as it was.
+  closePop();
+  const shown = dateFromDay(dayNum);
+  calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
+  setView("calendar");
+  toast(editing ? "Saving event…" : "Adding event…");
   const call = (eventId, calendarId, extra) => tauriInvoke("save_event", {
     email: acct.email,
     eventId: eventId || null,
@@ -14871,14 +14879,22 @@ async function saveLiveEvent(job) {
       await answerLiveMeeting(owner, String(seed.eventId || seed.id).split("@")[0], reply, title);
     }
   } catch (err) {
-    if (save) save.disabled = false;
-    fail(String(err && err.message || err || "The event could not be saved."));
+    const text = String(err && err.message || err || "The event could not be saved.");
+    const reopen = () => {
+      if (popRoot.children.length) closePop();
+      const backdrop = document.createElement("div");
+      backdrop.className = "backdrop dim";
+      backdrop.id = "backdrop";
+      backdrop.onclick = closePop;
+      popRoot.append(backdrop, form);
+      fail(text);
+    };
+    // Bring the form back with the reason, unless something else is open
+    // now: then ask first, so that isn't swept away.
+    if (popRoot.children.length) toast("The event wasn't saved: " + text, { label: "Open", run: reopen });
+    else reopen();
     return;
   }
-  closePop();
-  const shown = dateFromDay(dayNum);
-  calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
-  setView("calendar");
   toast(editing ? "Event updated" : "Event added");
   await syncCalendars(owner, true);
   if (view === "calendar") render();
