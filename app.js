@@ -13902,6 +13902,7 @@ function shiftedRecurrence(rec, days) {
 // minutes). One over several days moves as a whole; an occurrence of a
 // series asks whether the series moves too, as the editor does.
 async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
+  if (eventBusySaving(ev)) return;
   if (calendarReadOnly(ev.calendar)) {
     render();
     return toast("This calendar is read-only.");
@@ -14353,6 +14354,7 @@ function applyEventResponse(ev, response) {
 
 function deleteCalendarEvent(id, kind) {
   const live = findCalendarEvent(id, kind);
+  if (eventBusySaving(live)) return;
   if (live && live.live && serverCalendar(live.calendar)) {
     deleteLiveEvent(live);
     return;
@@ -14589,6 +14591,14 @@ async function deleteLiveEvent(ev) {
     if (sure !== "yes") return;
   }
   const instance = String(ev.eventId || ev.id).split("@")[0];
+  // Gone from the calendar at once; back if the server refuses (2026-12-08).
+  const master = ev.seriesMasterId;
+  const inSeries = e => !!master && (e.seriesMasterId === master || String(e.eventId || "") === master);
+  const hidden = hideLiveEvents(e => e.account === ev.account && (
+    scope === "this" ? String(e.eventId || e.id).split("@")[0] === instance
+      : scope === "all" ? inSeries(e)
+        : inSeries(e) && e.day >= ev.day));
+  if (view === "calendar") render();
   try {
     if (scope === "this") {
       await tauriInvoke("remove_event", { email: acct.email, eventId: instance, how });
@@ -14599,11 +14609,15 @@ async function deleteLiveEvent(ev) {
       if (!ended) await tauriInvoke("remove_event", { email: acct.email, eventId: ev.seriesMasterId, how });
     }
   } catch (err) {
+    hidden.restore();
+    if (view === "calendar") render();
     toast(String(err && err.message || err || "The event could not be removed."));
     return;
   }
   toast(how === "cancel" ? "Meeting cancelled · " + ev.title : how === "decline" ? "Declined · " + ev.title : "Deleted · " + ev.title);
-  await syncCalendars(ev.account, true);
+  // Kept hidden until a sync from after the delete, so one already on its
+  // way can't bring it back for a moment.
+  try { await syncCalendars(ev.account, true); } finally { hidden.done(); }
   if (view === "calendar") render();
 }
 
@@ -14861,13 +14875,36 @@ async function saveLiveEvent(job) {
     calendarId: calendarId || null,
     fields: Object.assign({}, fields, extra || {})
   });
+  // A new event shows on the calendar straight away (see addPendingEvent).
+  let standIn = null;
   const saved = await saveInBackground({
     busy: editing ? "Saving event…" : "Adding event…",
     failed: "The event wasn't saved",
     closed: () => {
+      if (!editing) {
+        hiddenCal.delete(calId);
+        standIn = addPendingEvent({
+          account: owner,
+          calendar: calId,
+          title,
+          where: fields.location,
+          notes,
+          showAs: fields.showAs,
+          response: "",
+          tentative: false,
+          isOrganizer: true,
+          organizer: null,
+          attendees: people.map(p => ({ email: p.email, name: p.name, status: "none" }))
+        }, dayNum, job.endDayNum, whole, begin, finish);
+      }
       const shown = dateFromDay(dayNum);
       calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
       setView("calendar");
+    },
+    undo: () => {
+      if (!standIn) return;
+      dropPendingEvent(standIn);
+      if (view === "calendar") render();
     }
   }, async () => {
     if (!editing) {
@@ -14893,6 +14930,7 @@ async function saveLiveEvent(job) {
     }
   }, fail);
   if (!saved) return;
+  if (standIn) pendingEntries(standIn).forEach(e => { e.pendingSaved = Date.now(); });
   toast(editing ? "Event updated" : "Event added");
   await syncCalendars(owner, true);
   if (view === "calendar") render();
@@ -14953,7 +14991,7 @@ function mergeAttendees(previous, next) {
 
 async function openEventEditor(id, kind) {
   const ev = findCalendarEvent(id, kind);
-  if (!ev) return;
+  if (!ev || eventBusySaving(ev)) return;
   const options = {};
   if (inRecurringSeries(ev)) {
     const scope = await chooseSeriesScope("Open", ev.title);
@@ -22484,7 +22522,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.4";
+const APP_VERSION = "2.1.5";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -23551,12 +23589,70 @@ function applyLiveCalendars(accountId, list) {
   rememberAccount(accountId);
 }
 
-function installLiveEvents(accountId, items) {
+// A new event is drawn as soon as Save is clicked, while the server makes it
+// (2026-12-08). It is marked pending, not live, so a sync leaves it alone
+// until one that began after the save was done: that sync brings the real
+// event and the stand-in goes.
+function addPendingEvent(base, dayNum, endDayNum, whole, begin, finish) {
+  const key = "pending-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
+  const last = endDayNum == null ? dayNum : endDayNum;
+  for (let day = dayNum; day <= last; day++) {
+    const id = last > dayNum ? key + "@" + isoFromDay(day) : key;
+    const entry = Object.assign({}, base, { id, day, pending: key, pendingSaved: 0 });
+    if (whole) { allday.push(entry); continue; }
+    const from = day === dayNum ? begin : 0;
+    const to = day === last ? finish : 24 * 60;
+    if (to > from) events.push(Object.assign(entry, { start: from, end: to }));
+  }
+  return key;
+}
+
+function pendingEntries(key) {
+  return [...events, ...allday].filter(e => e.pending === key);
+}
+
+function dropPendingEvent(key) {
+  for (const list of [events, allday]) {
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].pending === key) list.splice(i, 1);
+  }
+}
+
+// Events being deleted stay off the calendar while the server is asked,
+// even if a sync lands meanwhile (2026-12-08).
+const hidingLive = new Set();
+
+function hideLiveEvents(match) {
+  const kept = [];
+  for (const list of [events, allday]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (match(list[i])) kept.push([list, list.splice(i, 1)[0]]);
+    }
+  }
+  hidingLive.add(match);
+  return {
+    done: () => hidingLive.delete(match),
+    restore: () => {
+      hidingLive.delete(match);
+      kept.forEach(([list, entry]) => { if (!list.includes(entry)) list.push(entry); });
+    }
+  };
+}
+
+function eventBusySaving(ev) {
+  if (!ev || !ev.pending) return false;
+  render();
+  toast("Still saving this event…");
+  return true;
+}
+
+function installLiveEvents(accountId, items, began) {
   for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].account === accountId && events[i].live) events.splice(i, 1);
+    const e = events[i];
+    if (e.account === accountId && (e.live || (e.pending && e.pendingSaved && began != null && e.pendingSaved <= began))) events.splice(i, 1);
   }
   for (let i = allday.length - 1; i >= 0; i--) {
-    if (allday[i].account === accountId && allday[i].live) allday.splice(i, 1);
+    const e = allday[i];
+    if (e.account === accountId && (e.live || (e.pending && e.pendingSaved && began != null && e.pendingSaved <= began))) allday.splice(i, 1);
   }
   (items || []).forEach(item => {
     if (!item || !item.id || dismissedLive.has(String(item.id))) return;
@@ -23610,8 +23706,24 @@ function installLiveEvents(accountId, items) {
       const span = slices.length > 1 ? { spanStart: item.start, spanEnd: item.end } : {};
       events.push(Object.assign({}, shared, span, slice, { id }));
     });
-  });
+  });  // A stand-in whose real event this sync already brought goes too: the
+  // server can have made it before its answer to the save arrived.
+  const real = new Set([...events, ...allday].filter(e => e.live && e.account === accountId).map(e => [e.calendar, e.title, e.day, e.start == null ? "all" : e.start].join("\n")));
+  for (const list of [events, allday]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (e.pending && e.account === accountId && real.has([e.calendar, e.title, e.day, e.start == null ? "all" : e.start].join("\n"))) list.splice(i, 1);
+    }
+  }
+  if (hidingLive.size) {
+    for (const list of [events, allday]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].account === accountId && [...hidingLive].some(match => match(list[i]))) list.splice(i, 1);
+      }
+    }
+  }
 }
+
 
 function installLiveContacts(accountId, items) {
   for (let i = contacts.length - 1; i >= 0; i--) {
@@ -23908,6 +24020,7 @@ async function syncCalendars(accountId, paint) {
     if (token !== calendarSyncToken) return;
     const acct = accounts[id];
     if (!acct || !acct.signedIn) continue;
+    const began = Date.now();
     try {
       const result = await tauriInvoke("sync_calendar", {
         email: acct.email,
@@ -23916,7 +24029,7 @@ async function syncCalendars(accountId, paint) {
       });
       if (token !== calendarSyncToken) return;
       applyLiveCalendars(id, result && result.calendars);
-      installLiveEvents(id, result && result.events);
+      installLiveEvents(id, result && result.events, began);
       calendarSynced.set(id, { start: range.start, end: range.end });
       recordDirectory(id, "calendar", null);
     } catch (err) {
