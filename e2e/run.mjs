@@ -2157,6 +2157,116 @@ test("sanitised mail is reused, and settings read on paint stay current (#77)", 
 
 // ---------------------------------------------------------------- calendar
 
+test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, tz: true }, async ({ p, calls, clear, toast }) => {
+  await p.evaluate(() => setView("calendar")); await wait(1000);
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 1500 }; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Slow server");
+  await p.click('#event-form button[type="submit"]'); await wait(150);
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "the form closes before the server answers");
+  same((await calls("save_event")).map(a => a.fields.subject), ["Slow server"], "the save is already on its way");
+  expect((await toast()).includes("Adding event"), "says it is being added", await toast());
+  await wait(1800);
+  expect((await toast()).includes("Event added"), "confirms once the server answers", await toast());
+
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 300 }; window.__saveEventFail = "Microsoft refused the meeting."; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Refused");
+  await p.type("[name=where]", "Studio");
+  await p.click('#event-form button[type="submit"]'); await wait(100);
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "closed while saving");
+  await wait(600);
+  const back = await p.evaluate(() => {
+    const f = document.getElementById("event-form");
+    return f && { title: f.querySelector("[name=title]").value, where: f.querySelector("[name=where]").value, error: document.getElementById("event-error").textContent, shown: !document.getElementById("event-error").hidden, save: !f.querySelector('button[type="submit"]').disabled, backdrop: !!document.getElementById("backdrop") };
+  });
+  same(back, { title: "Refused", where: "Studio", error: "Microsoft refused the meeting.", shown: true, save: true, backdrop: true }, "a failed save brings the form back as it was, with the reason");
+  await p.evaluate(() => { window.__saveEventFail = null; window.__delays = {}; });
+  await clear();
+  await p.click('#event-form button[type="submit"]'); await wait(400);
+  same((await calls("save_event")).map(a => [a.fields.subject, a.fields.location]), [["Refused", "Studio"]], "and Save works again from it");
+  same(await p.evaluate(() => !!document.getElementById("event-form")), false, "closed after the retry");
+
+  await clear();
+  await p.evaluate(() => { window.__delays = { save_event: 300 }; window.__saveEventFail = "No network."; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
+  await p.type("[name=title]", "Behind another");
+  await p.click('#event-form button[type="submit"]'); await wait(100);
+  await p.evaluate(() => openEventForm({ day: dayFromDate(todayDate()) + 3, start: 600, end: 660 })); await wait(100);
+  await p.type("[name=title]", "Second one");
+  await wait(500);
+  same(await p.$eval("#event-form [name=title]", e => e.value), "Second one", "a form opened meanwhile is left alone");
+  expect((await toast()).includes("No network."), "the failure is told in a toast", await toast());
+  await p.click("#toast .toast-action"); await wait(150);
+  same(await p.$eval("#event-form [name=title]", e => e.value), "Behind another", "Open brings the failed one back");
+  await p.evaluate(() => { window.__saveEventFail = null; window.__delays = {}; closePop(); });
+});
+
+test("contacts, contact lists and a .ics file also close at once and save in the background", { fake: true, tz: true, setup: () => {
+  window.__lists = { "jon@example.com": [{ id: "DL1", name: "Kiln crew", members: [{ key: "ana@example.org", name: "Ana Ruiz", kind: "oneOff", memberId: "" }] }] };
+} }, async ({ p, calls, clear, toast }) => {
+  const formOpen = sel => p.evaluate(s => !!document.querySelector(s), sel);
+  await p.evaluate(() => syncContacts()); await wait(400);
+  await p.evaluate(() => { setView("people"); render(); }); await wait(300);
+
+  // New contact: closes before the server answers, listed once it does.
+  await p.evaluate(() => { window.__delays = { create_contact: 800 }; openContactForm(); }); await wait(150);
+  await p.type("#contact-form [name=name]", "Cy Park");
+  await p.type("#contact-form [name=email]", "cy@example.org");
+  await p.click("#contact-form [type=submit]"); await wait(150);
+  same(await formOpen("#contact-form"), false, "the contact form closes at once");
+  expect((await toast()).includes("Adding contact"), "says it is being added", await toast());
+  await wait(1000);
+  same(await p.evaluate(() => contacts.filter(c => c.email === "cy@example.org").map(c => c.live)), [true], "listed once the server made it");
+
+  // Edit refused: shown at once, put back, and the form returns as typed.
+  await p.evaluate(() => { window.__delays = { update_contact: 400 }; window.__fail = { update_contact: "Microsoft refused the change." }; openContactForm(contacts.find(c => c.id === "c1")); }); await wait(150);
+  await p.$eval("#contact-form [name=title]", e => { e.value = "Engineer"; });
+  await p.click("#contact-form [type=submit]"); await wait(100);
+  same([await formOpen("#contact-form"), await p.evaluate(() => contacts.find(c => c.id === "c1").title)], [false, "Engineer"], "closed, with the change shown straight away");
+  await wait(600);
+  same(await p.evaluate(() => [contacts.find(c => c.id === "c1").title, document.querySelector("#contact-form [name=title]")?.value, document.getElementById("contact-error")?.textContent]),
+    ["", "Engineer", "Microsoft refused the change."], "the contact is put back and the form returns with the reason");
+  await p.evaluate(() => { window.__fail = {}; window.__delays = {}; }); await clear();
+  await p.click("#contact-form [type=submit]"); await wait(300);
+  same((await calls("update_contact")).map(a => a.title), ["Engineer"], "and Save works again from it");
+
+  // Contact list: Save closes at once; a refused delete brings the list back.
+  await p.evaluate(() => { window.__delays = { save_contact_list: 600 }; openContactListForm(contactLists[0]); }); await wait(150);
+  await p.$eval("#contact-list-form input[name=name]", i => { i.value = "Kiln team"; });
+  await p.click("#contact-list-form button[type=submit]"); await wait(150);
+  same(await formOpen("#contact-list-form"), false, "the list form closes at once");
+  await wait(800);
+  expect((await toast()).includes("Contact list saved"), "and says so when saved", await toast());
+  await p.evaluate(() => { window.__delays = { delete_contact_list: 300 }; window.__fail = { delete_contact_list: "Not allowed." }; openContactListForm(contactLists[0]); }); await wait(150);
+  await p.click("#clist-delete"); await p.click("#clist-delete"); await wait(100);
+  same([await formOpen("#contact-list-form"), await p.evaluate(() => contactLists.length)], [false, 0], "deleting closes and hides the list at once");
+  await wait(500);
+  same(await p.evaluate(() => [contactLists.length, document.querySelector("#clist-error")?.textContent, document.querySelector("#clist-delete")?.textContent]),
+    [1, "Not allowed.", "Delete list"], "a refusal puts the list back and reopens it");
+  await p.evaluate(() => { window.__fail = {}; window.__delays = {}; closePop(); });
+
+  // .ics: closes at once; when none could be added the dialog comes back.
+  await p.evaluate(() => setView("calendar")); await wait(600);
+  const ics = { kind: "ics", file: "trip.ics", events: [
+    { summary: "One", location: "", notes: "", allDay: false, start: "2026-11-24T09:00:00", end: "2026-11-24T10:00:00", zone: "UTC", repeats: false },
+    { summary: "Two", location: "", notes: "", allDay: false, start: "2026-11-25T09:00:00", end: "2026-11-25T10:00:00", zone: "UTC", repeats: false }
+  ] };
+  await clear();
+  await p.evaluate(r => { window.__delays = { save_event: 400 }; openLaunchRequest(r); }, ics); await wait(300);
+  await p.select("#ics-calendar", "AAMkCal1");
+  await p.click("#ics-add"); await wait(150);
+  same(await formOpen(".ics-dialog"), false, "the .ics dialog closes at once");
+  expect((await toast()).includes("Adding 2 events"), "says what it is adding", await toast());
+  await wait(1000);
+  same((await calls("save_event")).map(c => c.fields.subject), ["One", "Two"], "both are added");
+  expect((await toast()).includes("Added 2 events"), "and says so", await toast());
+  await p.evaluate(r => { window.__delays = { save_event: 200 }; window.__fail = { save_event: "Calendar is full." }; openLaunchRequest(r); }, ics); await wait(300);
+  await p.select("#ics-calendar", "AAMkCal1");
+  await p.click("#ics-add"); await wait(700);
+  same(await p.evaluate(() => [!!document.querySelector(".ics-dialog"), document.querySelector("#ics-error")?.textContent]), [true, "Calendar is full."], "none added: the dialog comes back with the reason");
+  await p.evaluate(() => { window.__fail = {}; window.__delays = {}; closePop(); });
+});
+
 test("calendar: new repeating event, edit sends only changes, series and invites", { fake: true, tz: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => setView("calendar")); await wait(1000);
   await clear();

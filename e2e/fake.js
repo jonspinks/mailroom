@@ -211,7 +211,7 @@
       ].concat(window.__farEvent && args && args.start <= window.__farEvent.start && window.__farEvent.start < args.end ? [Object.assign(ev(window.__farEvent.title), window.__farEvent)] : []).concat(window.__span ? [ev("Night shift", { id: "span-1", start: at(22), end: (() => { const x = new Date(d); x.setDate(x.getDate() + 1); x.setHours(2, 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); })() })] : []).concat(window.__allDay ? [ev("Halloween", { id: "hol-1", allDay: true, showAs: "free", start: day + "T00:00:00", end: new Date(d.getTime() + 86400000).toISOString().slice(0, 10) + "T00:00:00" })] : []).concat(window.__sharedCal ? [ev("Maya's 1:1s", { id: "shared-1", calendarId: "AAMkShared", start: at(9), end: at(9, 30), isOrganizer: false })] : []) };
     },
     event_series: () => ({ id: "ser-1", start: "2026-10-01T15:00:00", end: "2026-10-01T15:30:00", allDay: false, recurrence: { pattern: { type: "weekly", interval: 1, daysOfWeek: ["thursday"] }, range: { type: "noEnd", startDate: "2026-10-01" } } }),
-    save_event: (a) => a.eventId || "new-ev", remove_event: () => null, end_series_before: () => true,
+    save_event: (a) => (window.__saveEventFail ? Promise.reject(window.__saveEventFail) : a.eventId || "new-ev"), remove_event: () => null, end_series_before: () => true,
     ai_status: () => window.__ai || { grok: false, claude: false }, message_files: (a) => { const m = window.__inbox.find(x => x.id === a.messageId); return m ? m.files : []; },
     message_invite: (a) => a.messageId === "m2" ? window.__invite || { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "Room 2", response: "", cancelled: false, organizer: false } : null,
     respond_invite: () => null,
@@ -241,9 +241,13 @@
     invoke: (cmd, args) => {
       window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
       const answer = answers[cmd];
-      const value = answer ? answer(args || {}) : null;
+      // A test can make a command refuse: window.__fail = { cmd: "reason" }.
+      const refused = (window.__fail || {})[cmd];
+      const value = refused ? Promise.reject(refused) : answer ? answer(args || {}) : null;
       // A test can make a command answer late, as a real server does.
       const late = (window.__delays || {})[cmd];
+      // A refusal held back for a delay isn't unhandled meanwhile.
+      if (late && value && typeof value.catch === "function") value.catch(() => {});
       return late ? new Promise(ok => setTimeout(() => ok(value), late)) : Promise.resolve(value);
     },
     transformCallback: () => 0
