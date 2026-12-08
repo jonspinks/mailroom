@@ -5044,63 +5044,67 @@ function openContactForm(existing) {
       color: contactColors[accounts[accountId].cls] || "#0f6cbd"
     };
     if (inDesktop() && !accounts[accountId].signedIn) return fail("That account is not signed in.");
-    if (inDesktop()) {
-      const submit = form.querySelector("[type=submit]");
-      submit.disabled = true;
-      submit.textContent = "Saving…";
-      try {
-        const saved = await tauriInvoke("create_contact", {
-          email: accounts[accountId].email,
-          name,
-          address: email,
-          phone: person.phone,
-          title: person.title,
-          company: person.company
-        });
-        if (saved && saved.id) person.id = saved.id;
-        person.live = true;
-        if (saved && saved.name) person.name = saved.name;
-      } catch (err) {
-        submit.disabled = false;
-        submit.textContent = "Save";
-        return fail(String(err && err.message || err));
+    const place = () => {
+      contacts.push(person);
+      selectedContact = person.id;
+      if (contactAccount !== "all" && contactAccount !== person.account) contactAccount = person.account;
+      const q = query.trim().toLowerCase();
+      const blob = (person.name + person.email + person.company + person.title + accounts[person.account].name).toLowerCase();
+      if (q && !blob.includes(q)) {
+        query = "";
+        const box = document.getElementById("q");
+        if (box) box.value = "";
       }
+    };
+    if (!inDesktop()) {
+      place();
+      closePop();
+      setView("people");
+      toast("Contact added");
+      return;
     }
-    contacts.push(person);
-    selectedContact = person.id;
-    if (contactAccount !== "all" && contactAccount !== person.account) contactAccount = person.account;
-    const q = query.trim().toLowerCase();
-    const blob = (person.name + person.email + person.company + person.title + accounts[person.account].name).toLowerCase();
-    if (q && !blob.includes(q)) {
-      query = "";
-      const box = document.getElementById("q");
-      if (box) box.value = "";
-    }
-    closePop();
-    setView("people");
+    // Closes now; the contact is listed once the server has made it.
+    const made = await saveInBackground({ busy: "Adding contact…", failed: "The contact wasn't added" }, async () => {
+      const saved = await tauriInvoke("create_contact", {
+        email: accounts[accountId].email,
+        name,
+        address: email,
+        phone: person.phone,
+        title: person.title,
+        company: person.company
+      });
+      if (saved && saved.id) person.id = saved.id;
+      person.live = true;
+      if (saved && saved.name) person.name = saved.name;
+    }, fail);
+    if (!made) return;
+    place();
+    if (view === "people") render();
     toast("Contact added");
   };
 }
 
 async function saveContactEdit(person, next, form, fail) {
-  const submit = form.querySelector("[type=submit]");
-  if (inDesktop() && person.live) {
-    const acct = accounts[person.account];
-    if (!acct || !acct.signedIn) return fail("That account is not signed in.");
-    submit.disabled = true;
-    submit.textContent = "Saving…";
-    try {
-      await tauriInvoke("update_contact", { email: acct.email, contactId: person.id, name: next.name, address: next.email, phone: next.phone, title: next.title, company: next.company });
-    } catch (err) {
-      submit.disabled = false;
-      submit.textContent = "Save";
-      return fail(String(err && err.message || err));
-    }
-  }
+  const live = inDesktop() && person.live;
+  const acct = accounts[person.account];
+  if (live && (!acct || !acct.signedIn)) return fail("That account is not signed in.");
+  // The change shows at once; a refusal puts the contact back as it was and
+  // reopens the form with what was typed.
+  const before = { name: person.name, email: person.email, phone: person.phone, title: person.title, company: person.company, initials: person.initials };
   Object.assign(person, next, { initials: contactInitials(next.name) });
-  closePop();
-  render();
-  toast("Contact saved");
+  if (!live) {
+    closePop();
+    render();
+    toast("Contact saved");
+    return;
+  }
+  const saved = await saveInBackground({
+    busy: "Saving contact…",
+    failed: "The contact wasn't saved",
+    closed: () => render(),
+    undo: () => { Object.assign(person, before); render(); }
+  }, () => tauriInvoke("update_contact", { email: acct.email, contactId: person.id, name: next.name, address: next.email, phone: next.phone, title: next.title, company: next.company }), fail);
+  if (saved) toast("Contact saved");
 }
 
 async function deleteContact(person) {
@@ -12566,29 +12570,37 @@ function showCalendarFile(request) {
     const error = form.querySelector("#ics-error");
     if (!picked.length) { error.hidden = false; error.textContent = "Choose an event to add."; return; }
     if (!acct) return;
-    const button = form.querySelector("#ics-add");
-    button.disabled = true;
+    // Closes now and adds the events in the background (2026-12-08): a file
+    // of many events took a server call each before the dialog went away.
+    // If none could be added, the dialog comes back with the reason.
     let added = 0;
     let problem = "";
-    for (const item of picked) {
-      try {
-        await tauriInvoke("save_event", { email: acct.email, eventId: null, calendarId: calId, fields: {
-          subject: String(item.summary || "").slice(0, 500), location: String(item.location || "").slice(0, 500), notes: String(item.notes || ""),
-          start: item.local.start, end: item.local.end, timeZone: calendarZone(), allDay: item.local.allDay, showAs: "busy"
-        } });
-        added += 1;
-      } catch (err) {
-        problem = String(err && err.message || err || "That event could not be added.");
-      }
-    }
-    if (!added) { button.disabled = false; error.hidden = false; error.textContent = problem; return; }
-    closePop();
     const cal = calendars.find(c => c.id === calId);
+    const done = await saveInBackground({
+      busy: picked.length === 1 ? "Adding the event…" : "Adding " + picked.length + " events…",
+      failed: picked.length === 1 ? "The event wasn't added" : "The events weren't added",
+      closed: () => {
+        hiddenCal.delete(calId);
+        const first = dayFromIso(picked[0].local.start.slice(0, 10));
+        if (first != null) calFocus = dateFromDay(first);
+        setView("calendar");
+      }
+    }, async () => {
+      for (const item of picked) {
+        try {
+          await tauriInvoke("save_event", { email: acct.email, eventId: null, calendarId: calId, fields: {
+            subject: String(item.summary || "").slice(0, 500), location: String(item.location || "").slice(0, 500), notes: String(item.notes || ""),
+            start: item.local.start, end: item.local.end, timeZone: calendarZone(), allDay: item.local.allDay, showAs: "busy"
+          } });
+          added += 1;
+        } catch (err) {
+          problem = String(err && err.message || err || "That event could not be added.");
+        }
+      }
+      if (!added) throw problem;
+    }, (text) => { error.hidden = false; error.textContent = text; });
+    if (!done) return;
     toast((added === 1 ? "Added to " : "Added " + added + " events to ") + (cal ? cal.name : "the calendar") + (problem ? ". " + problem : ""));
-    hiddenCal.delete(calId);
-    const first = dayFromIso(picked[0].local.start.slice(0, 10));
-    if (first != null) calFocus = dateFromDay(first);
-    setView("calendar");
     refreshLiveCalendar();
   };
   const first = form.querySelector("#ics-add");
@@ -14840,23 +14852,24 @@ async function saveLiveEvent(job) {
   if (!editing || reminderPick !== seed.reminder) fields.reminder = reminderPick;
   const teamsBox = form.querySelector("[name=teams]");
   if (teamsBox && !document.getElementById("teams-row").hidden && teamsBox.checked) fields.teams = true;
-  // Everything the save needs has been read off the form by now. The form
+  // Everything the save needs has been read off the form by now, so it
   // closes straight away and the server is asked in the background: waiting
-  // for Microsoft or Google (invites, a Teams link) could take seconds, and
-  // Save looked as if it did nothing (2026-12-08). The form is kept, not
-  // rebuilt, so a failed save can bring it back exactly as it was.
-  closePop();
-  const shown = dateFromDay(dayNum);
-  calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
-  setView("calendar");
-  toast(editing ? "Saving event…" : "Adding event…");
+  // for an invite or a Teams link, Save looked as if it did nothing.
   const call = (eventId, calendarId, extra) => tauriInvoke("save_event", {
     email: acct.email,
     eventId: eventId || null,
     calendarId: calendarId || null,
     fields: Object.assign({}, fields, extra || {})
   });
-  try {
+  const saved = await saveInBackground({
+    busy: editing ? "Saving event…" : "Adding event…",
+    failed: "The event wasn't saved",
+    closed: () => {
+      const shown = dateFromDay(dayNum);
+      calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
+      setView("calendar");
+    }
+  }, async () => {
     if (!editing) {
       await call(null, calId, repeating ? { recurrence: repeating } : {});
     } else if (seed.scope === "all") {
@@ -14878,23 +14891,8 @@ async function saveLiveEvent(job) {
     if (invite && reply && reply !== (seed.response || "")) {
       await answerLiveMeeting(owner, String(seed.eventId || seed.id).split("@")[0], reply, title);
     }
-  } catch (err) {
-    const text = String(err && err.message || err || "The event could not be saved.");
-    const reopen = () => {
-      if (popRoot.children.length) closePop();
-      const backdrop = document.createElement("div");
-      backdrop.className = "backdrop dim";
-      backdrop.id = "backdrop";
-      backdrop.onclick = closePop;
-      popRoot.append(backdrop, form);
-      fail(text);
-    };
-    // Bring the form back with the reason, unless something else is open
-    // now: then ask first, so that isn't swept away.
-    if (popRoot.children.length) toast("The event wasn't saved: " + text, { label: "Open", run: reopen });
-    else reopen();
-    return;
-  }
+  }, fail);
+  if (!saved) return;
   toast(editing ? "Event updated" : "Event added");
   await syncCalendars(owner, true);
   if (view === "calendar") render();
@@ -20941,6 +20939,36 @@ function refreshOpenComposeFrom() {
 
 function closePop() { closeFloatPicker(); popRoot.innerHTML = ""; }
 
+// Close a dialog now and let its save finish in the background (2026-12-08):
+// Microsoft or Google can take seconds, and a dialog waiting on them looks
+// as if Save did nothing. The dialog's own nodes are kept, not rebuilt, so a
+// refusal brings it back exactly as it was and `fail` shows the reason. If
+// something else has been opened meanwhile, a toast offers it instead of
+// sweeping that away. Every value the save needs must be read before this.
+// `say`: busy and failed (toast text), closed (runs once the dialog is
+// gone), undo (takes back anything shown ahead of the server, on failure).
+async function saveInBackground(say, work, fail) {
+  const kept = [...popRoot.children];
+  closePop();
+  if (say.closed) say.closed();
+  if (say.busy) toast(say.busy);
+  try {
+    await work();
+    return true;
+  } catch (err) {
+    const text = String(err && err.message || err || "It could not be saved.");
+    if (say.undo) say.undo();
+    const reopen = () => {
+      if (popRoot.children.length) closePop();
+      popRoot.append(...kept);
+      fail(text);
+    };
+    if (popRoot.children.length) toast(say.failed + ": " + text, { label: "Open", run: reopen });
+    else reopen();
+    return false;
+  }
+}
+
 function confirmDiscard(done) {
   if (document.getElementById("discard-confirm")) return;
   const layer = document.createElement("div");
@@ -22456,7 +22484,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.3";
+const APP_VERSION = "2.1.4";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -23817,15 +23845,23 @@ function openContactListForm(list) {
   });
   const fail = (text) => { const e = form.querySelector("#clist-error"); e.textContent = text; e.hidden = false; };
   const del = form.querySelector("#clist-delete");
+  // Delete and Save close at once and the server is asked in the background;
+  // a refusal brings the form back as it was (2026-12-08).
   if (del) del.onclick = async () => {
     if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Delete it: click again"; return; }
-    try {
-      await tauriInvoke("delete_contact_list", { email: accounts[list.account].email, listId: list.id, list_id: list.id });
-      contactLists = contactLists.filter(l => !(l.account === list.account && l.id === list.id));
-      close();
-      toast("Contact list deleted");
-      render();
-    } catch (err) { fail(String(err && err.message || err)); }
+    const before = contactLists;
+    contactLists = contactLists.filter(l => !(l.account === list.account && l.id === list.id));
+    const gone = await saveInBackground({
+      busy: "Deleting contact list…",
+      failed: "The contact list wasn't deleted",
+      closed: () => render(),
+      undo: () => { contactLists = before; render(); }
+    }, () => tauriInvoke("delete_contact_list", { email: accounts[list.account].email, listId: list.id, list_id: list.id }), (text) => {
+      del.dataset.sure = "";
+      del.textContent = "Delete list";
+      fail(text);
+    });
+    if (gone) toast("Contact list deleted");
   };
   form.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -23834,13 +23870,14 @@ function openContactListForm(list) {
     if (!name) return fail("Name the contact list.");
     const add = parseAddresses(form.elements.add.value).filter(a => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)).map(a => [String(recipientLabel(a) || a), a]);
     const remove = list ? [...removed].map(i => list.members[i]).filter(Boolean).map(m => [m.key, m.kind]) : [];
-    try {
-      await tauriInvoke("save_contact_list", { email: accounts[acct].email, listId: list ? list.id : "", list_id: list ? list.id : "", name: !list || name !== list.name ? name : null, add, remove });
-      await syncContactLists(acct);
-      close();
-      toast(list ? "Contact list saved" : "Contact list made");
-      render();
-    } catch (err) { fail(String(err && err.message || err)); }
+    const saved = await saveInBackground({
+      busy: list ? "Saving contact list…" : "Making contact list…",
+      failed: list ? "The contact list wasn't saved" : "The contact list wasn't made"
+    }, () => tauriInvoke("save_contact_list", { email: accounts[acct].email, listId: list ? list.id : "", list_id: list ? list.id : "", name: !list || name !== list.name ? name : null, add, remove }), fail);
+    if (!saved) return;
+    toast(list ? "Contact list saved" : "Contact list made");
+    await syncContactLists(acct);
+    render();
   };
   form.elements.name.focus();
 }

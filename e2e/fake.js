@@ -241,7 +241,9 @@
     invoke: (cmd, args) => {
       window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
       const answer = answers[cmd];
-      const value = answer ? answer(args || {}) : null;
+      // A test can make a command refuse: window.__fail = { cmd: "reason" }.
+      const refused = (window.__fail || {})[cmd];
+      const value = refused ? Promise.reject(refused) : answer ? answer(args || {}) : null;
       // A test can make a command answer late, as a real server does.
       const late = (window.__delays || {})[cmd];
       // A refusal held back for a delay isn't unhandled meanwhile.
