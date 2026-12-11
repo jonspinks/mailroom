@@ -20131,6 +20131,99 @@ function paintRecipientChips(input) {
   box.querySelectorAll(".recip-token").forEach(el => el.remove());
   input.insertAdjacentHTML("beforebegin", input._recips.map(recipientChipHtml).join(""));
   refreshSendReady(input.form);
+  scheduleMailTips(input.form);
+}
+
+// ---- MailTips (#203), as Outlook shows above To ----
+// Asked once per sender account and address for the session, half a second
+// after the people change. Microsoft only; a refusal shows nothing.
+const mailTipCache = new Map();
+const MAIL_TIP_LIST = 25;
+
+function composeTipAccount(form) {
+  return fromAccountId(formFromValue(form));
+}
+
+function composeTipAddresses(form) {
+  const out = [];
+  RECIPIENT_INPUTS.forEach(sel => {
+    const input = form.querySelector(sel);
+    (input && input._recips || []).forEach(email => {
+      const key = String(addressEmail(email) || email).toLowerCase();
+      if (ADDRESS_SHAPE.test(key) && !out.includes(key)) out.push(key);
+    });
+  });
+  return out;
+}
+
+function scheduleMailTips(form) {
+  if (!form || form.id !== "compose-form") return;
+  clearTimeout(form._tipTimer);
+  form._tipTimer = setTimeout(() => fetchMailTips(form), 500);
+}
+
+async function fetchMailTips(form) {
+  const acctId = composeTipAccount(form);
+  const acct = accounts[acctId];
+  if (inDesktop() && acct && acct.email && !isGoogleAccount(acctId)) {
+    const want = composeTipAddresses(form).filter(a => !mailTipCache.has(acctId + "\n" + a));
+    if (want.length) {
+      try {
+        const tips = await tauriInvoke("mail_tips", { email: acct.email, addresses: want });
+        want.forEach(a => mailTipCache.set(acctId + "\n" + a, null));
+        (tips || []).forEach(t => mailTipCache.set(acctId + "\n" + String(t.address).toLowerCase(), t));
+      } catch (e) {}
+    }
+  }
+  if (form.isConnected) paintMailTips(form);
+}
+
+function mailTipLines(form) {
+  const acctId = composeTipAccount(form);
+  if (!accounts[acctId] || isGoogleAccount(acctId)) return [];
+  const tips = composeTipAddresses(form).map(a => mailTipCache.get(acctId + "\n" + a)).filter(Boolean);
+  const who = t => recipientLabel(t.address) || t.address;
+  const lines = [];
+  tips.filter(t => t.away).forEach(t => lines.push(`<b>${esc(who(t))}</b> has automatic replies on: <i>${esc(t.away)}</i>`));
+  const outside = tips.filter(t => t.external);
+  if (outside.length === 1) lines.push(`<b>${esc(who(outside[0]))}</b> is outside your organisation.`);
+  else if (outside.length > 1) lines.push(`${outside.length} recipients are outside your organisation.`);
+  tips.filter(t => t.members >= MAIL_TIP_LIST).forEach(t => lines.push(`<b>${esc(who(t))}</b> has ${t.members} members${t.externalMembers ? `, ${t.externalMembers} outside your organisation` : ""}.`));
+  tips.filter(t => t.full).forEach(t => lines.push(`<b>${esc(who(t))}</b>'s mailbox is full.`));
+  tips.filter(t => t.restricted).forEach(t => lines.push(`<b>${esc(who(t))}</b> can't receive mail from you.`));
+  tips.filter(t => t.custom).forEach(t => lines.push(`<b>${esc(who(t))}</b>: ${esc(t.custom)}`));
+  return lines;
+}
+
+function paintMailTips(form) {
+  const lines = mailTipLines(form);
+  const said = lines.join("\n");
+  let strip = form.querySelector(".mail-tips");
+  // Hidden by its ✕ until something new is to be said.
+  if (!lines.length || form.dataset.tipsHidden === said) {
+    if (strip) strip.remove();
+  } else {
+    if (!strip) {
+      strip = document.createElement("div");
+      strip.className = "mail-tips";
+      strip.setAttribute("role", "status");
+      const who = form.querySelector(".compose-who");
+      const to = form.querySelector("#to-field, .pop-to");
+      const at = who && !who.hidden && who.offsetParent !== null ? who : to;
+      if (at) at.before(strip);
+      else form.prepend(strip);
+    }
+    strip.innerHTML = `<ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul><button type="button" class="icon-btn mail-tips-x" title="Hide" aria-label="Hide MailTips"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>`;
+    strip.querySelector(".mail-tips-x").onclick = () => { form.dataset.tipsHidden = said; strip.remove(); };
+  }
+  // The person's chip carries a mark, as in Outlook.
+  const acctId = composeTipAccount(form);
+  form.querySelectorAll(".recip-token[data-email], .recip-chip[title]").forEach(chip => {
+    const email = String(chip.dataset.email || chip.getAttribute("title") || "");
+    const tip = mailTipCache.get(acctId + "\n" + String(addressEmail(email) || email).toLowerCase());
+    const marked = !!(tip && (tip.away || tip.full || tip.restricted || tip.external || tip.members >= MAIL_TIP_LIST));
+    chip.classList.toggle("tip-mark", marked);
+  });
 }
 
 // Send (and Send later) stay off while To, Cc and Bcc are all empty, as in
@@ -20432,6 +20525,8 @@ function bindCompose(root, ctx) {
   bindRecipientChips(form);
   form.addEventListener("input", ev => { if (RECIPIENT_INPUTS.some(sel => ev.target.matches && ev.target.matches(sel))) refreshSendReady(form); });
   refreshSendReady(form);
+  scheduleMailTips(form);
+  fromSelect.addEventListener("change", () => scheduleMailTips(form));
   const subjectInput = form.querySelector("#compose-subject");
   const body = form.querySelector("#compose-body");
   function chosenFrom() {
@@ -23065,7 +23160,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.10";
+const APP_VERSION = "2.1.11";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

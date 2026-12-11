@@ -63,6 +63,7 @@ compares them with this list, and opens an issue for anything new.
 | Importance, read receipt | ✅ |
 | Recipient suggestions | ✅ people you mail, plus the directory (**M**) |
 | Recipients as chips | ✅ drag between To, Cc and Bcc; Ctrl+A, Backspace and double-click to change |
+| MailTips | ✅ above To as you add people: automatic replies (with their text), people outside your organisation, big lists, full mailboxes, delivery limits and admin tips; the chip is marked (**M**) |
 | Send off with no recipients | ✅ Send and Send later stay off until To, Cc or Bcc has someone; Ctrl+Enter goes to To |
 | Copilot drafting | ✅ "Help me write" with your own Claude or Grok key |
 | Copilot summarise / ask | ✅ "Ask across mail", including PDF attachments |

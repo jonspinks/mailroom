@@ -2046,6 +2046,18 @@ async fn respond_invite(email: String, event_id: String, response: String, comme
     .await
 }
 
+/// MailTips for a draft's recipients (#203). Microsoft only; Gmail has none.
+#[tauri::command]
+async fn mail_tips(email: String, addresses: Vec<String>) -> Result<Vec<compose::MailTip>, String> {
+    in_background(move || {
+        if auth::is_google(email.trim()) {
+            return Ok(Vec::new());
+        }
+        compose::mail_tips(email.trim(), &addresses)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn notify_mail(app: tauri::AppHandle, title: String, body: String, message_id: Option<String>, sound: Option<bool>) -> Result<(), String> {
     in_background(move || notify::new_mail(app, &title, &body, message_id.as_deref().unwrap_or(""), sound.unwrap_or(false))).await
@@ -2986,6 +2998,7 @@ pub fn run() {
             discard_draft,
             message_invite,
             respond_invite,
+            mail_tips,
             notify_mail,
             stage_file,
             open_staged_file,

@@ -661,6 +661,87 @@ pub fn respond(email: &str, event_id: &str, response: &str, comment: &str) -> Re
     })
 }
 
+// ---- MailTips (#203) ----
+// What Outlook shows above To as you add people: an automatic reply, a
+// recipient outside the organisation, a big list, a full mailbox, one who
+// can't receive from you, an admin's own tip. Graph v1.0, Mail.Read.
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailTip {
+    pub address: String,
+    /// The automatic reply as plain text, when one is on.
+    pub away: String,
+    pub external: bool,
+    /// Members of a group or list; 0 for one person.
+    pub members: u64,
+    pub external_members: u64,
+    pub full: bool,
+    pub restricted: bool,
+    pub custom: String,
+}
+
+pub const MAIL_TIPS_OPTIONS: &str =
+    "automaticReplies, mailboxFullStatus, customMailTip, externalMemberCount, totalMemberCount, deliveryRestriction, recipientScope";
+
+pub fn mail_tips_body(addresses: &[String]) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    let list: Vec<&str> = addresses
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| a.contains('@') && seen.insert(a.to_ascii_lowercase()))
+        .take(100)
+        .collect();
+    json!({ "EmailAddresses": list, "MailTipsOptions": MAIL_TIPS_OPTIONS })
+}
+
+pub fn parse_mail_tips(value: &Value) -> Vec<MailTip> {
+    let Some(items) = value["value"].as_array() else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|item| {
+            let address = item["emailAddress"]["address"].as_str()?.trim().to_string();
+            if address.is_empty() {
+                return None;
+            }
+            let away_html = item["automaticReplies"]["message"].as_str().unwrap_or("");
+            let away: String = graph::html_to_text(away_html).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+            // recipientScope is a set of flags, e.g. "external, externalNonPartner".
+            let scope = item["recipientScope"].as_str().unwrap_or("");
+            let external = scope.split(',').any(|f| f.trim().starts_with("external"));
+            let total = item["totalMemberCount"].as_u64().unwrap_or(0);
+            Some(MailTip {
+                address,
+                away,
+                external,
+                members: if total > 1 { total } else { 0 },
+                external_members: item["externalMemberCount"].as_u64().unwrap_or(0),
+                full: item["mailboxFull"].as_bool().unwrap_or(false),
+                restricted: item["deliveryRestricted"].as_bool().unwrap_or(false),
+                custom: graph::html_to_text(item["customMailTip"].as_str().unwrap_or("")).trim().chars().take(400).collect(),
+            })
+        })
+        .collect()
+}
+
+/// MailTips for the people on a draft. Any refusal gives no tips: they are
+/// a help while writing, never a reason a message can't be written.
+pub fn mail_tips(email: &str, addresses: &[String]) -> Result<Vec<MailTip>, String> {
+    let body = mail_tips_body(addresses);
+    if body["EmailAddresses"].as_array().is_none_or(|a| a.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    match call(&client, &token, "POST", &format!("{ME}/getMailTips"), Some(&body)) {
+        Ok(value) => Ok(parse_mail_tips(&value)),
+        Err(failure) => {
+            log_failure(&failure);
+            Ok(Vec::new())
+        }
+    }
+}
+
 // ---- Scheduled sends (#68) ----
 // Send later sets PidTagDeferredSendTime (0x3FEF) and sends. Exchange Online
 // keeps the message in Drafts until then, as Outlook on the web shows it;
@@ -972,6 +1053,31 @@ mod tests {
         assert!(parse_invite(&json!({ "id": "plain" })).is_none());
         assert_eq!(response_word("notResponded"), "");
         assert_eq!(response_word("organizer"), "accepted");
+    }
+
+    #[test]
+    fn mail_tips_ask_once_per_address_and_read_back() {
+        let body = mail_tips_body(&["Jo@Example.org".into(), "jo@example.org".into(), "nope".into(), " sales@example.org ".into()]);
+        assert_eq!(body["EmailAddresses"], json!(["Jo@Example.org", "sales@example.org"]));
+        assert!(body["MailTipsOptions"].as_str().unwrap().contains("automaticReplies"));
+        let tips = parse_mail_tips(&json!({ "value": [
+            { "emailAddress": { "address": "jo@example.org" },
+              "automaticReplies": { "message": "<html><body><p>Away until <b>12 January</b>.</p>\n<p>Ring Sam.</p></body></html>" },
+              "recipientScope": "internal", "totalMemberCount": 1, "externalMemberCount": 0, "mailboxFull": false, "deliveryRestricted": false },
+            { "emailAddress": { "address": "sales@example.org" },
+              "automaticReplies": { "message": "" },
+              "recipientScope": "external, externalNonPartner", "totalMemberCount": 450, "externalMemberCount": 3,
+              "mailboxFull": true, "deliveryRestricted": true, "customMailTip": "<p>Use the ticket form</p>" },
+            { "emailAddress": { "address": "" } }
+        ] }));
+        assert_eq!(tips.len(), 2);
+        assert!(tips[0].away.contains("Away until 12 January.") && tips[0].away.contains("Ring Sam."), "{}", tips[0].away);
+        assert!(!tips[0].external);
+        assert_eq!(tips[0].members, 0);
+        assert!(tips[1].external && tips[1].full && tips[1].restricted);
+        assert_eq!((tips[1].members, tips[1].external_members), (450, 3));
+        assert_eq!(tips[1].custom, "Use the ticket form");
+        assert!(parse_mail_tips(&json!({})).is_empty());
     }
 
     #[test]
