@@ -1058,6 +1058,7 @@
   }
   .list-more:hover { background: var(--hover); }
   .date-group[aria-expanded="true"] .section-chevron { transform: rotate(90deg); }
+  .date-group .group-count { margin-left: 6px; color: var(--muted); font-weight: normal; font-variant-numeric: tabular-nums; }
   .flag { color: var(--flag); display: inline-flex; flex: none; align-items: center; }
   #flag[aria-pressed="true"] { color: var(--flag); font-weight: var(--weight-semibold); }
   .conv-line {
