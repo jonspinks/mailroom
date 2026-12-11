@@ -1822,6 +1822,13 @@
   .files-btn { position: relative; }
   .files-count { position: absolute; right: 1px; top: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: min(7px, var(--r-max)); background: var(--blue); color: #fff; font-size: var(--text-badge); line-height: 14px; text-align: center; }
   .row-menu .menu-rule { height: 1px; margin: 4px 6px; background: var(--line); }
+  /* MailTips above To (#203). */
+  .mail-tips { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 6px; padding: 6px 8px 6px 12px; border-left: 3px solid var(--flag); border-radius: 4px; background: color-mix(in srgb, var(--flag) 9%, var(--panel)); color: var(--ink); font-size: var(--text-ui); }
+  .mail-tips ul { flex: 1; margin: 0; padding: 0; list-style: none; }
+  .mail-tips li + li { margin-top: 2px; }
+  .mail-tips i { color: var(--muted); }
+  .mail-tips-x { flex: none; width: 22px; height: 22px; }
+  .recip-token.tip-mark, .recip-chip.tip-mark { box-shadow: inset 0 -2px 0 var(--flag); }
   .more-menu .menu-rule { display: block; height: 1px; margin: 4px 6px; background: var(--line); }
   .toolbar-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 8px 0 4px; }
   #row-menu button[aria-checked="true"] { font-weight: var(--weight-semibold); color: var(--blue-ink); }

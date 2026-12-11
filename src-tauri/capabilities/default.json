@@ -69,6 +69,7 @@
     "allow-discard-draft",
     "allow-message-invite",
     "allow-respond-invite",
+    "allow-mail-tips",
     "allow-notify-mail",
     "allow-stage-file",
     "allow-open-staged-file",

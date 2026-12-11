@@ -810,6 +810,37 @@ test("Send stays off until a draft has a recipient, in a new message and an inli
   same(await p.$eval('#reading #compose-form .compose-bar button[type="submit"]', b => b.disabled), false, "a reply has its sender, so Send is on");
 });
 
+test("MailTips: an automatic reply, a big list and outside people show above To, once asked (#203)", { fake: true, setup: () => {
+  window.__mailTips = [
+    { address: "ada@example.org", away: "Away until 12 January. Ring Sam.", external: false, members: 0, externalMembers: 0, full: false, restricted: false, custom: "" },
+    { address: "sales@example.org", away: "", external: true, members: 450, externalMembers: 3, full: false, restricted: false, custom: "" }
+  ];
+} }, async ({ p }) => {
+  await p.click("#compose"); await wait(300);
+  await p.click("#compose-to"); await p.keyboard.type("ad"); await wait(150); await p.keyboard.press("Enter");
+  await wait(900);
+  const strip = () => p.$eval("#compose-form .mail-tips", e => e.textContent.replace(/\s+/g, " ").trim()).catch(() => "");
+  expect((await strip()).includes("has automatic replies on: Away until 12 January"), "the auto reply shows", await strip());
+  same(await p.$eval('#compose-form .recip-token[data-email*="ada@"]', c => c.classList.contains("tip-mark")), true, "Ada's chip is marked");
+  same(await p.evaluate(() => { const strip = document.querySelector("#compose-form .mail-tips"); const to = document.getElementById("to-field"); return !!(strip && to && strip.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING); }), true, "above To");
+  await p.keyboard.type("sales@example.org;"); await wait(900);
+  const both = await strip();
+  expect(both.includes("450 members, 3 outside your organisation") && both.includes("is outside your organisation"), "list size and outside", both);
+  await p.click('#compose-form .recip-token[data-email*="ada@"] .recip-token-x'); await wait(900);
+  expect(!(await strip()).includes("automatic replies"), "removing Ada drops her tip", await strip());
+  await p.click("#compose-form .mail-tips-x"); await wait(100);
+  same(await strip(), "", "the strip can be hidden");
+  await p.click("#compose-to"); await p.keyboard.type("ada@example.org;"); await wait(900);
+  expect((await strip()).includes("automatic replies"), "something new brings it back", await strip());
+  same(await p.evaluate(() => window.__tipAsks.flat().filter(a => a === "ada@example.org").length), 1, "each address is asked once");
+});
+
+test("MailTips are not asked for on Gmail (#203)", { fake: true, setup: () => { window.__google = true; window.__mailTips = [{ address: "ada@example.org", away: "Away", external: false, members: 0, externalMembers: 0, full: false, restricted: false, custom: "" }]; } }, async ({ p }) => {
+  await p.click("#compose"); await wait(300);
+  await p.click("#compose-to"); await p.keyboard.type("ad"); await wait(150); await p.keyboard.press("Enter"); await wait(900);
+  same(await p.evaluate(() => [(window.__tipAsks || []).length, !!document.querySelector("#compose-form .mail-tips")]), [0, false], "no ask, no strip");
+});
+
 test("recipient suggestions include the directory", { fake: true }, async ({ p, calls }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-to"); await p.keyboard.type("pri"); await wait(200);
