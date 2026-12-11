@@ -7426,7 +7426,9 @@ const SHORTCUTS = [
   ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
   ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last move"],
-  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"]
+  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"],
+  ["Arrows, Page Up/Down", "Move around the calendar grid; Enter opens or creates"],
+  ["Ctrl+C / Ctrl+X, Ctrl+V", "Copy or cut a calendar event, paste it at the grid's place"]
 ];
 
 function typingIn(el) {
@@ -7695,6 +7697,20 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (ctrl && (key === "y" || key === "Y")) { ev.preventDefault(); showGoToFolder(); return; }
+  if (view === "calendar" && ctrl && !ev.shiftKey) {
+    const lower = key.length === 1 ? key.toLowerCase() : key;
+    const chip = ev.target.closest && ev.target.closest("#cal [data-event]");
+    if ((lower === "c" || lower === "x") && chip) {
+      ev.preventDefault();
+      copyCalendarEvent(chip.dataset.event, chip.dataset.kind, lower === "x");
+      return;
+    }
+    if (lower === "v" && calendarClipboard) {
+      ev.preventDefault();
+      pasteCalendarEvent(false);
+      return;
+    }
+  }
   if (view !== "mail") return;
   const conv = currentConversation();
   const several = picked.size > 1;
@@ -13132,6 +13148,10 @@ function showEventMenu(x, y, id, kind) {
     <button type="button" role="menuitem" data-act="reply">Reply</button>
     <button type="button" role="menuitem" data-act="reply-all">Reply all</button>
     <button type="button" role="menuitem" data-act="forward">Forward</button>
+    <div class="menu-rule"></div>
+    <button type="button" role="menuitem" data-act="duplicate">Duplicate</button>
+    <button type="button" role="menuitem" data-act="copy">Copy</button>
+    <button type="button" role="menuitem" data-act="cut">Cut</button>
     <button type="button" role="menuitem" data-act="delete">Delete</button>`;
   menu.dataset.id = id;
   menu.dataset.kind = kind || "timed";
@@ -13184,6 +13204,12 @@ document.getElementById("row-menu").onclick = (ev) => {
     else if (btn.dataset.sortWay) setListSort(sort.by, btn.dataset.sortWay === "1");
     return;
   }
+  if (menuKind === "slot") {
+    if (btn.dataset.act === "paste") pasteCalendarEvent(false);
+    else if (btn.dataset.act === "paste-people") pasteCalendarEvent(true);
+    else if (btn.dataset.act === "new") openAtCalendarCursor();
+    return;
+  }
   if (menuKind === "list-groups") {
     setAllListGroups(btn.dataset.act === "fold-groups");
     return;
@@ -13212,6 +13238,8 @@ document.getElementById("row-menu").onclick = (ev) => {
     const meeting = findCalendarEvent(id, eventKind);
     const act = btn.dataset.act;
     if (act === "delete") deleteCalendarEvent(id, eventKind);
+    else if (act === "duplicate") duplicateEvent(id, eventKind);
+    else if (act === "copy" || act === "cut") copyCalendarEvent(id, eventKind, act === "cut");
     else if (act === "reply" && meeting) openMeetingMail(meeting, eventKind, "reply");
     else if (act === "reply-all" && meeting) openMeetingMail(meeting, eventKind, "all");
     else if (act === "forward" && meeting) forwardEvent(meeting, eventKind);
@@ -14007,7 +14035,8 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
       ev.end += mins + grow;
     }
     render();
-    return toast("Moved · " + ev.title);
+    toast("Moved · " + ev.title);
+    return true;
   }
   let scope = "this";
   if (inRecurringSeries(ev)) {
@@ -14078,6 +14107,180 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
   toast((scope === "all" ? "Moved the series · " : "Moved · ") + ev.title);
   await syncCalendars(ev.account, true);
   if (view === "calendar") render();
+  return true;
+}
+
+// ---- Duplicate, copy, cut and paste events (#201) ----
+// Copy keeps a snapshot, so a paste still works after the event changes or
+// a sync replaces it. Cut keeps the event's id: its paste is a move.
+let calendarClipboard = null;
+
+function eventSnapshot(ev, kind) {
+  const allDay = kind === "all" || ev.start == null;
+  const mine = ownAddresses();
+  return {
+    calendar: calendarReadOnly(ev.calendar) ? preferredCalendarId() : ev.calendar,
+    title: ev.title || "",
+    where: ev.where || "",
+    notes: ev.notes || "",
+    showAs: ev.showAs,
+    reminder: Number.isInteger(ev.reminder) ? ev.reminder : 15,
+    allDay,
+    start: allDay ? null : ev.start,
+    end: allDay ? null : ev.end,
+    attendees: (ev.attendees || [])
+      .filter(p => p && p.email && !mine.has(String(p.email).toLowerCase()))
+      .map(p => ({ email: p.email, name: p.name, status: "none" }))
+  };
+}
+
+// The event editor as a new event, filled in from an existing one.
+function eventCopySeed(snap, day, start, withPeople) {
+  const seed = {
+    calendar: snap.calendar,
+    title: snap.title,
+    where: snap.where,
+    notes: snap.notes,
+    showAs: snap.showAs,
+    day,
+    allDay: snap.allDay,
+    attendees: withPeople ? snap.attendees : []
+  };
+  if (!snap.allDay) {
+    seed.start = start;
+    seed.end = Math.min(24 * 60, start + (snap.end - snap.start));
+  }
+  return seed;
+}
+
+// Duplicate: the editor, prefilled, same day and time. The people are
+// copied too, but nothing is sent until Save, with them in sight.
+function duplicateEvent(id, kind) {
+  const ev = findCalendarEvent(id, kind);
+  if (!ev) return;
+  const snap = eventSnapshot(ev, kind);
+  openEventForm(eventCopySeed(snap, ev.day, snap.start, true));
+}
+
+function copyCalendarEvent(id, kind, cut) {
+  const ev = findCalendarEvent(id, kind);
+  if (!ev || ev.pending) return;
+  if (cut && calendarReadOnly(ev.calendar)) return toast("This calendar is read-only. Copy the event instead.");
+  if (cut && ev.live && ev.organizer && !ev.isOrganizer && !youOrganize(ev) && (ev.attendees || []).length) {
+    return toast("Only the organiser can move this meeting. Copy it instead.");
+  }
+  calendarClipboard = { cut: !!cut, id: ev.id, kind, snap: eventSnapshot(ev, kind) };
+  toast((cut ? "Cut · " : "Copied · ") + ev.title + ". Pick a day or time and press Ctrl+V.");
+}
+
+// Where a paste lands: the keyboard's place in the grid (#200). In Month
+// the event keeps its own time of day.
+function pasteTarget(snap) {
+  const cur = calendarCursor || calendarCursorFor(visibleDates());
+  if (snap.allDay) return { day: cur.day, start: null };
+  const length = snap.end - snap.start;
+  let start = calView === "month" ? snap.start : cur.minute;
+  if (start + length > 24 * 60) start = Math.max(0, 24 * 60 - length);
+  return { day: cur.day, start };
+}
+
+async function pasteCalendarEvent(withPeople) {
+  const clip = calendarClipboard;
+  if (!clip) return toast("Nothing to paste. Copy an event first (Ctrl+C).");
+  const at = pasteTarget(clip.snap);
+  if (clip.cut) {
+    const ev = findCalendarEvent(clip.id, clip.kind);
+    if (!ev) { calendarClipboard = null; return toast("That event isn't on the calendar any more."); }
+    calendarClipboard = null;
+    const days = at.day - ev.day;
+    const mins = clip.snap.allDay ? 0 : at.start - ev.start;
+    if (!days && !mins) return;
+    if (await shiftCalendarEvent(ev, clip.kind, days, mins)) {
+      toast("Moved · " + ev.title, { label: "Undo", run: () => {
+        const back = findCalendarEvent(clip.id, clip.kind);
+        if (back) shiftCalendarEvent(back, clip.kind, -days, -mins);
+      } });
+    }
+    return;
+  }
+  const seed = eventCopySeed(clip.snap, at.day, at.start, withPeople);
+  // With people, the editor shows who will be invited before anything is sent.
+  if (withPeople) return openEventForm(seed);
+  const calId = findCalendar(seed.calendar) ? seed.calendar : preferredCalendarId();
+  const owner = accountForCalendar(calId);
+  if (!owner) return toast("There is no calendar to paste into.");
+  hiddenCal.delete(calId);
+  const whole = !!seed.allDay;
+  if (!serverCalendar(calId)) {
+    const made = Object.assign({
+      id: "event-" + Date.now(),
+      account: owner[0],
+      calendar: calId,
+      day: seed.day,
+      title: seed.title,
+      where: seed.where,
+      notes: seed.notes,
+      tentative: false,
+      response: "",
+      hidden: false,
+      with: "",
+      attendees: [],
+      showAs: showAsOf({ showAs: seed.showAs })
+    }, whole ? {} : { start: seed.start, end: seed.end });
+    (whole ? allday : events).push(made);
+    render();
+    toast("Pasted · " + seed.title, { label: "Undo", run: () => {
+      const list = whole ? allday : events;
+      const i = list.indexOf(made);
+      if (i >= 0) list.splice(i, 1);
+      render();
+    } });
+    return;
+  }
+  const acct = accounts[owner[0]];
+  const iso = isoFromDay(seed.day);
+  const fields = {
+    subject: seed.title,
+    location: seed.where,
+    notes: seed.notes,
+    start: whole ? iso : localStamp(iso, seed.start),
+    end: whole ? nextDayIso(iso) : seed.end >= 24 * 60 ? localStamp(nextDayIso(iso), 0) : localStamp(iso, seed.end),
+    timeZone: calendarZone(),
+    allDay: whole,
+    showAs: showAsOf({ showAs: seed.showAs }),
+    reminder: clip.snap.reminder
+  };
+  const standIn = addPendingEvent({
+    account: owner[0], calendar: calId, title: seed.title, where: seed.where, notes: seed.notes,
+    showAs: fields.showAs, response: "", tentative: false, isOrganizer: true, organizer: null, attendees: []
+  }, seed.day, seed.day, whole, seed.start, seed.end);
+  render();
+  let made;
+  try {
+    made = await tauriInvoke("save_event", { email: acct.email, eventId: null, calendarId: calId, fields });
+  } catch (err) {
+    dropPendingEvent(standIn);
+    render();
+    return toast("The event wasn't pasted: " + String(err && err.message || err || "it could not be saved."));
+  }
+  pendingEntries(standIn).forEach(e => { e.pendingSaved = Date.now(); });
+  toast("Pasted · " + seed.title, { label: "Undo", run: async () => {
+    if (!made) return;
+    const hidden = hideLiveEvents(e => e.account === owner[0] && String(e.eventId || e.id).split("@")[0] === made);
+    dropPendingEvent(standIn);
+    render();
+    try {
+      await tauriInvoke("remove_event", { email: acct.email, eventId: made, how: "delete" });
+    } catch (err) {
+      hidden.restore();
+      render();
+      return toast(String(err && err.message || err || "The pasted event could not be removed."));
+    }
+    try { await syncCalendars(owner[0], true); } finally { hidden.done(); }
+    if (view === "calendar") render();
+  } });
+  await syncCalendars(owner[0], true);
+  if (view === "calendar") render();
 }
 
 function bindCalendarClicks(root) {
@@ -14120,6 +14323,19 @@ function bindCalendarClicks(root) {
   });
   bindCalendarDrag(root);
   root.querySelectorAll("[data-slot]").forEach(cell => {
+    cell.addEventListener("contextmenu", (ev) => {
+      if (ev.target.closest("[data-event], [data-allday-toggle]")) return;
+      ev.preventDefault();
+      const day = Number(cell.dataset.day);
+      let minute = calendarCursor ? calendarCursor.minute : null;
+      if (cell.dataset.slot === "time") {
+        const rect = cell.getBoundingClientRect();
+        minute = Math.max(0, Math.min(23 * 60 + 30, Math.floor(((ev.clientY - rect.top) / rect.height) * 48) * 30));
+      }
+      calendarCursor = { day, minute };
+      renderCalendar();
+      showSlotMenu(ev.clientX, ev.clientY);
+    });
     cell.addEventListener("click", (ev) => {
       if (ev.target.closest("[data-event], [data-allday-toggle]") || calDragged) return;
       const day = Number(cell.dataset.day);
@@ -14250,6 +14466,23 @@ document.getElementById("cal").addEventListener("keydown", ev => {
     openAtCalendarCursor();
   }
 });
+
+// Right-click on an empty day or time: New event, and Paste once something
+// has been copied or cut (#201).
+function showSlotMenu(x, y) {
+  const clip = calendarClipboard;
+  const people = clip && !clip.cut && clip.snap.attendees.length;
+  const menu = document.getElementById("row-menu");
+  menu.innerHTML = `<button type="button" role="menuitem" data-act="new">New event</button>
+    ${clip ? `<button type="button" role="menuitem" data-act="paste">${clip.cut ? "Paste (move here)" : "Paste"}</button>` : ""}
+    ${people ? `<button type="button" role="menuitem" data-act="paste-people">Paste with attendees…</button>` : ""}`;
+  menu.dataset.id = "";
+  menu.dataset.kind = "";
+  menu.dataset.child = "";
+  menu.dataset.menu = "slot";
+  menu.setAttribute("aria-label", "Calendar");
+  placeMenu(menu, x, y);
+}
 
 // A week view's day heading opens that day (#71).
 function openCalendarDay(dayNum) {
@@ -22746,7 +22979,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.8";
+const APP_VERSION = "2.1.9";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
