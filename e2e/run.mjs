@@ -634,6 +634,31 @@ test("Enter picks a suggestion and never sends; bad addresses block Send", { fak
   expect((await toast()).includes("not a complete email address"), "names the bad address", await toast());
 });
 
+test("Send stays off until a draft has a recipient, in a new message and an inline reply (#198)", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { sendDelay = 0; });
+  await p.click("#compose"); await wait(300);
+  const sendOff = () => p.$eval('#compose-form .compose-bar button[type="submit"]', b => b.disabled);
+  same(await sendOff(), true, "a new message starts with Send off");
+  expect(await p.$eval('#compose-form .compose-bar button[type="submit"]', b => b.title), "says why", "");
+  await p.click("#compose-to"); await p.keyboard.type("ad"); await wait(150);
+  same(await sendOff(), false, "typing an address turns it on");
+  await p.keyboard.press("Enter"); await wait(150);
+  same(await sendOff(), false, "a picked chip keeps it on");
+  await p.click("#compose-form .recip-token-x"); await wait(150);
+  same(await sendOff(), true, "removing the only chip turns it off");
+  await clear();
+  await p.click("#compose-subject"); await p.keyboard.down("Control"); await p.keyboard.press("Enter"); await p.keyboard.up("Control"); await wait(300);
+  same((await calls("send_mail")).length, 0, "Ctrl+Enter does not send");
+  same(await p.evaluate(() => document.activeElement && document.activeElement.id), "compose-to", "Ctrl+Enter goes to To");
+  await p.evaluate(() => { const f = document.querySelector("#compose-to"); f.value = "ada@example.org"; f.dispatchEvent(new Event("input", { bubbles: true })); }); await wait(100);
+  same(await sendOff(), false, "a value set from code turns it on");
+  await p.click("#cancel"); await wait(300);
+  await p.evaluate(() => { const b = [...document.querySelectorAll("form.dialog button.danger")].pop(); if (b) b.click(); }); await wait(300);
+  await p.click('#rows .row[data-id="m1"]'); await wait(300);
+  await p.click("#reply"); await wait(400);
+  same(await p.$eval('#reading #compose-form .compose-bar button[type="submit"]', b => b.disabled), false, "a reply has its sender, so Send is on");
+});
+
 test("recipient suggestions include the directory", { fake: true }, async ({ p, calls }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-to"); await p.keyboard.type("pri"); await wait(200);
@@ -2268,7 +2293,8 @@ test("contacts, contact lists and a .ics file also close at once and save in the
 });
 
 test("calendar: a new meeting shows while it saves, and a deleted one goes at once", { fake: true, tz: true, setup: () => { window.__serverKeeps = true; } }, async ({ p, calls, clear, toast }) => {
-  await p.evaluate(() => setView("calendar")); await wait(1000);
+  // Full week around tomorrow, so a Saturday tomorrow is drawn too (Work week hides it).
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1000);
   const onCal = t => p.evaluate(t => ({ data: events.filter(e => e.title === t).map(e => e.pending ? "pending" : e.live ? "live" : "local"), drawn: [...document.querySelectorAll("[data-event]")].some(b => b.textContent.includes(t)) }), t);
   const day = await p.evaluate(() => dayFromDate(todayDate()) + 1);
 

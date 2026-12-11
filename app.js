@@ -7578,6 +7578,12 @@ document.addEventListener("keydown", (ev) => {
     const form = ev.target.closest && ev.target.closest("#compose-form");
     if (form) {
       ev.preventDefault();
+      // No recipients yet: Send is off, so go to To instead (#198).
+      if (!composeHasRecipient(form)) {
+        const to = form.querySelector("#compose-to");
+        if (to) to.focus();
+        return;
+      }
       form.requestSubmit();
     }
     return;
@@ -19612,6 +19618,29 @@ function paintRecipientChips(input) {
   const box = input.parentElement;
   box.querySelectorAll(".recip-token").forEach(el => el.remove());
   input.insertAdjacentHTML("beforebegin", input._recips.map(recipientChipHtml).join(""));
+  refreshSendReady(input.form);
+}
+
+// Send (and Send later) stay off while To, Cc and Bcc are all empty, as in
+// Outlook (#198). A chip or any typed text turns them on; recipientProblem
+// still checks the addresses when sending.
+function composeHasRecipient(form) {
+  return RECIPIENT_INPUTS.some(sel => {
+    const field = form.querySelector(sel);
+    return field && addressParts(field.value).length > 0;
+  });
+}
+
+function refreshSendReady(form) {
+  if (!form || form.id !== "compose-form") return;
+  const ready = composeHasRecipient(form);
+  const hint = ready ? "" : "Add a recipient to send";
+  form.querySelectorAll('.compose-bar button[type="submit"], #send-later').forEach(btn => {
+    btn.disabled = !ready;
+    if (hint) btn.title = hint;
+    else if (btn.id === "send-later") btn.title = "Send later";
+    else btn.removeAttribute("title");
+  });
 }
 
 function addRecipientChip(input, email, at) {
@@ -19889,6 +19918,8 @@ function bindCompose(root, ctx) {
   const fromSelect = form.querySelector("#compose-from");
   const toInput = form.querySelector("#compose-to");
   bindRecipientChips(form);
+  form.addEventListener("input", ev => { if (RECIPIENT_INPUTS.some(sel => ev.target.matches && ev.target.matches(sel))) refreshSendReady(form); });
+  refreshSendReady(form);
   const subjectInput = form.querySelector("#compose-subject");
   const body = form.querySelector("#compose-body");
   function chosenFrom() {
@@ -22522,7 +22553,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.5";
+const APP_VERSION = "2.1.6";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
