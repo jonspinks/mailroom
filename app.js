@@ -4774,6 +4774,73 @@ function conversations() {
   }).filter(c => !focus || focusOf(c.latest) === focusTab).sort((a, b) => b.latest.seq - a.latest.seq);
 }
 
+// ---- Choose the reading pane's commands (#202), as Outlook's ribbon ----
+// The ids on the bar; anything else stays under More. Reply always shows;
+// Reply all also shows by itself whenever there is someone else to answer.
+const TOOLBAR_KEY = "mailroom-toolbar";
+const TOOLBAR_DEFAULT = ["forward", "archive", "delete", "snooze"];
+const TOOLBAR_CHOICES = [
+  ["reply-all", "Reply all (always)"], ["forward", "Forward"],
+  ["archive", "Archive"], ["delete", "Delete"], ["snooze", "Snooze"],
+  ["reply-invite", "Reply with invite"], ["mark-read", "Mark as read"], ["mark-unread", "Mark as unread"],
+  ["flag", "Flag"], ["move-to", "Move to…"], ["categorize", "Categorize"], ["sweep", "Sweep…"],
+  ["report-junk", "Report junk"], ["report-phish", "Report phishing"], ["print", "Print"]
+];
+
+function toolbarChoice() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TOOLBAR_KEY) || "null");
+    if (Array.isArray(saved)) return new Set(saved.filter(id => TOOLBAR_CHOICES.some(([key]) => key === id)));
+  } catch (e) {}
+  return new Set(TOOLBAR_DEFAULT);
+}
+
+function showToolbarChoice() {
+  const now = toolbarChoice();
+  popRoot.innerHTML = `<div class="backdrop" id="backdrop"></div>
+    <form class="dialog toolbar-choice" id="toolbar-choice" role="dialog" aria-modal="true" aria-label="Customise toolbar">
+      <h2>Customise toolbar</h2>
+      <p class="field-hint">Ticked commands show on the reading pane's toolbar. The rest are under More. Reply is always there.</p>
+      <div class="toolbar-choices">${TOOLBAR_CHOICES.map(([id, label]) => `<label class="check-row"><input type="checkbox" name="tool" value="${id}"${now.has(id) ? " checked" : ""}> ${esc(label)}</label>`).join("")}</div>
+      <div class="dialog-actions">
+        <button class="ghost" type="button" id="toolbar-reset">Reset to default</button>
+        <span class="compose-spacer"></span>
+        <button class="ghost" type="button" id="toolbar-cancel">Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>`;
+  const form = document.getElementById("toolbar-choice");
+  document.getElementById("backdrop").onclick = closePop;
+  document.getElementById("toolbar-cancel").onclick = closePop;
+  document.getElementById("toolbar-reset").onclick = () => {
+    form.querySelectorAll("[name=tool]").forEach(box => { box.checked = TOOLBAR_DEFAULT.includes(box.value); });
+  };
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const ids = [...form.querySelectorAll("[name=tool]:checked")].map(box => box.value);
+    try { localStorage.setItem(TOOLBAR_KEY, JSON.stringify(ids)); } catch (e) {}
+    closePop();
+    render();
+    toast("Toolbar saved");
+  };
+  const first = form.querySelector("[name=tool]");
+  if (first) first.focus();
+}
+
+document.addEventListener("contextmenu", (ev) => {
+  const bar = ev.target.closest && ev.target.closest("#reading .read-head .toolbar");
+  if (!bar || readWindow || !document.getElementById("more-actions")) return;
+  ev.preventDefault();
+  const menu = document.getElementById("row-menu");
+  menu.innerHTML = `<button type="button" role="menuitem" data-act="customise-toolbar">Customise toolbar…</button>`;
+  menu.dataset.id = "";
+  menu.dataset.kind = "";
+  menu.dataset.child = "";
+  menu.dataset.menu = "toolbar";
+  menu.setAttribute("aria-label", "Toolbar");
+  placeMenu(menu, ev.clientX, ev.clientY);
+});
+
 // The More menu on the reading pane's toolbar. Choosing something closes it;
 // so does a click anywhere else, or Escape.
 function closeMoreActions() {
@@ -4799,6 +4866,8 @@ function bindMoreActions() {
       if (first) first.focus();
     }
   };
+  const customise = document.getElementById("customise-toolbar");
+  if (customise) customise.onclick = () => showToolbarChoice();
   menu.addEventListener("click", () => setTimeout(closeMoreActions, 0));
   menu.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") { ev.stopPropagation(); closeMoreActions(); btn.focus(); return; }
@@ -10592,7 +10661,9 @@ function readingThreadKey(conv, ordered, openMessage, where, held, showReply, sh
     showDraftCard ? "1" : "0",
     folderDraft ? folderDraft.id : "",
     replyView || "",
-    (showReply || showDraftCard || folderDraft) ? composeDraftStamp(replyDraft) : ""
+    (showReply || showDraftCard || folderDraft) ? composeDraftStamp(replyDraft) : "",
+    // The commands chosen for the toolbar (#202).
+    [...toolbarChoice()].join(",")
   ];
   (folderDraft ? conv.messages : ordered).forEach(m => lines.push(messagePaintStamp(m, folderDraft ? true : openMessage(m))));
   return lines.join("\n");
@@ -10757,31 +10828,42 @@ function renderReading() {
         ${icon("print", "Print (Ctrl+P)", printIcon)}`
     : (folderDraft || held)
     ? tool("delete", "Delete", deleteIcon)
-    : `${tool("reply", "Reply", replyIcon)}
-        ${wideReply ? tool("reply-all", "Reply all", replyAllIcon) : ""}
-        ${tool("forward", "Forward", forwardIcon)}
+    : (() => {
+        // Which commands sit on the bar is yours to choose (#202); the rest
+        // wait under More, in this order. Restore, Move to inbox and Not
+        // junk belong to their folder and always show there.
+        const onBar = toolbarChoice();
+        const filing = where !== "drafts" && where !== "outbox";
+        const cmds = [
+          { id: "reply-all", label: "Reply all", icon: replyAllIcon, when: true, group: "reply", bar: wideReply || onBar.has("reply-all") },
+          { id: "forward", label: "Forward", icon: forwardIcon, when: true, group: "reply", bar: onBar.has("forward") },
+          { id: "restore", label: "Restore", icon: restoreIcon, when: where === "trash", bar: true },
+          { id: "to-inbox", label: "Move to inbox", icon: inboxIcon, when: where === "archive", bar: true },
+          { id: "not-junk", label: "Not junk", icon: inboxIcon, when: folderKind(where, conv.latest.account) === "junk", bar: true },
+          { id: "archive", label: "Archive", icon: archiveIcon, when: where !== "trash" && where !== "archive" },
+          { id: "delete", label: "Delete", icon: deleteIcon, when: where !== "trash" },
+          { id: "snooze", label: "Snooze", icon: snoozeIcon, when: where === "inbox" || where === "archive" },
+          { id: "reply-invite", label: "Reply with invite", icon: replyInviteIcon, when: true },
+          { id: "mark-read", label: "Mark as read", icon: readIcon, when: true },
+          { id: "mark-unread", label: "Mark as unread", icon: unreadIcon, when: true },
+          { id: "flag", label: "Flag", icon: flagIcon, when: true },
+          { id: "flag-options", label: "Flag with a date or note…", icon: flagIcon, when: true, bar: false },
+          { id: "move-to", label: "Move to…", icon: moveIcon, when: filing },
+          { id: "categorize", label: "Categorize", icon: tagIcon, when: filing && !isGoogleAccount(conv.latest.account) },
+          { id: "sweep", label: "Sweep…", icon: sweepIcon, when: !!sweepSource(conv.messages.filter(m => messageBox(m) === where)) },
+          { id: "report-junk", label: "Report junk", icon: junkIcon, when: conv.messages.some(canReportJunk) },
+          { id: "report-phish", label: "Report phishing", icon: phishIcon, when: conv.messages.some(canReportPhish) },
+          { id: "print", label: "Print (Ctrl+P)", text: "Print", icon: printIcon, when: true }
+        ].filter(c => c.when).map(c => Object.assign(c, { bar: c.bar === undefined ? onBar.has(c.id) : c.bar }));
+        const barred = group => cmds.filter(c => c.bar && (c.group || "act") === group).map(c => tool(c.id, c.label, c.icon, c.text)).join("");
+        return `${tool("reply", "Reply", replyIcon)}
+        ${barred("reply")}
         ${sep}
-        ${where === "trash" ? tool("restore", "Restore", restoreIcon) : ""}
-        ${where === "archive" ? tool("to-inbox", "Move to inbox", inboxIcon) : ""}
-        ${folderKind(where, conv.latest.account) === "junk" ? tool("not-junk", "Not junk", inboxIcon) : ""}
-        ${where !== "trash" && where !== "archive" ? tool("archive", "Archive", archiveIcon) : ""}
-        ${where !== "trash" ? tool("delete", "Delete", deleteIcon) : ""}
-        ${where === "inbox" || where === "archive" ? tool("snooze", "Snooze", snoozeIcon) : ""}
+        ${barred("act")}
         ${fileBtn ? sep + fileBtn : ""}
         ${sep}
-        ${more(`
-          ${wideReply ? "" : item("reply-all", "Reply all", replyAllIcon)}
-          ${item("reply-invite", "Reply with invite", replyInviteIcon)}
-          ${item("mark-read", "Mark as read", readIcon)}
-          ${item("mark-unread", "Mark as unread", unreadIcon)}
-          ${item("flag", "Flag", flagIcon)}
-          ${item("flag-options", "Flag with a date or note…", flagIcon)}
-          ${where !== "drafts" && where !== "outbox" ? item("move-to", "Move to…", moveIcon) : ""}
-          ${where !== "drafts" && where !== "outbox" && !isGoogleAccount(conv.latest.account) ? item("categorize", "Categorize", tagIcon) : ""}
-          ${sweepSource(conv.messages.filter(m => messageBox(m) === where)) ? item("sweep", "Sweep…", sweepIcon) : ""}
-          ${conv.messages.some(canReportJunk) ? item("report-junk", "Report junk", junkIcon) : ""}
-          ${conv.messages.some(canReportPhish) ? item("report-phish", "Report phishing", phishIcon) : ""}
-          ${item("print", "Print (Ctrl+P)", printIcon)}`)}`;
+        ${more(cmds.filter(c => !c.bar).map(c => item(c.id, c.label, c.icon)).join("") + `<span class="menu-rule" aria-hidden="true"></span><button class="icon-btn more-item" type="button" role="menuitem" id="customise-toolbar"><span class="tool-label">Customise toolbar…</span></button>`)}`;
+      })();
   const subjectLine = conv.topic;
   const threadCount = shown.length;
   reading.innerHTML = `
@@ -13202,6 +13284,10 @@ document.getElementById("row-menu").onclick = (ev) => {
     const sort = listSort();
     if (btn.dataset.sort) setListSort(btn.dataset.sort, btn.dataset.sort === sort.by ? sort.reverse : false);
     else if (btn.dataset.sortWay) setListSort(sort.by, btn.dataset.sortWay === "1");
+    return;
+  }
+  if (menuKind === "toolbar") {
+    if (btn.dataset.act === "customise-toolbar") showToolbarChoice();
     return;
   }
   if (menuKind === "slot") {
@@ -22979,7 +23065,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.9";
+const APP_VERSION = "2.1.10";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

@@ -29,7 +29,7 @@ compares them with this list, and opens an issue for anything new.
 | Message preview lines | ✅ none, 1 line or 2 lines (Settings > Appearance) |
 | Density | ✅ Compact, Comfortable or Roomy (Settings > Appearance) |
 | Theme | ✅ System, Light, Dark, or the Omarchy theme (Settings > Appearance, or Ctrl+K) |
-| Toolbar | ✅ Reply, Forward, Archive, Delete and Snooze by name; Reply all leads when there is someone else to answer; the rest under More; Archive, Flag, Pin and Delete on a row as you point at it; earlier messages in a thread keep their own reply arrows |
+| Toolbar | ✅ Reply, Forward, Archive, Delete and Snooze by name; Reply all leads when there is someone else to answer; the rest under More; right-click it (or More › Customise toolbar…) to choose which commands sit on it; Archive, Flag, Pin and Delete on a row as you point at it; earlier messages in a thread keep their own reply arrows |
 | Sort by | ✅ Date, From, Subject, Size, Importance, Flag due date, Attachments, either way round, kept per folder; size and due date show on the row; sorts the mail on this computer |
 | Dark mode for designed mail | ✅ recoloured colour by colour, sun button for the original |
 | Quoted text folded | ✅ Outlook, Gmail and Apple replies; legal footers too |

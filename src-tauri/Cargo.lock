@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "mailroom"
-version = "2.1.9"
+version = "2.1.10"
 dependencies = [
  "base64 0.23.1",
  "dbus-secret-service",
