@@ -2033,15 +2033,35 @@ async fn message_invite(email: String, message_id: String) -> Result<Option<comp
 }
 
 #[tauri::command]
-async fn respond_invite(email: String, event_id: String, response: String, comment: Option<String>) -> Result<(), String> {
+async fn respond_invite(
+    email: String,
+    event_id: String,
+    response: String,
+    comment: Option<String>,
+    proposed_start: Option<String>,
+    proposed_end: Option<String>,
+    time_zone: Option<String>,
+) -> Result<(), String> {
     in_background(move || {
+        // Propose a new time (#204): Microsoft only.
+        let proposal = match (proposed_start, proposed_end) {
+            (Some(start), Some(end)) if !start.trim().is_empty() && !end.trim().is_empty() => Some(compose::Proposal {
+                start: start.trim().to_string(),
+                end: end.trim().to_string(),
+                time_zone: time_zone.unwrap_or_else(|| "UTC".into()).trim().to_string(),
+            }),
+            _ => None,
+        };
         if auth::is_google(email.trim()) {
+            if proposal.is_some() {
+                return Err("Google Calendar can't propose a new time. Reply to the organiser instead.".into());
+            }
             if gcal::is_pending(&event_id) {
                 return gcal::respond_pending(email.trim(), &event_id, &response);
             }
             return gcal::respond(email.trim(), &event_id, &response);
         }
-        compose::respond(email.trim(), &event_id, &response, comment.as_deref().unwrap_or(""))
+        compose::respond(email.trim(), &event_id, &response, comment.as_deref().unwrap_or(""), proposal.as_ref())
     })
     .await
 }

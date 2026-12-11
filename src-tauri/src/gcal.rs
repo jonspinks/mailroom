@@ -1190,6 +1190,11 @@ fn invite_from_ics(parsed: &ParsedIcs, email: &str) -> compose::Invite {
         response: response.into(),
         cancelled: parsed.method.eq_ignore_ascii_case("CANCEL") || parsed.status.eq_ignore_ascii_case("CANCELLED"),
         organizer: !parsed.organizer.is_empty() && parsed.organizer.eq_ignore_ascii_case(email.trim()),
+        // Google Calendar has no proposed times (#204).
+        allow_proposals: false,
+        reply_kind: String::new(),
+        proposed_start: String::new(),
+        proposed_end: String::new(),
     }
 }
 
@@ -1224,6 +1229,11 @@ fn invite_from_google(value: &Value, calendar_id: &str, email: &str) -> Option<c
         response: response.into(),
         cancelled,
         organizer,
+        // Google Calendar has no proposed times (#204).
+        allow_proposals: false,
+        reply_kind: String::new(),
+        proposed_start: String::new(),
+        proposed_end: String::new(),
     })
 }
 

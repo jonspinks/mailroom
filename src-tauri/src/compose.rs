@@ -568,6 +568,13 @@ pub struct Invite {
     pub response: String,
     pub cancelled: bool,
     pub organizer: bool,
+    /// The organiser lets attendees propose another time (#204).
+    pub allow_proposals: bool,
+    /// On an attendee's answer to your meeting: what they answered and the
+    /// time they proposed, if any (UTC, as start and end above).
+    pub reply_kind: String,
+    pub proposed_start: String,
+    pub proposed_end: String,
 }
 
 /// Graph's answer word, in the app's three words. Anything else is no answer yet.
@@ -605,7 +612,26 @@ pub fn parse_invite(value: &Value) -> Option<Invite> {
         response: response_word(event["responseStatus"]["response"].as_str().unwrap_or("")),
         cancelled: event["isCancelled"].as_bool().unwrap_or(false),
         organizer: event["isOrganizer"].as_bool().unwrap_or(false),
+        allow_proposals: event["allowNewTimeProposals"].as_bool().unwrap_or(true),
+        reply_kind: String::new(),
+        proposed_start: String::new(),
+        proposed_end: String::new(),
     })
+}
+
+/// An attendee's answer to a meeting you organise (an eventMessageResponse):
+/// the answer and any proposed time, read off the whole message.
+pub fn read_proposal(invite: &mut Invite, message: &Value) {
+    invite.reply_kind = response_word(message["responseType"].as_str().unwrap_or(""));
+    let proposed = &message["proposedNewTime"];
+    if proposed.is_object() {
+        invite.proposed_start = utc_stamp(&proposed["start"]);
+        invite.proposed_end = utc_stamp(&proposed["end"]);
+    }
+}
+
+fn is_response(value: &Value) -> bool {
+    value["@odata.type"].as_str().is_some_and(|t| t.ends_with("eventMessageResponse"))
 }
 
 /// The meeting behind a message, if the message is an invite.
@@ -616,15 +642,45 @@ pub fn invite_for(email: &str, message_id: &str) -> Result<Option<Invite>, Strin
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
     let url = format!(
-        "{}?$select=subject&$expand=microsoft.graph.eventMessage/event($select=id,subject,start,end,isAllDay,location,responseStatus,isCancelled,isOrganizer)",
+        "{}?$select=subject&$expand=microsoft.graph.eventMessage/event($select=id,subject,start,end,isAllDay,location,responseStatus,isCancelled,isOrganizer,allowNewTimeProposals)",
         message_url(message_id)
     );
     // A message that is not an invite has no event to expand. Treat any
     // refusal the same way: there is nothing to answer.
-    match call(&client, &token, "GET", &url, None) {
-        Ok(value) => Ok(parse_invite(&value)),
-        Err(_) => Ok(None),
+    let value = match call(&client, &token, "GET", &url, None) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let Some(mut invite) = parse_invite(&value) else { return Ok(None) };
+    // An answer to your own meeting may carry a proposed time (#204). It is
+    // a property of the derived message type, so read the whole message.
+    if invite.organizer || is_response(&value) {
+        if let Ok(full) = call(&client, &token, "GET", &message_url(message_id), None) {
+            if is_response(&full) || full.get("proposedNewTime").is_some() || full.get("responseType").is_some() {
+                read_proposal(&mut invite, &full);
+            }
+        }
     }
+    Ok(Some(invite))
+}
+
+/// A time an attendee proposes, in `time_zone` ("YYYY-MM-DDTHH:MM:SS").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proposal {
+    pub start: String,
+    pub end: String,
+    pub time_zone: String,
+}
+
+pub fn respond_body(send: bool, comment: &str, proposed: Option<&Proposal>) -> Value {
+    let mut body = json!({ "sendResponse": send, "comment": comment });
+    if let Some(p) = proposed {
+        body["proposedNewTime"] = json!({
+            "start": { "dateTime": p.start, "timeZone": p.time_zone },
+            "end": { "dateTime": p.end, "timeZone": p.time_zone }
+        });
+    }
+    body
 }
 
 pub fn respond_url(event_id: &str, response: &str) -> Result<String, String> {
@@ -642,13 +698,20 @@ pub fn respond_url(event_id: &str, response: &str) -> Result<String, String> {
 }
 
 /// Answer an invite and tell the organiser.
-pub fn respond(email: &str, event_id: &str, response: &str, comment: &str) -> Result<(), String> {
+pub fn respond(email: &str, event_id: &str, response: &str, comment: &str, proposed: Option<&Proposal>) -> Result<(), String> {
+    if proposed.is_some() && response.trim() == "accepted" {
+        return Err("A new time goes with Tentative or Decline.".into());
+    }
     let url = respond_url(event_id, response)?;
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
     let comment: String = comment.trim().chars().take(2000).collect();
-    let answer = |send: bool| call(&client, &token, "POST", &url, Some(&json!({ "sendResponse": send, "comment": comment })));
+    let answer = |send: bool| call(&client, &token, "POST", &url, Some(&respond_body(send, &comment, if send { proposed } else { None })));
     let result = match answer(true) {
+        // A proposal has to reach the organiser: no quiet fallback for it.
+        Err(failure) if failure.status == 400 && proposed.is_some() => {
+            return Err(if failure.detail.is_empty() { "Microsoft did not take that time. The organiser may not allow new times.".into() } else { format!("Microsoft did not take that time: {}", failure.detail) });
+        }
         // The organiser asked for no replies. Record the answer quietly.
         Err(failure) if failure.status == 400 => answer(false),
         other => other,
@@ -1078,6 +1141,27 @@ mod tests {
         assert_eq!((tips[1].members, tips[1].external_members), (450, 3));
         assert_eq!(tips[1].custom, "Use the ticket form");
         assert!(parse_mail_tips(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_proposed_time_goes_with_the_answer_and_comes_back_to_the_organiser() {
+        let p = Proposal { start: "2026-12-10T14:00:00".into(), end: "2026-12-10T14:30:00".into(), time_zone: "Europe/London".into() };
+        let body = respond_body(true, "Can we do 2pm?", Some(&p));
+        assert_eq!(body["proposedNewTime"]["start"], json!({ "dateTime": "2026-12-10T14:00:00", "timeZone": "Europe/London" }));
+        assert_eq!(body["proposedNewTime"]["end"]["dateTime"], "2026-12-10T14:30:00");
+        assert!(respond_body(true, "", None).get("proposedNewTime").is_none());
+        let mut invite = parse_invite(&json!({ "event": { "id": "ev1", "isOrganizer": true, "start": { "dateTime": "2026-12-10T11:00:00.0000000" }, "end": { "dateTime": "2026-12-10T11:30:00.0000000" } } })).unwrap();
+        assert!(invite.allow_proposals, "allowed unless Microsoft says not");
+        read_proposal(&mut invite, &json!({
+            "@odata.type": "#microsoft.graph.eventMessageResponse",
+            "responseType": "tentativelyAccepted",
+            "proposedNewTime": { "start": { "dateTime": "2026-12-10T14:00:00.0000000", "timeZone": "UTC" }, "end": { "dateTime": "2026-12-10T14:30:00.0000000", "timeZone": "UTC" } }
+        }));
+        assert_eq!((invite.reply_kind.as_str(), invite.proposed_start.as_str(), invite.proposed_end.as_str()), ("tentative", "2026-12-10T14:00:00Z", "2026-12-10T14:30:00Z"));
+        assert!(is_response(&json!({ "@odata.type": "#microsoft.graph.eventMessageResponse" })));
+        assert!(!is_response(&json!({ "@odata.type": "#microsoft.graph.eventMessageRequest" })));
+        let closed = parse_invite(&json!({ "event": { "id": "ev2", "allowNewTimeProposals": false } })).unwrap();
+        assert!(!closed.allow_proposals);
     }
 
     #[test]
