@@ -692,6 +692,59 @@ test("arrow keys move through the calendar grid; Enter opens a new event there (
   same(slot, ["2026-10-19", 570], "Enter on an empty slot opens a new event at that time");
 });
 
+test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true, tz: true }, async ({ p, calls, clear, toast, rightClick, menu }) => {
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
+  const chip = t => p.evaluateHandle(t => [...document.querySelectorAll("#cal [data-event]")].find(b => b.querySelector("strong") && b.querySelector("strong").textContent === t), t);
+  const rightOn = async t => {
+    const el = await chip(t);
+    await el.evaluate(b => b.scrollIntoView({ block: "center" })); await wait(300);
+    await el.evaluate(b => { const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 6 })); }); await wait(150);
+  };
+  await rightOn("Single");
+  const items = await menu();
+  expect(["Duplicate", "Copy", "Cut"].every(x => items.includes(x)), "the event menu has Duplicate, Copy and Cut", items);
+  await p.click('#row-menu button[data-act="duplicate"]'); await wait(300);
+  same(await p.evaluate(() => [document.getElementById("event-form").getAttribute("aria-label"), document.querySelector("[name=title]").value, document.querySelector("[name=start]").value]), ["New event", "Single", "09:00"], "Duplicate opens a new event, filled in, same time");
+  await p.evaluate(() => closePop());
+
+  // Copy then paste: a new event at the keyboard's place, without the people.
+  await rightOn("My meeting");
+  await p.click('#row-menu button[data-act="copy"]'); await wait(100);
+  await clear();
+  const tomorrow = await p.evaluate(() => dayFromDate(todayDate()) + 1);
+  await p.evaluate(d => { calendarCursor = { day: d, minute: 14 * 60 }; renderCalendar(); focusCalendarCursor(); }, tomorrow);
+  await p.keyboard.down("Control"); await p.keyboard.press("v"); await p.keyboard.up("Control"); await wait(400);
+  const saved = await calls("save_event");
+  same(saved.length, 1, "one save");
+  same([saved[0].eventId, saved[0].fields.subject, /T14:00/.test(saved[0].fields.start) || /14:00/.test(saved[0].fields.start), "attendees" in saved[0].fields], [null, "My meeting", true, false], "a new event at 14:00, no one invited");
+  expect((await toast()).startsWith("Pasted"), "says it pasted", await toast());
+  await clear();
+  await p.click("#toast .toast-action"); await wait(400);
+  same((await calls("remove_event")).map(c => c.eventId), ["new-ev"], "Undo deletes the pasted event");
+
+  // An empty slot offers Paste, and Paste with attendees opens the editor.
+  const col = await p.$(`#cal .daycol[data-day="${tomorrow}"]`);
+  const box = await col.boundingBox();
+  // A quarter of an hour into the 20:00 slot, so rounding can't land on 19:30.
+  await p.mouse.click(box.x + box.width / 2, box.y + box.height * (20.25 / 24), { button: "right" }); await wait(200);
+  same(await menu(), ["New event", "Paste", "Paste with attendees…"], "slot menu");
+  await p.click('#row-menu button[data-act="paste-people"]'); await wait(300);
+  same(await p.evaluate(() => [document.querySelector("[name=title]").value, document.querySelector("[name=start]").value, document.getElementById("event-people").textContent.includes("eve@example.org") || document.getElementById("event-people").textContent.includes("Eve")]), ["My meeting", "20:00", true], "the editor, with Eve, at the slot");
+  await p.evaluate(() => closePop());
+
+  // Cut then paste moves it.
+  const single = await chip("Single");
+  await single.asElement().focus();
+  await p.keyboard.down("Control"); await p.keyboard.press("x"); await p.keyboard.up("Control"); await wait(100);
+  expect((await toast()).startsWith("Cut"), "Ctrl+X on an event cuts it", await toast());
+  await clear();
+  await p.evaluate(d => { calendarCursor = { day: d, minute: 15 * 60 }; renderCalendar(); }, tomorrow);
+  await p.evaluate(() => pasteCalendarEvent(false)); await wait(400);
+  const moved = await calls("save_event");
+  same([moved.length, !!moved[0].eventId, /15:00/.test(moved[0].fields.start)], [1, true, true], "cut + paste moves the same event to 15:00");
+  same(await p.evaluate(() => calendarClipboard), null, "a cut pastes once");
+});
+
 // ---------------------------------------------------------------- compose
 
 test("Enter picks a suggestion and never sends; bad addresses block Send", { fake: true }, async ({ p, calls, clear, toast }) => {
