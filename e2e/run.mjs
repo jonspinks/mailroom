@@ -745,6 +745,31 @@ test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true,
   same(await p.evaluate(() => calendarClipboard), null, "a cut pastes once");
 });
 
+test("the reading pane toolbar's commands can be chosen, kept, and reset (#202)", { fake: true }, async ({ p, rightClick, menu, toast }) => {
+  await p.click('#rows .row[data-id="m1"]'); await wait(400);
+  const bar = () => p.$$eval("#reading .read-head .toolbar > .tool-btn", bs => bs.map(b => b.id));
+  const under = () => p.$$eval("#more-menu .more-item", bs => bs.map(b => b.id));
+  const before = await bar();
+  expect(before.includes("snooze") && before.includes("archive") && !before.includes("move-to"), "default bar", before);
+  await rightClick("#reading .read-head .toolbar");
+  same(await menu(), ["Customise toolbar…"], "right-click on the toolbar");
+  await p.click('#row-menu button[data-act="customise-toolbar"]'); await wait(200);
+  await p.click('#toolbar-choice input[value="snooze"]');
+  await p.click('#toolbar-choice input[value="move-to"]');
+  await p.click('#toolbar-choice button[type="submit"]'); await wait(400);
+  const after = await bar();
+  expect(after.includes("move-to") && !after.includes("snooze"), "Move to on the bar, Snooze off it", after);
+  expect((await under()).includes("snooze") && !(await under()).includes("move-to"), "Snooze is under More", await under());
+  await p.reload(); await wait(1200);
+  await p.click('#rows .row[data-id="m1"]'); await wait(400);
+  expect((await bar()).includes("move-to"), "kept after a restart", await bar());
+  await p.click("#more-actions"); await wait(100);
+  await p.click("#customise-toolbar"); await wait(200);
+  await p.click("#toolbar-reset");
+  await p.click('#toolbar-choice button[type="submit"]'); await wait(400);
+  same(await bar(), before, "Reset to default puts the bar back");
+});
+
 // ---------------------------------------------------------------- compose
 
 test("Enter picks a suggestion and never sends; bad addresses block Send", { fake: true }, async ({ p, calls, clear, toast }) => {

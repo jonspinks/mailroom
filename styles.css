@@ -1822,6 +1822,8 @@
   .files-btn { position: relative; }
   .files-count { position: absolute; right: 1px; top: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: min(7px, var(--r-max)); background: var(--blue); color: #fff; font-size: var(--text-badge); line-height: 14px; text-align: center; }
   .row-menu .menu-rule { height: 1px; margin: 4px 6px; background: var(--line); }
+  .more-menu .menu-rule { display: block; height: 1px; margin: 4px 6px; background: var(--line); }
+  .toolbar-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 8px 0 4px; }
   #row-menu button[aria-checked="true"] { font-weight: var(--weight-semibold); color: var(--blue-ink); }
   .empty { padding: 48px 20px; color: var(--muted); text-align: center; }
   .empty .auth-link { display: block; margin: 8px auto; }
