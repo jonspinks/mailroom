@@ -1901,6 +1901,45 @@ test("an invite is answered from the message list's right-click menu", { fake: t
   expect((await p.$eval("#toast", e => e.textContent)).includes("Undo"), "with Undo");
 });
 
+test("Propose new time: Decline with another time goes to Microsoft (#204)", { fake: true, setup: () => {
+  window.__invite = { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "", response: "", cancelled: false, organizer: false, allowProposals: true, replyKind: "", proposedStart: "", proposedEnd: "" };
+} }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="m2"]'); await wait(900);
+  expect(await p.$("#reading [data-propose]"), "the invite offers Propose new time");
+  await p.click("#reading [data-propose]"); await wait(300);
+  await p.$eval("#propose-form [name=start]", e => { e.value = "14:00"; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.$eval("#propose-form [name=end]", e => { e.value = "14:30"; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.click('#propose-form [data-answer="declined"]');
+  await p.type("#propose-form [name=comment]", "Can we do 2pm?");
+  await clear();
+  await p.click('#propose-form button[type="submit"]'); await wait(500);
+  const sent = await calls("respond_invite");
+  same(sent.length, 1, "one answer");
+  same([sent[0].eventId, sent[0].response, sent[0].comment, /T14:00:00$/.test(sent[0].proposedStart), /T14:30:00$/.test(sent[0].proposedEnd), !!sent[0].timeZone], ["ev-1", "declined", "Can we do 2pm?", true, true, true], "Decline with 14:00–14:30 and the note");
+  expect((await p.$eval("#toast", e => e.textContent)).includes("new time proposed"), "says so");
+});
+
+test("Propose new time is hidden when the organiser doesn't allow it (#204)", { fake: true, setup: () => {
+  window.__invite = { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "", response: "", cancelled: false, organizer: false, allowProposals: false, replyKind: "", proposedStart: "", proposedEnd: "" };
+} }, async ({ p }) => {
+  await p.click('.row[data-id="m2"]'); await wait(900);
+  same(await p.$("#reading [data-propose]"), null, "no Propose new time");
+});
+
+test("an attendee's proposed time shows on the answer, and Accept proposal moves the meeting (#204)", { fake: true, setup: () => {
+  window.__invite = { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "Room 2", response: "accepted", cancelled: false, organizer: true, allowProposals: true, replyKind: "tentative", proposedStart: "2026-10-22T16:00:00Z", proposedEnd: "2026-10-22T16:30:00Z" };
+} }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="m2"]'); await wait(900);
+  const card = await p.$eval("#reading .invite", e => e.textContent.replace(/\s+/g, " "));
+  expect(/tentatively accepted/.test(card) && /proposed/.test(card), "the card says what they answered and proposed", card);
+  await clear();
+  await p.click("#reading [data-accept-proposal]"); await wait(300);
+  await p.click('#choose-layer [data-choose="yes"]'); await wait(500);
+  const saved = await calls("save_event");
+  same(saved.length ? [saved[0].eventId, saved[0].fields.start, saved[0].fields.end, saved[0].fields.timeZone, saved[0].fields.location] : [], ["ev-1", "2026-10-22T16:00:00", "2026-10-22T16:30:00", "UTC", "Room 2"], "the meeting moves to the proposed time");
+  expect((await p.$eval("#reading .invite", e => e.textContent)).includes("Moved to"), "and the card says so");
+});
+
 test("a cancelled meeting's row offers no answers", { fake: true, setup: () => {
   window.__invite = { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "", response: "", cancelled: true, organizer: false };
 } }, async ({ p, calls, clear, rightClick, menu }) => {

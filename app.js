@@ -8090,12 +8090,13 @@ function messageBlock(m, open, many, isLatest) {
       <div>${esc(m.meeting.when)}</div>
       ${m.meeting.where ? `<div>${esc(m.meeting.where)}</div>` : ""}
       ${outgoing || closed ? "" : inviteDayStrip(m) + inviteClashHtml(m)}
-      ${outgoing ? `<div class="invite-note">Invite sent</div>` : closed ? `<div class="invite-note">${m.liveInvite.cancelled ? "This meeting was cancelled." : "You organise this meeting."}</div>` : `
+      ${outgoing ? `<div class="invite-note">Invite sent</div>` : closed ? `<div class="invite-note">${m.liveInvite.cancelled ? "This meeting was cancelled." : organizerReplyNote(m)}</div>${proposalHtml(m)}` : `
       <div class="rsvp${answered ? "" : " unanswered"}" role="group" aria-label="Respond" data-rsvp-msg="${esc(m.id)}">
         ${["accepted", "tentative", "declined"].map(key => `
           <button type="button" data-rsvp="${key}" aria-pressed="${answered === key}">${label(key)}</button>
         `).join("")}
-      </div>`}
+      </div>
+      ${canProposeFor(m) ? `<button type="button" class="linkish invite-propose" data-propose="${esc(m.id)}">Propose new time…</button>` : ""}`}
     </div>` : "";
   const collapse = many
     ? `<button class="thread-chevron" type="button" data-collapse="${m.id}" aria-expanded="true" title="Collapse" aria-label="Collapse">${chevron}</button>`
@@ -10639,7 +10640,7 @@ function messagePaintStamp(m, open) {
     images && images.list ? String(images.list.length) : "0",
     unsubscribeFor.get(m.id) ? "1" : "0",
     meeting ? [meeting.title || "", meeting.when || "", meeting.where || ""].join(":") : "",
-    invite ? [invite.response || "", invite.cancelled ? "1" : "0", invite.organizer ? "1" : "0", invite.eventId || ""].join(":") : "",
+    invite ? [invite.response || "", invite.cancelled ? "1" : "0", invite.organizer ? "1" : "0", invite.eventId || "", invite.proposedStart || "", invite.proposalTaken ? "1" : "0", invite.start || ""].join(":") : "",
     acct ? acct.name : ""
   ].join("\t");
 }
@@ -11108,6 +11109,25 @@ function renderReading() {
   reading.querySelectorAll("[data-clash-day]").forEach(btn => {
     btn.onclick = () => {
       calFocus = dateFromDay(Number(btn.dataset.clashDay));
+      setView("calendar");
+      refreshLiveCalendar();
+    };
+  });
+  reading.querySelectorAll("[data-propose]").forEach(btn => {
+    btn.onclick = () => {
+      const msg = messages.find(m => m.id === btn.dataset.propose);
+      if (msg && msg.liveInvite) proposeTimeForInvite(msg);
+    };
+  });
+  reading.querySelectorAll("[data-accept-proposal]").forEach(btn => {
+    btn.onclick = () => {
+      const msg = messages.find(m => m.id === btn.dataset.acceptProposal);
+      if (msg && msg.liveInvite) acceptProposal(msg);
+    };
+  });
+  reading.querySelectorAll("[data-proposal-day]").forEach(btn => {
+    btn.onclick = () => {
+      focusCalendarOn(dateFromDay(Number(btn.dataset.proposalDay)));
       setView("calendar");
       refreshLiveCalendar();
     };
@@ -11910,11 +11930,11 @@ function rowInvite(targets) {
 }
 
 // Answer a meeting on the server, then show the answer everywhere it appears.
-async function answerLiveMeeting(accountId, eventId, response, title) {
+async function answerLiveMeeting(accountId, eventId, response, title, more) {
   const acct = accounts[accountId];
   if (!acct || !acct.email || !eventId) return false;
   try {
-    await tauriInvoke("respond_invite", { email: acct.email, eventId, response });
+    await tauriInvoke("respond_invite", Object.assign({ email: acct.email, eventId, response }, more || {}));
   } catch (err) {
     const text = String(err && err.message || err || "Microsoft did not record the answer.");
     if (text === ANSWER_AGAIN) {
@@ -11935,9 +11955,183 @@ async function answerLiveMeeting(accountId, eventId, response, title) {
   [...events, ...allday].forEach(ev => {
     if (ev.live && String(ev.eventId || ev.id).split("@")[0] === eventId) applyEventResponse(ev, response);
   });
-  toast(label(response) + " · " + (title || "Meeting"));
+  toast((more && more.proposedStart ? label(response) + ", new time proposed · " : label(response) + " · ") + (title || "Meeting"));
   render();
   return true;
+}
+
+// ---- Propose a new time (#204), as Outlook on the web ----
+// An attendee answers Tentative or Decline with another time; the
+// organiser sees it on the answer's card and can move the meeting to it.
+// Microsoft only: Google Calendar has nowhere to put a proposal.
+function canProposeFor(m) {
+  const inv = m && m.liveInvite;
+  return !!(inv && inv.eventId && !inv.organizer && !inv.cancelled && !inv.allDay && inv.allowProposals !== false
+    && serverMessage(m) && !isGoogleAccount(m.account));
+}
+
+function localWhen(utc) {
+  const d = new Date(utc);
+  if (isNaN(d)) return null;
+  return { day: dayFromDate(d), minute: d.getHours() * 60 + d.getMinutes() };
+}
+
+function proposeTimeForInvite(msg) {
+  const inv = msg.liveInvite;
+  const from = localWhen(inv.start);
+  const to = localWhen(inv.end);
+  if (!from || !to) return toast("That meeting's time can't be read.");
+  openProposeTime({
+    accountId: msg.account,
+    eventId: inv.eventId,
+    title: inv.subject || msg.subject,
+    was: inviteWhen(inv),
+    day: from.day,
+    start: from.minute,
+    end: to.day > from.day ? 24 * 60 : to.minute
+  });
+}
+
+function proposeTimeForEvent(ev) {
+  openProposeTime({
+    accountId: ev.account,
+    eventId: String(ev.eventId || ev.id).split("@")[0],
+    title: ev.title,
+    was: eventWhen(ev, "timed"),
+    day: ev.day,
+    start: ev.start,
+    end: ev.end
+  });
+}
+
+function openProposeTime(seed) {
+  const acct = accounts[seed.accountId];
+  if (!acct || isGoogleAccount(seed.accountId)) return toast("Google Calendar can't propose a new time. Reply to the organiser instead.");
+  popRoot.innerHTML = `<div class="backdrop dim" id="backdrop"></div>
+    <form class="dialog propose-time" id="propose-form" role="dialog" aria-modal="true" aria-label="Propose a new time">
+      <h2>Propose a new time</h2>
+      <p class="dialog-note"><b>${esc(seed.title || "Meeting")}</b> · now ${esc(seed.was || "")}</p>
+      <div class="invite-when">
+        <label>Day${datePickHtml('name="date"', isoFromDay(seed.day), "Day")}</label>
+        <label>Start<input name="start" value="${fmt(seed.start)}" inputmode="numeric" autocomplete="off"></label>
+        <label>End<input name="end" value="${fmt(seed.end)}" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <p class="field-hint" id="propose-busy"></p>
+      <div class="rsvp" role="radiogroup" aria-label="Your answer">
+        <button type="button" data-answer="tentative" aria-pressed="true">Tentative</button>
+        <button type="button" data-answer="declined" aria-pressed="false">Decline</button>
+      </div>
+      <label class="field">Message to the organiser<textarea name="comment" rows="3" placeholder="Optional"></textarea></label>
+      <p class="form-error" id="propose-error" hidden></p>
+      <div class="dialog-actions"><button class="ghost" type="button" id="propose-cancel">Cancel</button><button class="primary" type="submit">Send proposal</button></div>
+    </form>`;
+  const form = document.getElementById("propose-form");
+  const f = { date: form.querySelector("[name=date]"), start: form.querySelector("[name=start]"), end: form.querySelector("[name=end]") };
+  bindMeetingWhen(form, f, null);
+  let answer = "tentative";
+  form.querySelectorAll("[data-answer]").forEach(btn => {
+    btn.onclick = () => {
+      answer = btn.dataset.answer;
+      form.querySelectorAll("[data-answer]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    };
+  });
+  // What else is on then, as the invite card's clash line says.
+  const busy = () => {
+    const day = dayFromIso(f.date.value);
+    const start = looseClock(f.start.value);
+    const end = endClock(f.end.value);
+    const note = document.getElementById("propose-busy");
+    if (day == null || start == null || end == null || end <= start) { note.textContent = ""; return; }
+    const clash = eventsOn(day).timed.filter(e => e.start < end && e.end > start && String(e.eventId || e.id).split("@")[0] !== seed.eventId && !e.hidden);
+    note.textContent = clash.length ? "You have " + clash.map(e => e.title).slice(0, 3).join(", ") + (clash.length > 3 ? " and more" : "") + " then." : "You're free then.";
+  };
+  form.addEventListener("input", busy);
+  form.addEventListener("change", busy);
+  busy();
+  document.getElementById("backdrop").onclick = closePop;
+  document.getElementById("propose-cancel").onclick = closePop;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fail = text => { const n = document.getElementById("propose-error"); n.hidden = false; n.textContent = text; };
+    const day = dayFromIso(f.date.value);
+    const start = looseClock(f.start.value);
+    let end = endClock(f.end.value);
+    if (day == null) return fail("Pick a day.");
+    if (start == null || end == null) return fail("Enter a start and an end.");
+    if (end === 0) end = 24 * 60;
+    if (end <= start) return fail("End must be after the start.");
+    const iso = isoFromDay(day);
+    const more = {
+      comment: String(new FormData(form).get("comment") || "").trim(),
+      proposedStart: localStamp(iso, start),
+      proposedEnd: end >= 24 * 60 ? localStamp(nextDayIso(iso), 0) : localStamp(iso, end),
+      timeZone: calendarZone()
+    };
+    closePop();
+    await answerLiveMeeting(seed.accountId, seed.eventId, answer, seed.title, more);
+  };
+  f.start.focus();
+}
+
+// The note on an attendee's answer to your meeting.
+function organizerReplyNote(m) {
+  const inv = m.liveInvite;
+  const said = { accepted: "accepted", tentative: "tentatively accepted", declined: "declined" }[inv.replyKind || ""];
+  if (!said || ownAddresses().has(String(m.email || "").toLowerCase())) return "You organise this meeting.";
+  return esc(m.from || "They") + " " + said + ".";
+}
+
+function proposalHtml(m) {
+  const inv = m.liveInvite;
+  if (!inv || !inv.organizer || !inv.proposedStart || !inv.proposedEnd) return "";
+  const when = inviteWhen({ start: inv.proposedStart, end: inv.proposedEnd, allDay: false });
+  const at = localWhen(inv.proposedStart);
+  if (inv.proposalTaken) return `<div class="invite-proposal"><span>Moved to ${esc(when)}.</span></div>`;
+  return `<div class="invite-proposal">
+      <span><b>${esc(m.from || "They")}</b> proposed <b>${esc(when)}</b></span>
+      <span class="invite-proposal-actions">
+        <button type="button" class="primary" data-accept-proposal="${esc(m.id)}">Accept proposal</button>
+        ${at ? `<button type="button" class="ghost" data-proposal-day="${at.day}">Open in calendar</button>` : ""}
+      </span>
+    </div>`;
+}
+
+// Move your meeting to the time an attendee proposed. Everyone invited
+// gets the update, so it asks first.
+async function acceptProposal(msg) {
+  const inv = msg.liveInvite;
+  const acct = accounts[msg.account];
+  if (!acct || !inv || !inv.proposedStart) return;
+  const when = inviteWhen({ start: inv.proposedStart, end: inv.proposedEnd, allDay: false });
+  const sure = await chooseDialog("Move the meeting to " + when + "?", "Everyone invited gets the new time.", [{ value: "yes", label: "Move it", primary: true }]);
+  if (sure !== "yes") return;
+  const ev = [...events].find(e => e.live && e.account === msg.account && String(e.eventId || e.id).split("@")[0] === inv.eventId);
+  const bare = utc => String(utc).replace(/Z$/, "");
+  const fields = {
+    subject: (ev && ev.title) || inv.subject || msg.subject || "Meeting",
+    location: (ev && ev.where) || inv.location || "",
+    start: bare(inv.proposedStart),
+    end: bare(inv.proposedEnd),
+    timeZone: "UTC",
+    allDay: false,
+    showAs: ev ? showAsOf(ev) : "busy"
+  };
+  try {
+    await tauriInvoke("save_event", { email: acct.email, eventId: inv.eventId, calendarId: null, fields });
+  } catch (err) {
+    return toast(String(err && err.message || err || "The meeting could not be moved."));
+  }
+  messages.forEach(m => {
+    if (!m.liveInvite || m.liveInvite.eventId !== inv.eventId) return;
+    m.liveInvite.start = inv.proposedStart;
+    m.liveInvite.end = inv.proposedEnd;
+    if (m.meeting) m.meeting.when = inviteWhen(m.liveInvite);
+  });
+  inv.proposalTaken = true;
+  toast("Moved · " + fields.subject);
+  render();
+  await syncCalendars(msg.account, true);
+  if (view === "calendar") render();
 }
 
 function serverMessage(message) {
@@ -13226,6 +13420,7 @@ function showEventMenu(x, y, id, kind) {
     ${item("accepted", "Accept")}
     ${item("declined", "Decline")}
     ${item("tentative", "Maybe")}
+    ${ev.live && !ev.isOrganizer && !youOrganize(ev) && ev.start != null && !isGoogleAccount(ev.account) ? `<button type="button" role="menuitem" data-act="propose">Propose new time…</button>` : ""}
     <div class="menu-rule"></div>` : ""}
     <button type="button" role="menuitem" data-act="reply">Reply</button>
     <button type="button" role="menuitem" data-act="reply-all">Reply all</button>
@@ -13325,6 +13520,7 @@ document.getElementById("row-menu").onclick = (ev) => {
     const act = btn.dataset.act;
     if (act === "delete") deleteCalendarEvent(id, eventKind);
     else if (act === "duplicate") duplicateEvent(id, eventKind);
+    else if (act === "propose" && meeting) proposeTimeForEvent(meeting);
     else if (act === "copy" || act === "cut") copyCalendarEvent(id, eventKind, act === "cut");
     else if (act === "reply" && meeting) openMeetingMail(meeting, eventKind, "reply");
     else if (act === "reply-all" && meeting) openMeetingMail(meeting, eventKind, "all");
@@ -23160,7 +23356,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.11";
+const APP_VERSION = "2.2.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
