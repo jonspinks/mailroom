@@ -648,6 +648,50 @@ test("list groups fold, show a count, stay folded after a restart, and unfold fo
   expect(all.every(([id, e]) => id === "older" || e === "false"), "Fold all folds every group but Older", all);
 });
 
+test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => {
+    calendarCursor = null; calFocus = new Date(2026, 9, 1); setView("calendar"); calView = "month"; render();
+    window.__seeds = []; openEventForm = seed => window.__seeds.push(seed);
+  });
+  await wait(500);
+  const at = () => p.evaluate(() => ({ iso: isoFromDay(calendarCursor.day), minute: calendarCursor.minute, focused: !!(document.activeElement && document.activeElement.matches(".month-day.cal-cursor, .slot-cursor")), title: document.getElementById("cal-title").textContent }));
+  same(await p.$$eval("#cal .month-day[tabindex='0']", c => c.length), 1, "the month grid is one tab stop");
+  await p.focus("#cal .month-day.cal-cursor");
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowDown"); await wait(100);
+  same(await at(), { iso: "2026-10-09", minute: 540, focused: true, title: "October 2026" }, "right a day, down a week");
+  await p.keyboard.press("PageDown"); await wait(300);
+  same((await at()).iso, "2026-11-09", "Page Down goes to the same date next month");
+  await p.keyboard.press("End"); await wait(100);
+  same((await at()).iso, "2026-11-15", "End goes to Sunday");
+  await p.keyboard.press("ArrowRight"); await wait(300);
+  same((await at()).iso, "2026-11-16", "still November");
+  for (let i = 0; i < 3; i++) await p.keyboard.press("ArrowDown");
+  await wait(300);
+  same(await at(), { iso: "2026-12-07", minute: 540, focused: true, title: "December 2026" }, "past the edge goes to the next month");
+  await p.evaluate(() => { events.filter(e => e.day === calendarCursor.day).forEach(e => { e.hidden = true; }); allday.filter(e => e.day === calendarCursor.day).forEach(e => { e.hidden = true; }); renderCalendar(); focusCalendarCursor(); });
+  await p.keyboard.press("Enter"); await wait(100);
+  const seed = await p.evaluate(() => { const s = window.__seeds.pop(); return [isoFromDay(s.day), s.start]; });
+  same(seed, ["2026-12-07", 540], "Enter on an empty day opens a new event on it");
+  await p.evaluate(() => { calView = "work"; calFocus = new Date(2026, 9, 16); calendarCursor = null; render(); });
+  await wait(400);
+  same(await p.$$eval("#cal .slot-cursor", c => c.length), 1, "the week grid has one place for the keyboard");
+  await p.focus("#cal .slot-cursor");
+  await p.keyboard.press("ArrowDown"); await wait(100);
+  const one = await at();
+  same(one.minute % 30, 0, "slots are half hours");
+  await p.keyboard.press("ArrowRight"); await wait(300);
+  same((await at()).iso, "2026-10-13", "right is the next day");
+  await p.evaluate(() => { calendarCursor = { day: dayFromIso("2026-10-16"), minute: 600 }; renderCalendar(); focusCalendarCursor(); });
+  await p.keyboard.press("ArrowRight"); await wait(400);
+  same((await at()).iso, "2026-10-19", "Friday to Monday in Work week, over the weekend");
+  await p.keyboard.press("ArrowUp"); await wait(100);
+  same((await at()).minute, 570, "up is half an hour earlier");
+  await p.evaluate(() => { events.filter(e => e.day === calendarCursor.day).forEach(e => { e.hidden = true; }); renderCalendar(); focusCalendarCursor(); });
+  await p.keyboard.press("Enter"); await wait(100);
+  const slot = await p.evaluate(() => { const s = window.__seeds.pop(); return [isoFromDay(s.day), s.start]; });
+  same(slot, ["2026-10-19", 570], "Enter on an empty slot opens a new event at that time");
+});
+
 // ---------------------------------------------------------------- compose
 
 test("Enter picks a suggestion and never sends; bad addresses block Send", { fake: true }, async ({ p, calls, clear, toast }) => {

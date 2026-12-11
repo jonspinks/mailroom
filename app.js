@@ -14123,6 +14123,7 @@ function bindCalendarClicks(root) {
     cell.addEventListener("click", (ev) => {
       if (ev.target.closest("[data-event], [data-allday-toggle]") || calDragged) return;
       const day = Number(cell.dataset.day);
+      calendarCursor = { day, minute: calendarCursor ? calendarCursor.minute : null };
       if (cell.dataset.slot === "all") {
         openEventForm({ day, allDay: true });
         return;
@@ -14135,10 +14136,120 @@ function bindCalendarClicks(root) {
       let minutes = ((ev.clientY - rect.top) / rect.height) * (24 * 60);
       minutes = Math.round(minutes / 30) * 30;
       minutes = Math.max(0, Math.min(23 * 60, minutes));
+      calendarCursor = { day, minute: Math.min(minutes, 23 * 60 + 30) };
       openEventForm({ day, start: minutes, end: Math.min(minutes + meetingLength(), 24 * 60) });
     });
   });
 }
+
+// ---- Arrow keys in the calendar grid (#200) ----
+// One place in the grid has the keyboard: a day in Month, a half hour in
+// the week views. It is also where a pasted event lands (#201).
+let calendarCursor = null;
+
+function calendarCursorFor(dates) {
+  const days = dates.map(dayFromDate);
+  const inMonth = calView !== "month" ? days : dates.filter(d => d.getMonth() === calFocus.getMonth()).map(dayFromDate);
+  let day = calendarCursor && calendarCursor.day;
+  if (day == null || !inMonth.includes(day)) {
+    const today = dayFromDate(todayDate());
+    day = inMonth.includes(today) ? today : inMonth[0];
+  }
+  let minute = calendarCursor && calendarCursor.minute;
+  if (minute == null) minute = Math.floor(workHours().start / 30) * 30;
+  calendarCursor = { day, minute };
+  return calendarCursor;
+}
+
+function weekendDay(day) {
+  const dow = dateFromDay(day).getDay();
+  return dow === 0 || dow === 6;
+}
+
+function moveCalendarCursor(days, minutes) {
+  const cur = calendarCursor || calendarCursorFor(visibleDates());
+  let day = cur.day + days;
+  // Work week has no weekend to land on: step over it the way you were going.
+  if (calView === "work" && days) {
+    const dir = days > 0 ? 1 : -1;
+    while (weekendDay(day)) day += dir;
+  }
+  let minute = cur.minute + minutes;
+  if (minute < 0 || minute > 23 * 60 + 30) minute = cur.minute;
+  calendarCursor = { day, minute };
+  const shown = visibleDates().map(dayFromDate);
+  const date = dateFromDay(day);
+  const offPage = calView === "month" ? date.getMonth() !== calFocus.getMonth() || date.getFullYear() !== calFocus.getFullYear() : !shown.includes(day);
+  if (offPage) {
+    calFocus = calView === "month" ? new Date(date.getFullYear(), date.getMonth(), 1) : date;
+    render();
+    refreshLiveCalendar();
+  } else renderCalendar();
+  focusCalendarCursor();
+}
+
+function focusCalendarCursor() {
+  const el = document.querySelector("#cal .month-day.cal-cursor, #cal .slot-cursor");
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: "nearest" });
+}
+
+// Enter on the cursor: the first event there, or a new one at that time.
+function openAtCalendarCursor() {
+  const cur = calendarCursor;
+  if (!cur) return;
+  if (calView === "month") {
+    const chip = document.querySelector(`#cal .month-day[data-day="${cur.day}"] [data-event]`);
+    if (chip) return chip.click();
+    return openEventForm({ day: cur.day, start: 9 * 60, end: 9 * 60 + meetingLength() });
+  }
+  const hit = eventsOn(cur.day).timed.find(e => e.start <= cur.minute && e.end > cur.minute);
+  if (hit) return openEventEditor(hit.id, "timed");
+  openEventForm({ day: cur.day, start: cur.minute, end: Math.min(cur.minute + meetingLength(), 24 * 60) });
+}
+
+document.getElementById("cal").addEventListener("keydown", ev => {
+  if (!ev.target.matches || !ev.target.matches(".month-day.cal-cursor, .slot-cursor")) return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const month = calView === "month";
+  const span = month ? null : visibleDates().map(dayFromDate);
+  const moves = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: month ? [-7, 0] : [0, -30],
+    ArrowDown: month ? [7, 0] : [0, 30]
+  };
+  let move = moves[ev.key];
+  if (ev.key === "PageUp" || ev.key === "PageDown") {
+    const dir = ev.key === "PageUp" ? -1 : 1;
+    if (month) {
+      const d = dateFromDay(calendarCursor.day);
+      const to = new Date(d.getFullYear(), d.getMonth() + dir, 1);
+      const last = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
+      to.setDate(Math.min(d.getDate(), last));
+      move = [dayFromDate(to) - calendarCursor.day, 0];
+    } else move = [(calView === "day" ? 1 : 7) * dir, 0];
+  }
+  if (ev.key === "Home" || ev.key === "End") {
+    if (month) {
+      const dow = (dateFromDay(calendarCursor.day).getDay() + 6) % 7;
+      move = [ev.key === "Home" ? -dow : 6 - dow, 0];
+    } else if (calView === "day") {
+      const to = ev.key === "Home" ? workHours().start : workHours().end - 30;
+      move = [0, Math.floor(to / 30) * 30 - calendarCursor.minute];
+    } else move = [(ev.key === "Home" ? span[0] : span[span.length - 1]) - calendarCursor.day, 0];
+  }
+  if (move) {
+    ev.preventDefault();
+    moveCalendarCursor(move[0], move[1]);
+    return;
+  }
+  if (ev.key === "Enter" || ev.key === " ") {
+    ev.preventDefault();
+    openAtCalendarCursor();
+  }
+});
 
 // A week view's day heading opens that day (#71).
 function openCalendarDay(dayNum) {
@@ -14181,6 +14292,7 @@ function renderCalendar() {
   });
   const cal = document.getElementById("cal");
   document.querySelector(".calendar").style.setProperty("--cal-days", String(calView === "week" ? 7 : calView === "day" ? 1 : 5));
+  const cursor = calendarCursorFor(dates);
   if (calView === "month") {
     const heads = dowShort.slice(1).concat(dowShort[0]).map(name => `<div class="month-dow">${name}</div>`).join("");
     const cells = dates.map(date => {
@@ -14193,13 +14305,14 @@ function renderCalendar() {
       ).concat(on.timed.slice().sort((a, b) => a.start - b.start).map(e =>
         `<button class="chip ${eventFace(e)}" type="button" data-event="${e.id}" data-kind="timed">${esc(fmt(e.start) + " " + showAsTag(e) + e.title)}</button>`
       )).join("");
-      return `<div class="month-day${outside ? " outside" : ""}${today ? " today" : ""}" data-slot="month" data-day="${day}"><span class="num">${date.getDate()}</span>${chips}</div>`;
+      const here = cursor.day === day;
+      return `<div class="month-day${outside ? " outside" : ""}${today ? " today" : ""}${here ? " cal-cursor" : ""}" data-slot="month" data-day="${day}" role="gridcell" tabindex="${here ? 0 : -1}" aria-selected="${here}" aria-label="${esc(formatDayLong(day) + (on.whole.length + on.timed.length ? ", " + (on.whole.length + on.timed.length) + " events" : ""))}"><span class="num">${date.getDate()}</span>${chips}</div>`;
     }).join("");
     document.querySelector(".calendar").style.setProperty("--month-weeks", String(dates.length / 7));
     // Week and Day leave #cal scrolled to the working hours; Month opens at
     // its first week, not at that offset. A repaint within Month keeps its place.
     const fromGrid = !!cal.querySelector(".timegrid");
-    cal.innerHTML = `<div class="month">${heads}${cells}</div>`;
+    cal.innerHTML = `<div class="month" role="grid" aria-label="${esc(rangeTitle(dates))}">${heads}${cells}</div>`;
     if (fromGrid) cal.scrollTop = 0;
     bindCalendarClicks(cal);
     return;
@@ -14270,14 +14383,18 @@ function renderCalendar() {
     // column is tinted, so "now" is found without reading the dates.
     const hours = workHours();
     const edge = (minute) => Math.max(0, Math.min(100, (minute - start) / span * 100)).toFixed(3) + "%";
-    return `<div class="daycol${today ? " today" : ""}" data-slot="time" data-day="${day}" style="--work-from:${edge(hours.start)};--work-to:${edge(hours.end)}">${lines}${now}${blocks}</div>`;
+    // The keyboard's place in the grid (#200): one half hour, the grid's tab stop.
+    const slot = cursor.day === day
+      ? `<div class="slot-cursor" role="gridcell" tabindex="0" aria-selected="true" aria-label="${esc(formatDayLong(day) + ", " + fmt(cursor.minute))}" style="top:${(cursor.minute / span) * 100}%;height:${(30 / span) * 100}%"></div>`
+      : "";
+    return `<div class="daycol${today ? " today" : ""}" data-slot="time" data-day="${day}" role="gridcell" style="--work-from:${edge(hours.start)};--work-to:${edge(hours.end)}">${lines}${now}${slot}${blocks}</div>`;
   }).join("");
   cal.innerHTML = `
     <div class="cal-sticky">
       <div class="week"><div class="dayhead"></div>${heads}</div>
       <div class="allday">${allGutter}${allCells}</div>
     </div>
-    <div class="week timegrid"><div class="times">${times}</div>${dayCols}</div>
+    <div class="week timegrid" role="grid" aria-label="${esc(rangeTitle(dates))}"><div class="times">${times}</div>${dayCols}</div>
   `;
   bindCalendarClicks(cal);
   cal.querySelectorAll("[data-allday-toggle]").forEach(btn => {
@@ -22629,7 +22746,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.7";
+const APP_VERSION = "2.1.8";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

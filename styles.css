@@ -1891,6 +1891,11 @@
   .times { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .times .gutter { flex: 1 0 0; height: auto; min-height: 0; }
   .daycol { position: relative; overflow: hidden; border-right: 1px solid var(--line); }
+  /* The calendar grid's keyboard place (#200): seen only when it has focus. */
+  .slot-cursor { position: absolute; left: 1px; right: 1px; z-index: 1; border-radius: 4px; pointer-events: none; outline: none; }
+  .slot-cursor:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+  .month-day:focus { outline: none; }
+  .month-day:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); }
   .daycol {
     --off-hours: color-mix(in srgb, var(--ink) 3.5%, transparent);
     background-image: linear-gradient(to bottom, var(--off-hours) 0, var(--off-hours) var(--work-from, 0%), transparent var(--work-from, 0%), transparent var(--work-to, 100%), var(--off-hours) var(--work-to, 100%), var(--off-hours) 100%);
