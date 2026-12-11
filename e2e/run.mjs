@@ -619,6 +619,35 @@ test("legal footers fold, ordinary text stays", { fake: false }, async ({ p }) =
   same(r, [true, false], "legal folding");
 });
 
+test("list groups fold, show a count, stay folded after a restart, and unfold for a selection (#199)", { fake: true }, async ({ p, rightClick, menu }) => {
+  await wait(500);
+  const thread = await p.evaluate(() => { const t = messages.find(m => m.id === "m1").thread; if (!isPinned(t)) togglePin(t); return t; });
+  await wait(300);
+  await p.click('#rows [data-mail-group="pinned"]'); await wait(200);
+  const folded = await p.evaluate(t => ({
+    expanded: document.querySelector('#rows [data-mail-group="pinned"]').getAttribute("aria-expanded"),
+    count: (document.querySelector('#rows [data-mail-group="pinned"] .group-count') || {}).textContent,
+    rows: !!document.querySelector(`#rows [data-thread="${t}"]`),
+    kept: JSON.parse(localStorage.getItem("mailroom-list-folded") || "[]")
+  }), thread);
+  same(folded, { expanded: "false", count: "1", rows: false, kept: ["pinned"] }, "Pinned folds to a heading with a count, and is kept");
+  await p.reload(); await wait(1200);
+  same(await p.evaluate(() => collapsedMailGroups.has("pinned")), true, "still folded after a restart");
+  await p.evaluate(t => { if (!isPinned(t)) togglePin(t); }, thread); await wait(300);
+  await p.click("#rows .row[data-id]:not(.child)"); await wait(300);
+  const before = await p.evaluate(() => selected);
+  await p.keyboard.press("ArrowDown"); await wait(300);
+  expect(await p.evaluate(t => messages.find(m => m.id === selected).thread !== t, thread), "arrow keys step over the folded group");
+  expect(await p.evaluate(b => selected !== b, before), "and still move");
+  await p.evaluate(() => { selectListedMessage("m1"); }); await wait(400);
+  same(await p.evaluate(() => collapsedMailGroups.has("pinned")), false, "selecting a message inside unfolds its group");
+  await rightClick('#rows [data-mail-group="pinned"]');
+  same(await menu(), ["Fold all groups", "Unfold all groups"], "group heading menu");
+  await p.click('#row-menu button[data-act="fold-groups"]'); await wait(300);
+  const all = await p.$$eval("#rows [data-mail-group]", bs => bs.map(b => [b.dataset.mailGroup, b.getAttribute("aria-expanded")]));
+  expect(all.every(([id, e]) => id === "older" || e === "false"), "Fold all folds every group but Older", all);
+});
+
 // ---------------------------------------------------------------- compose
 
 test("Enter picks a suggestion and never sends; bad addresses block Send", { fake: true }, async ({ p, calls, clear, toast }) => {

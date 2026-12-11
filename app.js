@@ -2320,6 +2320,31 @@ function showSectionMenu(x, y, key) {
   placeMenu(menu, x, y);
 }
 
+// Right-click on a message list group heading (#199).
+function showListGroupMenu(x, y) {
+  const ids = [...document.querySelectorAll("#rows [data-mail-group]")].map(b => b.dataset.mailGroup);
+  const anyOpen = ids.some(id => !collapsedMailGroups.has(id));
+  const anyShut = ids.some(id => collapsedMailGroups.has(id));
+  const menu = document.getElementById("row-menu");
+  menu.innerHTML = `<button type="button" role="menuitem" data-act="fold-groups"${anyOpen ? "" : " disabled"}>Fold all groups</button>
+    <button type="button" role="menuitem" data-act="unfold-groups"${anyShut ? "" : " disabled"}>Unfold all groups</button>`;
+  menu.dataset.id = "";
+  menu.dataset.kind = "";
+  menu.dataset.child = "";
+  menu.dataset.menu = "list-groups";
+  menu.setAttribute("aria-label", "Groups");
+  placeMenu(menu, x, y);
+}
+
+function setAllListGroups(fold) {
+  // "Older" loads more mail when it opens, so Fold all leaves it as it is.
+  [...document.querySelectorAll("#rows [data-mail-group]")].map(b => b.dataset.mailGroup)
+    .filter(id => !(fold && id === "older"))
+    .forEach(id => { if (fold) collapsedMailGroups.add(id); else collapsedMailGroups.delete(id); });
+  rememberListFolded();
+  renderList();
+}
+
 function folderDescendant(acct, key, ancestor) {
   let cursor = key;
   const seen = new Set();
@@ -4324,7 +4349,30 @@ const expanded = new Set();
 const folded = new Set();
 const openThreads = new Set();
 const collapsedMailGroups = new Set();
+// The message last selected when the list was drawn: a new selection inside
+// a folded group unfolds it (#199).
+let listGroupSeen = null;
 let pinnedOrder = [];
+
+// Folded list groups are kept between runs (#199), except the weekday ones,
+// whose ids name a date and would only pile up.
+const LIST_FOLDED_KEY = "mailroom-list-folded";
+function loadListFolded() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(LIST_FOLDED_KEY) || "[]");
+    if (Array.isArray(ids)) ids.forEach(id => { if (typeof id === "string" && id) collapsedMailGroups.add(id); });
+  } catch (e) {}
+}
+function rememberListFolded() {
+  const ids = [...collapsedMailGroups].filter(id => !id.startsWith("day-"));
+  try { localStorage.setItem(LIST_FOLDED_KEY, JSON.stringify(ids)); } catch (e) {}
+}
+function setMailGroupFolded(id, fold) {
+  if (fold) collapsedMailGroups.add(id);
+  else collapsedMailGroups.delete(id);
+  rememberListFolded();
+}
+loadListFolded();
 
 function loadPins() {
   try {
@@ -5649,15 +5697,32 @@ function paintList() {
   }).map(item => item.conv);
   let lastGroup = "";
   const parts = [];
+  const groupOf = new Map();
+  const groupSize = new Map();
+  orderedItems.forEach(c => {
+    const head = listSummary(c).summary;
+    const group = isPinned(c.id) ? { id: "pinned", label: "Pinned" } : top.includes(c.id) ? { id: "top", label: "Top results" } : sorted ? sortGroupFor(sort.by, sortValues.get(c.id), head) : mailGroupFor(head);
+    groupOf.set(c.id, group);
+    groupSize.set(group.id, (groupSize.get(group.id) || 0) + 1);
+  });
+  // A message newly selected from outside the list (search, a notification,
+  // the keyboard) unfolds its group, so the selection is never out of sight.
+  if (selected && selected !== listGroupSeen) {
+    const holder = orderedItems.find(c => listSummary(c).shown.some(m => m.id === selected));
+    const group = holder && groupOf.get(holder.id);
+    if (group && collapsedMailGroups.has(group.id)) setMailGroupFolded(group.id, false);
+  }
+  listGroupSeen = selected;
   orderedItems.forEach(c => {
     const listed = listSummary(c);
     const shown = listed.shown;
     const head = listed.summary;
     const many = shown.length > 1;
     const open = many && openThreads.has(c.id);
-    const group = isPinned(c.id) ? { id: "pinned", label: "Pinned" } : top.includes(c.id) ? { id: "top", label: "Top results" } : sorted ? sortGroupFor(sort.by, sortValues.get(c.id), head) : mailGroupFor(head);
+    const group = groupOf.get(c.id);
     const hidden = collapsedMailGroups.has(group.id);
-    const heading = group.id === lastGroup ? "" : `<button class="date-group" type="button" data-mail-group="${esc(group.id)}" aria-expanded="${hidden ? "false" : "true"}" aria-label="${esc((hidden ? "Expand " : "Collapse ") + group.label)}">${sectionChevron()}${esc(group.label)}</button>`;
+    const folds = hidden ? `<span class="group-count">${groupSize.get(group.id)}</span>` : "";
+    const heading = group.id === lastGroup ? "" : `<button class="date-group" type="button" data-mail-group="${esc(group.id)}" aria-expanded="${hidden ? "false" : "true"}" aria-label="${esc((hidden ? "Expand " : "Collapse ") + group.label)}">${sectionChevron()}${esc(group.label)}${folds}</button>`;
     lastGroup = group.id;
     if (heading) parts.push({ key: "group\n" + group.id, html: heading });
     if (hidden) return;
@@ -5838,8 +5903,7 @@ function bindListPart(part) {
     btn.onclick = () => {
       const id = btn.dataset.mailGroup;
       const opening = collapsedMailGroups.has(id);
-      if (opening) collapsedMailGroups.delete(id);
-      else collapsedMailGroups.add(id);
+      setMailGroupFolded(id, !opening);
       renderList();
       if (opening && id === "older") {
         if (searchActive()) loadOlderSearch();
@@ -5875,6 +5939,12 @@ function bindListPart(part) {
       ev.stopPropagation();
       selectListedMessage(btn.dataset.fileMsg);
     };
+  });
+  all("[data-mail-group]").forEach(btn => {
+    btn.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      showListGroupMenu(ev.clientX, ev.clientY);
+    });
   });
   all(".conv-title[data-id]").forEach(btn => {
     btn.addEventListener("contextmenu", (ev) => {
@@ -7379,7 +7449,9 @@ function currentConversation() {
 }
 
 function stepConversation(dir) {
-  const order = listedThreads();
+  // Threads in a folded group have no line, so the keys step over them (#199).
+  const drawn = new Set(threadLines().map(el => el.dataset.thread));
+  const order = listedThreads().filter(id => drawn.has(id));
   if (!order.length) return;
   const current = messages.find(m => m.id === selected);
   let at = current ? order.indexOf(current.thread) : -1;
@@ -13110,6 +13182,10 @@ document.getElementById("row-menu").onclick = (ev) => {
     const sort = listSort();
     if (btn.dataset.sort) setListSort(btn.dataset.sort, btn.dataset.sort === sort.by ? sort.reverse : false);
     else if (btn.dataset.sortWay) setListSort(sort.by, btn.dataset.sortWay === "1");
+    return;
+  }
+  if (menuKind === "list-groups") {
+    setAllListGroups(btn.dataset.act === "fold-groups");
     return;
   }
   if (menuKind === "section") {
@@ -22553,7 +22629,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.1.6";
+const APP_VERSION = "2.1.7";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
