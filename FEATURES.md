@@ -102,6 +102,7 @@ compares them with this list, and opens an issue for anything new.
 | Outlook | Mailroom |
 |---|---|
 | Work week, week, month | ✅ |
+| Arrow keys in the grid | ✅ days in Month, half hours in the week views; Page Up/Down, Home/End; Enter opens the event there or a new one |
 | Day view | ✅ also from a week's day heading |
 | Events over several days | ✅ start and end dates in the editor; opens whole from any of its days |
 | Date and time pickers | ✅ the date opens a month; times type freely or pick from half hours, the end list shows each length; moving the start carries the end along |
