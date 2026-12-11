@@ -2293,7 +2293,8 @@ test("contacts, contact lists and a .ics file also close at once and save in the
 });
 
 test("calendar: a new meeting shows while it saves, and a deleted one goes at once", { fake: true, tz: true, setup: () => { window.__serverKeeps = true; } }, async ({ p, calls, clear, toast }) => {
-  await p.evaluate(() => setView("calendar")); await wait(1000);
+  // Full week around tomorrow, so a Saturday tomorrow is drawn too (Work week hides it).
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1000);
   const onCal = t => p.evaluate(t => ({ data: events.filter(e => e.title === t).map(e => e.pending ? "pending" : e.live ? "live" : "local"), drawn: [...document.querySelectorAll("[data-event]")].some(b => b.textContent.includes(t)) }), t);
   const day = await p.evaluate(() => dayFromDate(todayDate()) + 1);
 
