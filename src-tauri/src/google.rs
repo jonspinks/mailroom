@@ -982,19 +982,27 @@ fn fetch_listed(client: &reqwest::blocking::Client, token: &str, id: &str) -> Re
     listed_message(&value).ok_or((404, String::new()))
 }
 
+/// The body part Gmail kept apart that still has to be fetched, if any.
+/// A large HTML part comes as an attachmentId while a small plain-text part
+/// comes inline: the letter is then the HTML, not the plain text that
+/// parse_message fell back to (newsletters showed as Markdown-ish text).
+fn body_to_fetch(value: &Value, body_empty: bool) -> Option<(String, String, String)> {
+    let mut bodies = Bodies::default();
+    walk(&value["payload"], &mut bodies, 0);
+    let pending = bodies.pending?;
+    let html_kept_apart = pending.1 == "text/html" && bodies.html.is_none();
+    (body_empty || html_kept_apart).then_some(pending)
+}
+
 /// One message in full. A body Gmail kept apart (a large one) is fetched too.
 fn fetch_full(client: &reqwest::blocking::Client, token: &str, id: &str) -> Result<(LiveMessage, Vec<String>), (u16, String)> {
     let value = call(client, token, "GET", &format!("{GMAIL}/messages/{}?format=full", seg(id)), None)?;
     let (mut message, labels) = parse_message(&value).ok_or((404, String::new()))?;
-    if message.body_html.is_empty() {
-        let mut bodies = Bodies::default();
-        walk(&value["payload"], &mut bodies, 0);
-        if let Some((attachment, mime, charset)) = bodies.pending {
-            let url = format!("{GMAIL}/messages/{}/attachments/{}", seg(id), seg(&attachment));
-            if let Ok(data) = call(client, token, "GET", &url, None) {
-                let text = decode_text(&decode_b64url(data["data"].as_str().unwrap_or("")), &charset);
-                message.body_html = if mime == "text/html" { text } else { graph::text_to_html(&text) };
-            }
+    if let Some((attachment, mime, charset)) = body_to_fetch(&value, message.body_html.is_empty()) {
+        let url = format!("{GMAIL}/messages/{}/attachments/{}", seg(id), seg(&attachment));
+        if let Ok(data) = call(client, token, "GET", &url, None) {
+            let text = decode_text(&decode_b64url(data["data"].as_str().unwrap_or("")), &charset);
+            message.body_html = if mime == "text/html" { text } else { graph::text_to_html(&text) };
         }
     }
     Ok((message, labels))
@@ -2393,6 +2401,25 @@ mod tests {
                 ]
             }
         })
+    }
+
+    #[test]
+    fn a_large_html_part_kept_apart_is_fetched_even_with_plain_text_inline() {
+        let message = |html_body: Value| json!({ "id": "m1", "threadId": "t1", "labelIds": ["INBOX"], "internalDate": "1792800000000",
+            "payload": { "mimeType": "multipart/alternative", "headers": [], "parts": [
+                { "partId": "0", "mimeType": "text/plain", "filename": "", "headers": [], "body": { "size": 5, "data": b64("plain") } },
+                { "partId": "1", "mimeType": "text/html", "filename": "", "headers": [{ "name": "Content-Type", "value": "text/html; charset=utf-8" }], "body": html_body }
+            ]}});
+        // A newsletter's HTML too large to come inline: the plain text did.
+        let kept_apart = message(json!({ "size": 1_600_000, "attachmentId": "ANGbig" }));
+        let (m, _) = parse_message(&kept_apart).unwrap();
+        assert!(!m.body_html.is_empty(), "the plain text stands in until the HTML is fetched");
+        let want = body_to_fetch(&kept_apart, m.body_html.is_empty()).expect("the HTML part is fetched");
+        assert_eq!((want.0.as_str(), want.1.as_str(), want.2.as_str()), ("ANGbig", "text/html", "utf-8"));
+        // Both inline: nothing more to fetch.
+        let inline = message(json!({ "size": 12, "data": b64("<p>Plans</p>") }));
+        let (m, _) = parse_message(&inline).unwrap();
+        assert!(body_to_fetch(&inline, m.body_html.is_empty()).is_none());
     }
 
     #[test]
