@@ -80,6 +80,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     add_extra(conn, "folder_messages")?;
     add_body_text(conn)?;
     repair_latin1_bodies(conn)?;
+    forget_plain_stand_ins(conn)?;
     // Newest-page reads are email + folder + received. The list asks for that
     // slice on every open, so keep it an index seek as the mailbox grows.
     conn.execute_batch(
@@ -344,6 +345,49 @@ fn repair_latin1_bodies(conn: &Connection) -> Result<(), String> {
         }
     }
     tx.execute_batch("pragma user_version = 1").map_err(|err| err.to_string())?;
+    tx.commit().map_err(|err| err.to_string())
+}
+
+/// Whether a body is exactly what text_to_html makes of a plain-text part.
+fn plain_stand_in(html: &str) -> bool {
+    html.strip_prefix("<p>")
+        .and_then(|rest| rest.strip_suffix("</p>"))
+        .is_some_and(|inner| !inner.replace("<br>", "").contains('<'))
+}
+
+/// Gmail mail cached before 2.2.1 could keep its plain-text part where the
+/// HTML was too large to come inline (a newsletter read as Markdown-ish text),
+/// and the cache shows that copy rather than fetching again. Forget bodies
+/// made from plain text once (user_version 2): opening one fetches it again,
+/// HTML if it has any. Mail that only ever had plain text costs one refetch.
+fn forget_plain_stand_ins(conn: &Connection) -> Result<(), String> {
+    let done: i64 = conn.query_row("pragma user_version", [], |row| row.get(0)).map_err(|err| err.to_string())?;
+    if done >= 2 {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|err| err.to_string())?;
+    let done: i64 = tx.query_row("pragma user_version", [], |row| row.get(0)).map_err(|err| err.to_string())?;
+    if done >= 2 {
+        return Ok(());
+    }
+    let rows = {
+        let mut stmt = tx
+            .prepare("select rowid, body_html from message_bodies where body_html like '<p>%</p>'")
+            .map_err(|err| err.to_string())?;
+        let found = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|err| err.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())?;
+        found
+    };
+    for (rowid, html) in rows {
+        if plain_stand_in(&html) {
+            tx.execute("delete from message_bodies where rowid = ?1", [rowid]).map_err(|err| err.to_string())?;
+        }
+    }
+    tx.execute_batch("pragma user_version = 2").map_err(|err| err.to_string())?;
     tx.commit().map_err(|err| err.to_string())
 }
 
@@ -3028,6 +3072,26 @@ mod tests {
     }
 
     #[test]
+    fn plain_text_stand_ins_are_forgotten_once_so_the_html_is_fetched() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        let put = |id: &str, html: &str| conn.execute("insert or replace into message_bodies (email, id, body_html) values ('jon@example.com', ?1, ?2)", params![id, html]).unwrap();
+        put("plain", &crate::graph::text_to_html("[NAKED](https://example.com/)\nYour subscription renews"));
+        put("html", "<p>Hi</p><p>There</p>");
+        put("table", "<table><tr><td>x</td></tr></table>");
+        conn.execute_batch("pragma user_version = 1").unwrap();
+        ensure_schema(&conn).unwrap();
+        let ids: Vec<String> = conn.prepare("select id from message_bodies order by id").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(ids, ["html", "table"]);
+        // Once: a plain body saved after the repair stays.
+        put("plain", "<p>only text</p>");
+        ensure_schema(&conn).unwrap();
+        let kept: String = conn.query_row("select body_html from message_bodies where id = 'plain'", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, "<p>only text</p>");
+    }
+
+    #[test]
     fn mail_cached_before_body_search_is_filled_in_once() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema(&conn).unwrap();
@@ -3063,7 +3127,7 @@ mod tests {
         assert_eq!(body("bad"), ("<p>project.\u{a0} I hope</p>".into(), "project.\u{a0} I hope".into()));
         assert_eq!(body("real").0, "<p>Café crème Â la carte</p>");
         let version: i64 = conn.query_row("pragma user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 1);
+        assert!(version >= 1);
     }
 
     #[test]
