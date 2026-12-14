@@ -23090,7 +23090,14 @@ function openEventForm(seed) {
   const mailMode = (mode) => {
     const ev = storedMeeting();
     if (!ev) return;
-    openMeetingMail(ev, ev.start == null ? "all" : "timed", mode);
+    const kind = ev.start == null ? "all" : "timed";
+    // Forward sends the meeting itself, as from the event's menu (2.2.4);
+    // this button still opened an email about it (2026-12-14).
+    if (mode === "forward") {
+      closePop();
+      return forwardEvent(ev, kind);
+    }
+    openMeetingMail(ev, kind, mode);
   };
   const replyBtn = document.getElementById("event-reply");
   const replyAllBtn = document.getElementById("event-reply-all");
@@ -23441,7 +23448,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.3";
+const APP_VERSION = "2.2.4";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
