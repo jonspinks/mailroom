@@ -667,6 +667,53 @@ fn is_self(attendee: &Value, email: &str) -> bool {
     attendee["self"].as_bool().unwrap_or(false) || attendee["email"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(email.trim()))
 }
 
+/// The attendee list that adds `add` to a meeting as guests, or why it can't.
+/// Google has no meeting forward: Calendar on the web adds the person as a
+/// guest, which works for the organiser, and for a guest when the organiser
+/// lets guests invite others (Google's default).
+pub fn guest_patch(event: &Value, add: &[String]) -> Result<Value, String> {
+    let organizer = event["organizer"]["self"].as_bool().unwrap_or(false);
+    let open = event["guestsCanInviteOthers"].as_bool().unwrap_or(true);
+    if !organizer && !open {
+        let who = event["organizer"]["displayName"].as_str().or_else(|| event["organizer"]["email"].as_str()).unwrap_or("The organiser");
+        return Err(format!("{who} doesn't let guests invite others. Ask them to add the person instead."));
+    }
+    let mut attendees = event["attendees"].as_array().cloned().unwrap_or_default();
+    let mut added = 0;
+    for address in add {
+        if attendees.iter().any(|a| a["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(address))) {
+            continue;
+        }
+        attendees.push(json!({ "email": address }));
+        added += 1;
+    }
+    if added == 0 {
+        return Err("Everyone you named is already invited.".into());
+    }
+    Ok(json!({ "attendees": attendees }))
+}
+
+/// Forward a Google meeting: add the people as guests and send them Google's
+/// invitation.
+pub fn forward_meeting(email: &str, event_id: &str, to: &[String]) -> Result<(), String> {
+    if is_pending(event_id) {
+        return Err("Answer the invite first: it isn't on your calendar yet.".into());
+    }
+    let people = crate::calendar::forward_recipients(to)?;
+    let (calendar, id) = split_key(event_id)?;
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    let url = format!("{CAL}/calendars/{}/events/{}", seg(&calendar), seg(&id));
+    let event = call(&client, &token, "GET", &url, None).map_err(refusal)?;
+    let body = guest_patch(&event, &people)?;
+    call(&client, &token, "PATCH", &format!("{url}?sendUpdates=all"), Some(&body))
+        .map(|_| ())
+        .map_err(|failure| match failure.0 {
+            403 => "Google refused: the organiser may not let guests invite others. Ask them to add the person.".into(),
+            _ => refusal(failure),
+        })
+}
+
 fn answer_refusal(failure: (u16, String)) -> String {
     match failure.0 {
         401 | 403 => "Sign in again to answer invites.".into(),
@@ -1576,6 +1623,24 @@ pub fn end_series_before(email: &str, master_id: &str, date: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_google_meeting_is_forwarded_by_adding_guests_when_allowed() {
+        let add = vec!["jordan@example.org".to_string()];
+        let guest = json!({ "organizer": { "email": "dal@example.org", "displayName": "Dal" }, "attendees": [{ "email": "jon@example.com", "self": true, "responseStatus": "accepted" }] });
+        let body = super::guest_patch(&guest, &add).unwrap();
+        assert_eq!(body["attendees"].as_array().unwrap().len(), 2, "everyone kept, Jordan added");
+        assert_eq!(body["attendees"][0]["responseStatus"], "accepted");
+        assert_eq!(body["attendees"][1]["email"], "jordan@example.org");
+        let closed = json!({ "organizer": { "email": "dal@example.org", "displayName": "Dal" }, "guestsCanInviteOthers": false, "attendees": [] });
+        let why = super::guest_patch(&closed, &add).unwrap_err();
+        assert!(why.starts_with("Dal doesn't let guests invite others"), "{why}");
+        let mine = json!({ "organizer": { "self": true }, "guestsCanInviteOthers": false, "attendees": [] });
+        assert!(super::guest_patch(&mine, &add).is_ok(), "the organiser can always add guests");
+        let already = json!({ "organizer": { "self": true }, "attendees": [{ "email": "Jordan@example.org" }] });
+        assert!(super::guest_patch(&already, &add).is_err());
+        assert!(super::forward_meeting("jon@example.com", "ics:abc", &add).unwrap_err().contains("Answer the invite first"));
+    }
+
 
     #[test]
     fn search_url_bounds_and_encodes_the_text() {

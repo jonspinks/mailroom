@@ -2066,6 +2066,20 @@ async fn respond_invite(
     .await
 }
 
+/// Forward a meeting as a real invitation, not an email about it: Graph's
+/// meeting forward for Microsoft (the organiser is told), and for Google the
+/// person is added as a guest and Google sends its invitation.
+#[tauri::command]
+async fn forward_meeting(email: String, event_id: String, to: Vec<String>, comment: Option<String>) -> Result<(), String> {
+    in_background(move || {
+        if auth::is_google(email.trim()) {
+            return gcal::forward_meeting(email.trim(), &event_id, &to);
+        }
+        calendar::forward_meeting(email.trim(), &event_id, &to, comment.as_deref().unwrap_or(""))
+    })
+    .await
+}
+
 /// MailTips for a draft's recipients (#203). Microsoft only; Gmail has none.
 #[tauri::command]
 async fn mail_tips(email: String, addresses: Vec<String>) -> Result<Vec<compose::MailTip>, String> {
@@ -3018,6 +3032,7 @@ pub fn run() {
             discard_draft,
             message_invite,
             respond_invite,
+            forward_meeting,
             mail_tips,
             notify_mail,
             stage_file,

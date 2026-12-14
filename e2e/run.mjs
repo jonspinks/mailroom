@@ -1903,6 +1903,54 @@ test("an invite is answered from the message list's right-click menu", { fake: t
   expect((await p.$eval("#toast", e => e.textContent)).includes("Undo"), "with Undo");
 });
 
+test("Forward sends the meeting itself, with a note, and the organiser is told", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
+  await clear();
+  await p.evaluate(() => forwardEvent(events.find(e => e.title === "Their meeting"), "timed")); await wait(200);
+  expect(await p.$(".forward-meeting-dialog"), "a Forward meeting dialog, not an email about it");
+  same(await calls("pop_compose"), [], "no compose window");
+  const hint = await p.$eval(".forward-meeting-dialog", d => d.textContent);
+  expect(/Maya is told you forwarded it/.test(hint), "says the organiser is told", hint);
+  await p.click("#fwd-meeting-send"); await wait(200);
+  same(await calls("forward_meeting"), [], "nobody named, nothing sent");
+  await p.type("#fwd-meeting-to", "jordan@example.org; ");
+  await p.type("#fwd-meeting-comment", "Joining us for this one");
+  await p.click("#fwd-meeting-send"); await wait(400);
+  const sent = await calls("forward_meeting");
+  same(sent.map(a => [a.eventId, a.to, a.comment]), [["inv-1", ["jordan@example.org"], "Joining us for this one"]], "the meeting goes to Jordan with the note");
+  expect(!(await p.$(".forward-meeting-dialog")), "the dialog closes");
+  expect(/Forwarded/.test(await p.$eval("#toast", e => e.textContent)), "and says so");
+});
+
+test("Forward a Google meeting adds the person as a guest; a refusal is said in the dialog", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
+  await clear();
+  await p.evaluate(() => {
+    const ev = events.find(e => e.title === "Their meeting");
+    window.__realGoogle = isGoogleAccount;
+    isGoogleAccount = id => id === ev.account || window.__realGoogle(id);
+    window.__fail = { forward_meeting: "Dal doesn't let guests invite others. Ask them to add the person instead." };
+    forwardEvent(ev, "timed");
+  }); await wait(200);
+  expect(!(await p.$("#fwd-meeting-comment")), "Google takes no note with an invitation");
+  expect(/added as guests/.test(await p.$eval(".forward-meeting-dialog", d => d.textContent)), "says how Google does it");
+  await p.type("#fwd-meeting-to", "jordan@example.org");
+  await p.click("#fwd-meeting-send"); await wait(400);
+  expect(await p.$(".forward-meeting-dialog"), "the dialog stays open on a refusal");
+  const shown = await p.$eval("#fwd-meeting-error", e => e.hidden ? "" : e.textContent);
+  expect(/doesn't let guests invite others/.test(shown), "and says why", shown);
+  same((await calls("forward_meeting")).length, 1, "one try");
+});
+
+test("answering an invite fetches that account's calendar at once", { fake: true }, async ({ p, calls, clear }) => {
+  await clear();
+  await p.click('.row[data-id="m2"]'); await wait(800);
+  await clear();
+  await p.click('[data-rsvp-msg] button[data-rsvp="accepted"]'); await wait(600);
+  expect((await calls("respond_invite")).length === 1, "the answer is sent");
+  expect((await calls("sync_calendar")).length >= 1, "and the calendar is fetched straight after");
+});
+
 test("Propose new time: Decline with another time goes to Microsoft (#204)", { fake: true, setup: () => {
   window.__invite = { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "", response: "", cancelled: false, organizer: false, allowProposals: true, replyKind: "", proposedStart: "", proposedEnd: "" };
 } }, async ({ p, calls, clear }) => {

@@ -11957,6 +11957,9 @@ async function answerLiveMeeting(accountId, eventId, response, title, more) {
   });
   toast((more && more.proposedStart ? label(response) + ", new time proposed · " : label(response) + " · ") + (title || "Meeting"));
   render();
+  // A meeting first answered from its invite may not be in the calendar
+  // copy yet: fetch that account's calendar now, not at the next poll.
+  syncCalendars(accountId, view === "calendar").then(() => { if (view === "calendar") render(); }).catch(() => {});
   return true;
 }
 
@@ -15670,8 +15673,77 @@ function openMeetingMail(ev, kind, mode) {
   return openPopWindow({ kind: "new", msgId: "", from: fromId, to, cc: "", bcc: "", subject: prefix + ev.title, bodyHtml, attachments: [] });
 }
 
+// Forward sends the meeting itself, as Outlook does (2026-12-13): an email
+// about it carried no invitation and no join link. Microsoft forwards the
+// invitation and tells the organiser; Google has no forward, so the person
+// is added as a guest and Google sends its invitation. Events Mailroom keeps
+// only here (no server copy) still go as an email.
 function forwardEvent(ev, kind) {
-  openMeetingMail(ev, kind, "forward");
+  const eventId = ev && ev.live ? String(ev.eventId || ev.id || "").split("@")[0] : "";
+  const acct = eventId ? accounts[ev.account] : null;
+  if (!acct || !acct.email) return openMeetingMail(ev, kind, "forward");
+  return forwardMeetingDialog(ev, kind, acct, eventId);
+}
+
+function forwardMeetingNote(ev, google) {
+  const organiser = ev.organizer && !youOrganize(ev) ? (ev.organizer.name || ev.organizer.email || "The organiser") : "";
+  if (google) return "They're added as guests, and Google sends them the invitation." + (organiser ? " " + organiser + " can see who's invited." : "");
+  return "They get the invitation, with its join link." + (organiser ? " " + organiser + " is told you forwarded it." : "");
+}
+
+function forwardMeetingDialog(ev, kind, acct, eventId) {
+  const google = isGoogleAccount(ev.account);
+  const layer = document.createElement("div");
+  layer.id = "choose-layer";
+  layer.innerHTML = `
+    <div class="backdrop dim" data-choose-dismiss></div>
+    <form class="dialog choose-dialog forward-meeting-dialog" role="dialog" aria-modal="true" aria-label="Forward meeting">
+      <h2>Forward meeting</h2>
+      <p class="dialog-note"><b>${esc(ev.title)}</b> · ${esc(eventWhen(ev, kind))}</p>
+      <label class="field">To<span class="suggest-wrap"><input id="fwd-meeting-to" autocomplete="off" spellcheck="false" placeholder="Name or email"><div class="suggest" id="fwd-meeting-suggest" hidden></div></span></label>
+      ${google ? "" : `<label class="field">Message<textarea id="fwd-meeting-comment" rows="3" placeholder="Optional"></textarea></label>`}
+      <p class="field-hint">${esc(forwardMeetingNote(ev, google))}</p>
+      <p class="field-hint error" id="fwd-meeting-error" hidden></p>
+      <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="submit" id="fwd-meeting-send">Forward</button></div>
+    </form>`;
+  document.body.appendChild(layer);
+  const toInput = layer.querySelector("#fwd-meeting-to");
+  const error = layer.querySelector("#fwd-meeting-error");
+  const sendBtn = layer.querySelector("#fwd-meeting-send");
+  bindRecipientSuggest(toInput, layer.querySelector("#fwd-meeting-suggest"), () => {});
+  const close = () => { document.removeEventListener("keydown", onKey, true); layer.remove(); };
+  function onKey(e) {
+    if (e.key !== "Escape") return;
+    const box = layer.querySelector("#fwd-meeting-suggest");
+    if (box && !box.hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  }
+  document.addEventListener("keydown", onKey, true);
+  layer.addEventListener("click", e => { if (e.target.closest("[data-choose-dismiss]") && !sendBtn.disabled) close(); });
+  layer.querySelector("form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const to = addressList(toInput.value);
+    if (!to.length) { toInput.setAttribute("aria-invalid", "true"); toInput.focus(); return; }
+    const comment = google ? "" : (layer.querySelector("#fwd-meeting-comment").value || "");
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Forwarding…";
+    error.hidden = true;
+    try {
+      await tauriInvoke("forward_meeting", { email: acct.email, eventId, to, comment });
+    } catch (err) {
+      error.textContent = String(err && err.message || err || "The meeting was not forwarded.");
+      error.hidden = false;
+      sendBtn.disabled = false;
+      sendBtn.textContent = "Forward";
+      return;
+    }
+    close();
+    toast("Forwarded · " + (ev.title || "Meeting") + " to " + to.map(recipientLabel).join(", "));
+    if (google) syncCalendars(ev.account, view === "calendar").then(() => { if (view === "calendar") render(); }).catch(() => {});
+  });
+  toInput.focus();
 }
 
 function attendeeStatusLabel(status) {
@@ -23369,7 +23441,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.2";
+const APP_VERSION = "2.2.3";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
