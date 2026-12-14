@@ -13,6 +13,8 @@ import { serve } from "./server.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = fs.readFileSync(path.join(here, "fake.js"), "utf8");
+// DOMPurify is only a second opinion in the tests (#213): Mailroom never ships it.
+const PURIFY = fs.readFileSync(path.join(here, "node_modules", "dompurify", "dist", "purify.js"), "utf8");
 const FILES = path.join(here, "files");
 const filter = process.argv[2] || "";
 
@@ -4648,6 +4650,57 @@ test("hostile mail: no markup out of its CSS, no hidden pixels, nothing raw sent
   same(r.plain, "<p>a</p>", "plaintext cannot swallow the page");
 });
 
+// A second opinion on the cleaner (#213): DOMPurify, a widely audited
+// sanitizer, is run over what sanitizeMailHtml kept. Anything DOMPurify
+// would still take out is a gap in Mailroom's cleaner, unless it is one of
+// the differences listed (and explained) in ACCEPTED.
+test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner keeps", { fake: true }, async ({ p }) => {
+  await p.evaluate(PURIFY);
+  const found = await p.evaluate(() => {
+    const corpus = [
+      `<img src=x onerror=alert(1)>`, `<svg><script>alert(1)</script></svg>`, `<svg onload=alert(1)>`,
+      `<a href="javascript:alert(1)">x</a>`, `<a href="  jav&#x09;ascript:alert(1)">x</a>`, `<a href="vbscript:msgbox(1)">x</a>`,
+      `<a href="data:text/html,<script>alert(1)</script>">x</a>`,
+      `<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>`,
+      `<form action="https://evil.example/"><input name=p><button formaction="javascript:alert(1)">x</button></form>`,
+      `<iframe srcdoc="<script>alert(1)</script>"></iframe>`, `<object data="x.swf"></object>`, `<embed src="x.swf">`,
+      `<div style="background:url(javascript:alert(1))">x</div>`, `<div style="width:expression(alert(1))">x</div>`,
+      `<noscript><p title="</noscript><img src=x onerror=alert(1)>">`, `<template><img src=x onerror=alert(1)></template>`,
+      `<base href="https://evil.example/">`, `<meta http-equiv="refresh" content="0;url=https://evil.example/">`,
+      `<link rel=stylesheet href="https://evil.example/x.css">`, `<details open ontoggle=alert(1)>x</details>`,
+      `<p id="pwn" name="x" is="y" contenteditable autofocus tabindex=1>p</p>`,
+      `<html><head><style><a title='</style></head><body><p>Hi</p><!--'></template><img id=pwn1 src="https://evil.example/t.gif">--></body></html>`,
+      `<html><head><style></</stylestyle><img id=pwn2 src=x></style></head><body>x</body></html>`,
+      `<p>a</p><plaintext><b>b</b>`, `<xmp><img src=x onerror=alert(1)></xmp>`,
+      `<svg><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>`,
+      `<table background="javascript:alert(1)"><tr><td>x</td></tr></table>`, `<isindex action="javascript:alert(1)">`,
+      `<video poster="javascript:alert(1)"><source src=x onerror=alert(1)></video>`, `<img srcset="javascript:alert(1) 1x">`,
+      `<a href="https://example.com/" target="_blank" style="color:red">ok</a><p style="font-weight:bold">fine</p>`
+    ];
+    // Differences that are not gaps:
+    // - target on a link: the reading pane opens every link itself, in the browser.
+    // - markup inside a title: an attribute value, inert, and Mailroom drops
+    //   noscript, the one place where it could be read as markup again.
+    // - isindex: no longer special in any browser; an empty unknown element.
+    const ACCEPTED = [r => r.attr === "target", r => r.attr === "title", r => r.tag === "isindex"];
+    const out = [];
+    corpus.forEach(html => {
+      for (const keep of [false, true]) {
+        const ours = sanitizeMailHtml(html, keep);
+        DOMPurify.sanitize(ours, { ADD_TAGS: keep ? ["style"] : [], FORCE_BODY: true });
+        DOMPurify.removed
+          .map(r => r.attribute ? { attr: r.attribute.name, tag: r.from.nodeName.toLowerCase() } : { tag: r.element.nodeName.toLowerCase() })
+          // FORCE_BODY's own placeholder, and comments, are DOMPurify's housekeeping.
+          .filter(r => r.attr || !["remove", "#comment"].includes(r.tag))
+          .filter(r => !ACCEPTED.some(ok => ok(r)))
+          .forEach(r => out.push({ html: html.slice(0, 80), keep, removed: r, ours: ours.slice(0, 120) }));
+      }
+    });
+    return out;
+  });
+  same(found, [], "DOMPurify removed nothing else from the cleaner's output");
+});
+
 // ---------------------------------------------------------------- Unread filter and Graph errors
 
 const unreadPair = () => {
@@ -5625,7 +5678,8 @@ for (const t of tests.filter(t => t.name.includes(filter))) {
   await page.evaluateOnNewDocument(() => {
     document.addEventListener("securitypolicyviolation", e => {
       const t = e.target;
-      if (e.violatedDirective === "script-src-attr" && !(t && t.nodeType === 1)) return;
+      // A <base> in mail, parsed in that document, is reported as base-uri.
+      if ((e.violatedDirective === "script-src-attr" || e.violatedDirective === "base-uri") && !(t && t.nodeType === 1)) return;
       const where = t && t.nodeType === 1 ? t.outerHTML.slice(0, 160) + " in " + [...(function* (n) { while (n && n.nodeType === 1) { yield n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (n.className && typeof n.className === "string" ? "." + n.className.split(" ")[0] : ""); n = n.parentNode; } })(t)].slice(0, 6).join(" < ") + (t.isConnected ? "" : " (detached)") : String(t);
       (window.__csp = window.__csp || []).push(e.violatedDirective + " " + (e.sample || "") + " · " + where);
     }, true);

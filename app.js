@@ -16241,13 +16241,26 @@ function safeMailStyle(value) {
   return !/expression\s*\(|javascript:|vbscript:|-moz-binding|behavior\s*:/i.test(String(value || ""));
 }
 
+// An element parsed with is="..." keeps that value for life: removing the
+// attribute still writes it back out when the letter is serialised (found by
+// the DOMPurify cross-check, #213). Such an element is rebuilt without it.
+function withoutIsValue(el) {
+  if (!el.hasAttribute("is")) return el;
+  const fresh = el.ownerDocument.createElement(el.localName);
+  [...el.attributes].forEach(attr => { if (attr.name.toLowerCase() !== "is") fresh.setAttribute(attr.name, attr.value); });
+  fresh.append(...el.childNodes);
+  el.replaceWith(fresh);
+  return fresh;
+}
+
 function cleanMailNode(node, keepStyle) {
-  [...node.children].forEach(child => {
-    const tag = child.localName;
+  [...node.children].forEach(found => {
+    const tag = found.localName;
     if (MAIL_DROP_TAGS.has(tag) || (tag === "style" && !keepStyle)) {
-      child.remove();
+      found.remove();
       return;
     }
+    const child = withoutIsValue(found);
     cleanMailNode(child, keepStyle);
     if (tag === "style") return;
     [...child.attributes].forEach(attr => {
@@ -23356,7 +23369,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.2.2";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
