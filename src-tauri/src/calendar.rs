@@ -310,6 +310,64 @@ pub fn remove_event(email: &str, event_id: &str, how: &str) -> Result<(), String
     Ok(())
 }
 
+/// The addresses a meeting is forwarded to: trimmed, one plain address
+/// each, no repeats, between one and fifty.
+pub fn forward_recipients(to: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in to {
+        let address = raw.trim();
+        if address.is_empty() {
+            continue;
+        }
+        let plain = address.matches('@').count() == 1
+            && !address.starts_with('@')
+            && !address.ends_with('@')
+            && !address.chars().any(|c| c.is_whitespace() || c.is_control() || "<>,;\"".contains(c));
+        if !plain {
+            return Err(format!("{address} doesn't look like an email address."));
+        }
+        if !out.iter().any(|known| known.eq_ignore_ascii_case(address)) {
+            out.push(address.to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err("Add someone to forward the meeting to.".into());
+    }
+    if out.len() > 50 {
+        return Err("Forward to fifty people at most.".into());
+    }
+    Ok(out)
+}
+
+/// Graph's meeting forward: the real invitation goes to each person, and the
+/// organiser is told, as Outlook does.
+pub fn forward_body(to: &[String], comment: &str) -> Value {
+    let comment: String = comment.trim().chars().take(2000).collect();
+    json!({
+        "toRecipients": to.iter().map(|address| json!({ "emailAddress": { "address": address } })).collect::<Vec<_>>(),
+        "comment": comment
+    })
+}
+
+pub fn forward_meeting(email: &str, event_id: &str, to: &[String], comment: &str) -> Result<(), String> {
+    let id = event_id.trim();
+    if id.is_empty() {
+        return Err("That meeting is not on the server.".into());
+    }
+    let people = forward_recipients(to)?;
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    call(&client, &token, "POST", &format!("{}/forward", event_url(id)), Some(&forward_body(&people, comment)))
+        .map(|_| ())
+        .map_err(|(status, reason)| match status {
+            401 | 403 => "Sign in again to forward the meeting.".into(),
+            404 => "That meeting is no longer on the calendar.".into(),
+            0 => "Could not reach Microsoft. Try again.".into(),
+            _ if !reason.is_empty() => format!("Microsoft did not forward the meeting: {reason}"),
+            _ => "Microsoft did not forward the meeting.".into(),
+        })
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Series {
@@ -381,6 +439,21 @@ pub fn end_series_before(email: &str, master_id: &str, date: &str) -> Result<boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_meeting_is_forwarded_to_plain_addresses_once_each() {
+        let to = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::forward_recipients(&to(&[" jordan@example.org ", "", "Jordan@example.org", "ada@example.org"])).unwrap(), ["jordan@example.org", "ada@example.org"]);
+        assert!(super::forward_recipients(&to(&[""])).is_err(), "nobody named");
+        assert!(super::forward_recipients(&to(&["Jordan <jordan@example.org>"])).is_err(), "one plain address each");
+        assert!(super::forward_recipients(&to(&["a@b@c"])).is_err());
+        assert!(super::forward_recipients(&to(&["jordan@example.org\r\nBcc: x@y"])).is_err());
+        let many: Vec<String> = (0..51).map(|i| format!("p{i}@example.org")).collect();
+        assert!(super::forward_recipients(&many).is_err(), "fifty at most");
+        let body = super::forward_body(&to(&["jordan@example.org"]), "  See below  ");
+        assert_eq!(body["toRecipients"][0]["emailAddress"]["address"], "jordan@example.org");
+        assert_eq!(body["comment"], "See below");
+    }
+
     use super::*;
 
     fn fields() -> EventFields {

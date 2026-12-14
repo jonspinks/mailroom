@@ -2316,6 +2316,11 @@
   .move-choice:hover, .move-choice:focus-visible { background: var(--hover); }
   .move-group { margin: 8px 12px 2px; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); }
   .name-dialog input { width: 100%; margin: 4px 0 12px; }
+  .forward-meeting-dialog { width: min(440px, calc(100vw - 32px)); }
+  .forward-meeting-dialog .suggest-wrap { position: relative; display: block; }
+  .forward-meeting-dialog .suggest-wrap .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; }
+  .forward-meeting-dialog input, .forward-meeting-dialog textarea { width: 100%; }
+  .forward-meeting-dialog .field-hint.error { color: var(--danger); }
   .goto-dialog .move-choice[aria-selected="true"] { background: var(--hover); }
   .goto-dialog .move-choice .meta { margin-left: auto; font-size: var(--text-label); color: var(--muted); }
   /* The command bar: near the top of the window, where the eye already is. */

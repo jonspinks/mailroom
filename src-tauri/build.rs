@@ -98,6 +98,7 @@ fn main() {
             "discard_draft",
             "message_invite",
             "respond_invite",
+            "forward_meeting",
             "mail_tips",
             "notify_mail",
             "stage_file",

@@ -405,6 +405,12 @@
           "markdownDescription": "Enables the forget_mail command without any pre-configured scope."
         },
         {
+          "description": "Enables the forward_meeting command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-forward-meeting",
+          "markdownDescription": "Enables the forward_meeting command without any pre-configured scope."
+        },
+        {
           "description": "Enables the free_busy command without any pre-configured scope.",
           "type": "string",
           "const": "allow-free-busy",
@@ -1099,6 +1105,12 @@
           "type": "string",
           "const": "deny-forget-mail",
           "markdownDescription": "Denies the forget_mail command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the forward_meeting command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-forward-meeting",
+          "markdownDescription": "Denies the forward_meeting command without any pre-configured scope."
         },
         {
           "description": "Denies the free_busy command without any pre-configured scope.",

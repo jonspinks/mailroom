@@ -114,6 +114,7 @@ compares them with this list, and opens an issue for anything new.
 | Drag to move | ✅ timed events to another time or day; all-day chips to another day; any event in Month; an event over several days moves as a whole; a repeating one asks this event or the series |
 | Duplicate, copy, cut and paste | ✅ Duplicate opens the editor filled in; Ctrl+C / Ctrl+X on an event, Ctrl+V at the grid's place (or right-click a slot). A copy pastes without attendees unless you choose "Paste with attendees…"; a cut is a move; both undo |
 | Answer invites | ✅ Accept, Tentative, Decline, in the message or from its right-click menu in the list |
+| Forward a meeting | ✅ the invitation itself, with its join link: Microsoft tells the organiser and takes a note; Google adds the person as a guest when the organiser allows it |
 | Propose a new time | ✅ Tentative or Decline with another time, from the invite or the event's menu; an answer to your meeting shows the proposed time with Accept proposal (**M**) |
 | Join online meetings | ✅ Teams, Zoom, Google Meet and Webex; Join on the event from ten minutes before, and beside the next meeting in the empty reading pane |
 | New Teams meeting | **M** |

@@ -226,6 +226,7 @@
     ai_status: () => window.__ai || { grok: false, claude: false }, message_files: (a) => { const m = window.__inbox.find(x => x.id === a.messageId); return m ? m.files : []; },
     message_invite: (a) => a.messageId === "m2" ? window.__invite || { eventId: "ev-1", subject: "Pipeline review", start: "2026-10-22T15:00:00Z", end: "2026-10-22T15:30:00Z", allDay: false, location: "Room 2", response: "", cancelled: false, organizer: false } : null,
     respond_invite: () => null,
+    forward_meeting: () => null,
     // MailTips (#203): __mailTips are what Microsoft would say, by address.
     mail_tips: (a) => { (window.__tipAsks = window.__tipAsks || []).push(a.addresses.slice()); return (window.__mailTips || []).filter(t => a.addresses.map(x => x.toLowerCase()).includes(t.address.toLowerCase())); },
     save_draft: (a) => { const id = a.draftId || ("srv-draft-" + (++window.__draftSerial)); return window.__slowSave ? new Promise(r => setTimeout(() => r(id), 1200)) : id; },
