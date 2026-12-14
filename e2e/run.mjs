@@ -5644,6 +5644,17 @@ test("dates read the way people say them, with the whole date on the tooltip", {
   expect(/\d{4}/.test(r[3]), "the tooltip has the year", r[3]);
 });
 
+test("the event window's Forward button forwards the meeting itself, not an email about it", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
+  await p.evaluate(() => openEventForm(events.find(e => e.title === "Their meeting"))); await wait(300);
+  expect(await p.$("#event-forward"), "the event window has a Forward button");
+  await clear();
+  await p.click("#event-forward"); await wait(300);
+  expect(await p.$(".forward-meeting-dialog"), "it opens the Forward meeting dialog");
+  same(await calls("pop_compose"), [], "no compose window with an email about the meeting");
+  expect(!(await p.$("#event-form")), "the event window closes first");
+});
+
 test("meeting Reply all opens the standard compose window, not a dialog", { fake: true }, async ({ p, calls }) => {
   await p.evaluate(() => setView("calendar")); await wait(800);
   await p.evaluate(() => {
