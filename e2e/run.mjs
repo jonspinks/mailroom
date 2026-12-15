@@ -904,6 +904,47 @@ test("a deleted signature comes back from the Signature button, inline, in a rep
   await putBack("pop-out");
 });
 
+test("closing the compose window asks Save or Discard, unless nothing changed", { fake: true }, async ({ p, calls, clear }) => {
+  const openPop = async () => { await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500); };
+  // Untouched: it just closes, and leaves no draft.
+  await openPop(); await clear();
+  await p.evaluate(() => window.askCloseCompose());
+  await wait(300);
+  expect(!(await p.$("#close-confirm")), "no question for an untouched message");
+  same((await calls("plugin:window|close")).length, 1, "the window closes");
+  same(await calls("save_draft"), [], "no draft is written");
+  // Written in: Cancel keeps the window open.
+  await openPop();
+  await p.click("#compose-body"); await p.keyboard.type("Half a thought");
+  await clear();
+  await p.evaluate(() => window.askCloseCompose());
+  await wait(300);
+  expect(await p.$("#close-confirm"), "asks");
+  await p.click("#close-confirm [data-close-cancel].ghost"); await wait(200);
+  expect(!(await p.$("#close-confirm")), "Cancel closes the question");
+  same((await calls("plugin:window|close")).length, 0, "and not the window");
+  // Discard deletes the draft and closes.
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  await p.click("#close-confirm [data-close-discard]"); await wait(400);
+  same((await calls("plugin:window|close")).length, 1, "Discard closes the window");
+  same(await calls("save_draft"), [], "nothing is saved");
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-mail-event") || "{}").type), "discard", "the main window is told to drop it");
+  // Save writes it, then closes.
+  await openPop();
+  await p.click("#compose-body"); await p.keyboard.type("Keep this");
+  await clear();
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  await p.click('#close-confirm button[type="submit"]'); await wait(800);
+  const saves = await calls("save_draft");
+  same(saves.length, 1, "Save writes the draft");
+  expect(String(saves[0].bodyHtml).includes("Keep this"), "with what was written", saves[0].bodyHtml);
+  same((await calls("plugin:window|close")).length, 1, "then closes");
+  // Once the page has closed the window itself, a close request just goes through.
+  await clear();
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  expect(!(await p.$("#close-confirm")), "no second question while closing");
+});
+
 test("a long message in the compose window scrolls", { fake: true }, async ({ p }) => {
   await p.setViewport({ width: 800, height: 600 });
   await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500);
