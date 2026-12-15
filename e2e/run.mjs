@@ -1457,6 +1457,17 @@ test("an attached file opens to check it before sending", { fake: true }, async 
   same(await p.$$eval("#compose-files [data-name]", els => els.map(el => el.dataset.name)), ["sample.pdf", "quote.txt"], "both still attached");
 });
 
+test("a file kept from a forwarded message opens from the original", { fake: true }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="m3"]'); await wait(300);
+  await p.click("#forward"); await wait(300);
+  await clear();
+  // 2026-12-15: an .xls on a forward said "That file can't be opened from here."
+  await p.click('#compose-files [data-name="old.xlsx"] [data-open-file]'); await wait(300);
+  same((await calls("open_attachment")).map(a => [a.messageId, a.fileId, a.name]), [["m3", "a2", "old.xlsx"]], "opened from the forwarded message");
+  same(await calls("open_staged_file"), [], "no staged copy needed");
+  same(await p.$$eval("#compose-files [data-name]", els => els.map(el => el.dataset.name)), ["plan.pdf", "old.xlsx"], "both still attached");
+});
+
 test("pictures go in the message or attach, at Small, Medium, Large or Original", { fake: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => { sendDelay = 0; });
   await p.click("#compose"); await wait(300);
