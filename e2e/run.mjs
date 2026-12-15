@@ -904,6 +904,24 @@ test("a deleted signature comes back from the Signature button, inline, in a rep
   await putBack("pop-out");
 });
 
+test("a long message in the compose window scrolls", { fake: true }, async ({ p }) => {
+  await p.setViewport({ width: 800, height: 600 });
+  await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500);
+  // 2026-12-15: a long Markdown paste ran past the bottom and could not be scrolled to.
+  await p.$eval("#compose-body .body-write", w => { w.innerHTML = Array.from({ length: 120 }, (_, i) => "<p>- item " + i + "</p>").join(""); });
+  await wait(300);
+  const fit = await p.$eval(".compose-canvas", c => [c.scrollHeight > c.clientHeight * 3, c.querySelector("#compose-body").scrollHeight <= c.scrollHeight]);
+  same(fit, [true, true], "the canvas holds all of it");
+  await p.mouse.move(400, 400); await p.mouse.wheel({ deltaY: 800 }); await wait(400);
+  expect(await p.$eval(".compose-canvas", c => c.scrollTop) > 0, "the wheel scrolls it");
+  await p.$eval(".compose-canvas", c => { c.scrollTop = c.scrollHeight; });
+  const last = await p.evaluate(() => {
+    const ps = document.querySelectorAll("#compose-body .body-write p"), r = ps[ps.length - 1].getBoundingClientRect();
+    return r.bottom <= innerHeight + 1 && r.top >= 0;
+  });
+  expect(last, "the last line can be reached");
+});
+
 test("a web address becomes a link when Space or Enter follows it, typed or pasted", { fake: false }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-body");
