@@ -20142,7 +20142,23 @@ function pickedFileType(file, name) {
 // sending. PDFs and pictures open in Mailroom's viewer from the picked file
 // itself; anything else, or a file kept with a draft from an earlier
 // session, opens in the desktop's app from the copy kept for sending.
-function openComposeFile(name, file, stagedItem, staging) {
+// A file that came with the message being forwarded, or that a saved draft
+// already holds, has no picked file or staged copy: it is still on the
+// server, on the original message or on the draft itself.
+function composeFileSource(draft, name) {
+  if (!draft) return null;
+  const byId = id => (id ? messages.find(m => m.id === id) : null);
+  const original = byId(draft.msgId);
+  const candidates = [original, original && byId(original.replyTo), byId(draft.draftId), byId(draft.serverDraftId)];
+  for (const msg of candidates) {
+    if (!msg || !serverMessage(msg)) continue;
+    const file = messageFiles(msg).find(f => f.name === name && f.id);
+    if (file) return { msg, file };
+  }
+  return null;
+}
+
+function openComposeFile(name, file, stagedItem, staging, draft) {
   const sendName = (stagedItem && stagedItem.sendName) || name;
   const id = stagedItem && stagedItem.id;
   const outside = inDesktop() && id
@@ -20160,6 +20176,8 @@ function openComposeFile(name, file, stagedItem, staging) {
     return;
   }
   if (outside) { outside(); return; }
+  const source = !file && !staging ? composeFileSource(draft, name) : null;
+  if (source) { openAttachment(source.msg, source.file); return; }
   toast(staging ? "Still attaching that file. Try again in a moment." : "That file can't be opened from here.");
 }
 
@@ -21141,7 +21159,7 @@ function bindCompose(root, ctx) {
     const opener = e.target.closest("[data-open-file]");
     if (opener) {
       const chip = opener.closest(".file");
-      if (chip && chip.dataset.name) openComposeFile(chip.dataset.name, pickedFiles[chip.dataset.name], staged[chip.dataset.name], !!chip.dataset.staging);
+      if (chip && chip.dataset.name) openComposeFile(chip.dataset.name, pickedFiles[chip.dataset.name], staged[chip.dataset.name], !!chip.dataset.staging, ctx.draft);
       return;
     }
     const btn = e.target.closest("[data-drop-file]");
