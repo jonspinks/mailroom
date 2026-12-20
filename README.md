@@ -162,7 +162,7 @@ cargo build --manifest-path src-tauri/Cargo.toml
 ./src-tauri/target/debug/mailroom
 ```
 
-The page is `index.html`, `styles.css` and `app.js`. Each build copies them into `dist/`.
+The page is `index.html`, `styles.css` and the scripts in `js/`, which `index.html` loads in order. Each build copies them into `dist/`.
 
 For everyday use, build the release version. It starts faster and is much smaller than the debug build:
 

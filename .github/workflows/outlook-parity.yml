@@ -51,7 +51,7 @@ jobs:
                techcommunity.microsoft.com. Prefer primary Microsoft sources; ignore
                rumours, mobile-only features and admin/Exchange-server-only features.
             3. For each Outlook feature, decide from FEATURES.md (and by grepping the
-               code: app.js and src-tauri/src) whether Mailroom has it, has part of it,
+               code: js/ and src-tauri/src) whether Mailroom has it, has part of it,
                or lacks it. Do not trust FEATURES.md blindly; if the code clearly has
                something FEATURES.md marks as missing, or the reverse, say so.
             4. Keep exactly one open issue with the label `outlook-parity`:

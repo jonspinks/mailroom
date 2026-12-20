@@ -11399,8 +11399,9 @@ async function showViewer(file, source) {
   }
   try {
     if (!pdfLib) {
-      pdfLib = await import("./vendor/pdfjs/pdf.min.mjs");
-      pdfLib.GlobalWorkerOptions.workerSrc = "./vendor/pdfjs/pdf.worker.min.mjs";
+      // import() takes a path from this script, in js/, not from the page.
+      pdfLib = await import(new URL("./vendor/pdfjs/pdf.min.mjs", location.href).href);
+      pdfLib.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/pdf.worker.min.mjs", location.href).href;
     }
     const bytes = file2.bytes;
     // The scan decoders (JBIG2/CCITT, JPEG 2000) live beside pdf.js, in

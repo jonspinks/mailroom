@@ -1,6 +1,6 @@
-// Serves the page the way the app loads it: index.html, styles.css and
-// app.js, under the same Content Security Policy Tauri applies. Tauri adds a
-// hash for each inline script; this does the same.
+// Serves the page the way the app loads it: index.html, styles.css and the
+// scripts in js/, under the same Content Security Policy Tauri applies.
+// Tauri adds a hash for each inline script; this does the same.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +24,8 @@ export function serve() {
   return new Promise(resolve => {
     const server = http.createServer((req, res) => {
       const name = decodeURIComponent(new URL(req.url, "http://x").pathname).replace(/^\/+/, "") || "index.html";
-      if (!["index.html", "styles.css", "app.js", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/pdfjs/jbig2_nowasm_fallback.js", "vendor/pdfjs/openjpeg_nowasm_fallback.js"].includes(name)) {
+      const script = /^js\/[a-z0-9-]+\.js$/.test(name) && fs.existsSync(path.join(root, name));
+      if (!script && !["index.html", "styles.css", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/pdfjs/jbig2_nowasm_fallback.js", "vendor/pdfjs/openjpeg_nowasm_fallback.js"].includes(name)) {
         res.writeHead(404);
         return res.end();
       }

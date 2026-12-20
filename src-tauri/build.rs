@@ -1,14 +1,32 @@
-/// The page is index.html, styles.css and app.js at the repository root.
-/// Copy them into dist/ on every build, so a build never ships a stale page.
+/// The page is index.html and styles.css at the repository root, and the
+/// scripts in js/, which index.html loads in order (#212). Copy them into
+/// dist/ on every build, so a build never ships a stale page.
 fn copy_page() {
     let root = std::path::Path::new("..");
     let dist = root.join("dist");
     std::fs::create_dir_all(&dist).expect("make dist/");
-    for name in ["index.html", "styles.css", "app.js"] {
+    for name in ["index.html", "styles.css"] {
         let from = root.join(name);
         println!("cargo:rerun-if-changed=../{name}");
         std::fs::copy(&from, dist.join(name)).unwrap_or_else(|err| panic!("copy {name} into dist/: {err}"));
     }
+    // dist/ is bundled whole, so a script that was moved or removed must not
+    // stay behind in it: js/ is copied afresh, and the single app.js the page
+    // had before js/ is removed.
+    println!("cargo:rerun-if-changed=../js");
+    let js = dist.join("js");
+    if js.exists() {
+        std::fs::remove_dir_all(&js).expect("clear dist/js");
+    }
+    std::fs::create_dir_all(&js).expect("make dist/js");
+    for entry in std::fs::read_dir(root.join("js")).expect("read js/") {
+        let path = entry.expect("read js/").path();
+        if path.extension().is_some_and(|ext| ext == "js") {
+            let name = path.file_name().unwrap();
+            std::fs::copy(&path, js.join(name)).unwrap_or_else(|err| panic!("copy js/{} into dist/: {err}", name.to_string_lossy()));
+        }
+    }
+    let _ = std::fs::remove_file(dist.join("app.js"));
     // pdf.js for the attachment viewer (vendor/pdfjs, Apache-2.0), with the
     // JavaScript builds of its JBIG2/CCITT and JPEG 2000 decoders (BSD), which
     // scanned PDFs need. The CSP allows no WebAssembly, so pdf.js uses these.

@@ -31,7 +31,16 @@ fn every_command_is_in_the_manifest_and_allowed() {
         .into_iter()
         .filter_map(|p| p.strip_prefix("allow-").map(|name| name.replace('-', "_")))
         .collect();
-    let page = read("../app.js");
+    // Every script the page loads (#212): js/ holds them all.
+    let js = concat!(env!("CARGO_MANIFEST_DIR"), "/../js");
+    let mut scripts: Vec<_> = std::fs::read_dir(js)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "js"))
+        .collect();
+    scripts.sort();
+    assert!(scripts.iter().any(|path| path.ends_with("app.js")), "js/app.js not found");
+    let page: String = scripts.iter().map(|path| std::fs::read_to_string(path).unwrap()).collect();
     let called: BTreeSet<String> = page
         .split("tauriInvoke(\"")
         .skip(1)
@@ -44,5 +53,5 @@ fn every_command_is_in_the_manifest_and_allowed() {
     assert_eq!(missing(&manifest), Vec::<String>::new(), "registered but not in build.rs's manifest");
     assert_eq!(missing(&allowed), Vec::<String>::new(), "registered but not allowed in capabilities/default.json");
     let unknown: Vec<_> = called.difference(&registered).cloned().collect();
-    assert_eq!(unknown, Vec::<String>::new(), "app.js calls commands that aren't registered");
+    assert_eq!(unknown, Vec::<String>::new(), "the page calls commands that aren't registered");
 }
