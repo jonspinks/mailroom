@@ -3039,7 +3039,7 @@
   }
   .html-body:focus { border-color: var(--blue); }
   /* What you type is shown in the font and size it is sent in (OUT_FONT in
-     app.js): 12pt Aptos, Outlook's default, so a reply matches the mail it
+     js/app.js): 12pt Aptos, Outlook's default, so a reply matches the mail it
      answers (2026-11-18: typing was in the 15px interface font, the quoted
      12pt mail looked bigger, and 11pt went out). */
   #compose-body { font-family: Aptos, Calibri, 'Segoe UI', Arial, sans-serif; font-size: 12pt; line-height: 1.4; }
@@ -4153,7 +4153,7 @@
   .template-body { min-height: 160px; border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); padding: 8px 10px; }
 
 /* ---- Omarchy ------------------------------------------------------------
-   Only on Omarchy: app.js sets data-omarchy when it finds Omarchy, and
+   Only on Omarchy: js/app.js sets data-omarchy when it finds Omarchy, and
    data-look="omarchy" when the theme menu says to follow its theme. The
    colours, the chrome font and --r-max arrive as inline custom properties. */
 html[data-omarchy] .letter,

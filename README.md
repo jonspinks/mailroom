@@ -162,7 +162,7 @@ cargo build --manifest-path src-tauri/Cargo.toml
 ./src-tauri/target/debug/mailroom
 ```
 
-The page is `index.html`, `styles.css` and `app.js`. Each build copies them into `dist/`.
+The page is `index.html`, `styles.css` and the scripts in `js/`, which `index.html` loads in order. Each build copies them into `dist/`.
 
 For everyday use, build the release version. It starts faster and is much smaller than the debug build:
 
@@ -224,6 +224,8 @@ cd e2e && npm install && node run.mjs
 ```
 
 They need Chrome or Chromium (`CHROME` can point at one). GitHub runs both on every push.
+
+The scripts in `js/` share one global scope and run in the order `index.html` lists them. Before the browser tests, `run.mjs` checks that nothing run while the page loads reads a name that is declared further on (`node e2e/load-order.mjs` runs the check on its own). A script moved out of `app.js` goes before it.
 
 To show the Mailroom logo in the app launcher, install the icon. The desktop entry uses `Icon=io.github.jonspinks.mailroom`.
 

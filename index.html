@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <script>
 // Up to 0.35 this app was Nowtlook and kept its settings under "nowtlook-"
-// keys. Move them to "mailroom-" before anything (here or in app.js) reads one; a key
+// keys. Move them to "mailroom-" before anything (here or in js/) reads one; a key
 // already saved under the new name wins.
 (function moveOldSettings() {
   try {
@@ -26,7 +26,7 @@
   try {
     var saved = localStorage.getItem("mailroom-theme");
     if (saved === "light" || saved === "dark" || saved === "system") theme = saved;
-    // Following Omarchy: paint the last theme seen before app.js asks again.
+    // Following Omarchy: paint the last theme seen before js/app.js asks again.
     if (saved === "omarchy") {
       theme = localStorage.getItem("mailroom-omarchy-mode") === "light" ? "light" : "dark";
       document.documentElement.setAttribute("data-look", "omarchy");
@@ -197,6 +197,7 @@
   </form>
 </aside>
 <div id="row-menu" class="row-menu" role="menu" hidden></div>
-<script src="app.js"></script>
+<script src="js/mail-cleaner.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
