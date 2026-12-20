@@ -17,12 +17,12 @@ The version is in six places. Change all of them together:
 - `src-tauri/Cargo.toml`: `version = "…"` under `[package]`
 - `src-tauri/Cargo.lock`: the `version` line under `name = "mailroom"`
 - `src-tauri/tauri.conf.json`: `"version"`
-- `app.js`: `const APP_VERSION = "…";`
+- `js/app.js`: `const APP_VERSION = "…";`
 - `index.html`: `#app-version` and `#settings-version`
 - `docs/index.html`: the meta description, the sidebar, "What this version is"
   and the footer
 
-Don't find-and-replace the old version across `app.js`. An SVG path in the
+Don't find-and-replace the old version across `js/app.js`. An SVG path in the
 compose toolbar contains the same digits (for example `2.2.6`). Edit the
 `APP_VERSION` line only. Afterwards run `git grep -n '<old version>'`: the only
 match left should be that SVG path.
