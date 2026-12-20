@@ -2088,6 +2088,8 @@ test("Forward and Reply on your own reply from Sent Items, inside the thread", {
   same(fw, { form: true, subject: "FW: Pump order", files: ["quote.pdf"] }, "Forward opens a forward of it, with its attachment");
   await p.evaluate(() => { replyDraft = null; render(); }); await wait(300);
   if (await p.$('#reading [data-fold="pump-sent"]')) { await p.click('#reading [data-fold="pump-sent"]'); await wait(400); }
+  // The card's action buttons show on hover, as for a user.
+  await p.hover('#reading .thread-card:has([data-reply="pump-sent"]) .thread-head'); await wait(100);
   await p.click('#reading [data-reply="pump-sent"]'); await wait(600);
   same(await p.evaluate(() => [!!document.querySelector('#reading form#compose-form[data-msg="pump-sent"]'), replyDraft.compose || "reply"]), [true, "reply"], "and Reply opens a reply");
 });
