@@ -23534,6 +23534,8 @@ prepareDesktopAccounts();
 settleProfileSelection();
 restoreSignatures();
 syncAccountChoices();
+// load-order: start (e2e/load-order.mjs). Every script before this one has
+// loaded; the rest of this file has not run yet.
 if (popCompose) openPopCompose();
 else if (readWindow) openReadWindow();
 else if (!assistWindow) setView(view);

@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { serve } from "./server.mjs";
+import { checkPage, scriptEnds } from "./load-order.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = fs.readFileSync(path.join(here, "fake.js"), "utf8");
@@ -46,6 +47,22 @@ function helpers(p) {
     menu: () => p.$$eval("#row-menu:not([hidden]) button", bs => bs.map(b => b.textContent.trim()))
   };
 }
+
+// ---------------------------------------------------------------- loading
+
+// The page is several scripts (js/, #212). A missing one is a 404, not a
+// page error, so each is asked for something it declares near its end, in
+// every kind of window the app opens.
+test("every script in js/ loads and runs, in each kind of window (#212)", { fake: true }, async ({ p }) => {
+  const ends = scriptEnds();
+  expect(ends.length && ends.every(e => e.binding), "each script declares something to ask for", ends);
+  const base = p.url().split("?")[0];
+  for (const query of ["", "?compose=new", "?read=1&msg=m1", "?assist=1"]) {
+    if (query) { await p.goto(base + query, { waitUntil: "load" }); await wait(1200); }
+    const got = await p.evaluate(`[${ends.map(e => `(() => { try { ${e.binding}; return true; } catch (err) { return false; } })()`).join(", ")}]`);
+    same(got, ends.map(() => true), "every script ran, at " + (query || "the main window") + " (" + ends.map(e => e.name).join(", ") + ")");
+  }
+});
 
 // ---------------------------------------------------------------- security
 
@@ -5794,6 +5811,15 @@ test("the event window's close button works while a compose is open in the pane"
 });
 
 // ---------------------------------------------------------------- runner
+
+// Load order first (load-order.mjs): it takes a second, and a script that
+// reads a name before it is declared can break the page in ways that only
+// show with the right saved data.
+const orderProblems = checkPage();
+if (orderProblems.length) {
+  console.log("Load order:\n  " + orderProblems.join("\n  "));
+  process.exit(1);
+}
 
 const { server, url } = await serve();
 // A cold CI runner can take more than puppeteer's 30 s to start Chrome
