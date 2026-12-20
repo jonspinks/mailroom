@@ -2965,6 +2965,12 @@ pub fn run() {
                         api.prevent_close();
                         flush_window_drafts(window, "plugin:window|destroy");
                     }
+                    DraftClose::AskPage => {
+                        api.prevent_close();
+                        if let Some(page) = window.get_webview_window(window.label()) {
+                            let _ = page.eval(ask_close_script());
+                        }
+                    }
                     DraftClose::Leave => {}
                 }
             }
@@ -3107,13 +3113,17 @@ pub fn run() {
 enum DraftClose {
     Hide,
     FlushThenDestroy,
+    /// The compose window: the page asks Save / Discard / Cancel.
+    AskPage,
     Leave,
 }
 
 fn draft_close(label: &str, tray_ready: bool) -> DraftClose {
     if label == "main" && tray_ready {
         DraftClose::Hide
-    } else if label == "main" || label == "compose" {
+    } else if label == "compose" {
+        DraftClose::AskPage
+    } else if label == "main" {
         DraftClose::FlushThenDestroy
     } else {
         DraftClose::Leave
@@ -3167,6 +3177,16 @@ fn flush_drafts_script(then_command: &str) -> String {
     )
 }
 
+/// Let the compose page ask what to do with the draft. Once the page closes
+/// the window itself (after Send, Save or Discard), or if it cannot ask,
+/// write open drafts and close, as before.
+fn ask_close_script() -> String {
+    format!(
+        "(function(){{if(!window.__composeClosing&&typeof window.askCloseCompose==='function'){{try{{window.askCloseCompose();return;}}catch(e){{}}}}{}}})();",
+        flush_drafts_script("plugin:window|destroy")
+    )
+}
+
 fn flush_window_drafts(window: &tauri::Window, then_command: &str) {
     let label = window.label().to_string();
     if let Some(page) = window.get_webview_window(&label) {
@@ -3201,7 +3221,7 @@ fn request_quit_after_drafts(app: &tauri::AppHandle, code: i32) {
 mod tests {
     use super::{
         app_page, remember_picked_folder, take_picked_folder,
-        assist_window_query, compose_window_query, draft_close, read_window_query, read_window_title, file_id_from_body, flush_drafts_script, folder_id_from_body, message_id_from_body,
+        assist_window_query, compose_window_query, draft_close, ask_close_script, read_window_query, read_window_title, file_id_from_body, flush_drafts_script, folder_id_from_body, message_id_from_body,
         omit_message_bodies, reconcile_is_due, reported_email, DraftClose,
     };
 
@@ -3256,7 +3276,10 @@ mod tests {
     fn closing_writes_the_open_draft_before_the_window_goes() {
         assert_eq!(draft_close("main", true), DraftClose::Hide);
         assert_eq!(draft_close("main", false), DraftClose::FlushThenDestroy);
-        assert_eq!(draft_close("compose", true), DraftClose::FlushThenDestroy);
+        assert_eq!(draft_close("compose", true), DraftClose::AskPage);
+        assert_eq!(draft_close("compose", false), DraftClose::AskPage);
+        let ask = ask_close_script();
+        assert!(ask.contains("window.askCloseCompose()") && ask.contains("__composeClosing") && ask.contains("plugin:window|destroy"));
         assert_eq!(draft_close("assist", false), DraftClose::Leave);
         let hide = flush_drafts_script("");
         assert!(hide.contains("flushOpenDrafts"), "{hide}");

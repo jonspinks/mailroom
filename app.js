@@ -19940,6 +19940,7 @@ function popQuery(snapshot) {
 }
 
 function closeComposeWindow() {
+  window.__composeClosing = true;
   if (inDesktop()) {
     const pending = tauriInvoke("plugin:window|close");
     if (pending && pending.then) return;
@@ -20155,7 +20156,23 @@ function pickedFileType(file, name) {
 // sending. PDFs and pictures open in Mailroom's viewer from the picked file
 // itself; anything else, or a file kept with a draft from an earlier
 // session, opens in the desktop's app from the copy kept for sending.
-function openComposeFile(name, file, stagedItem, staging) {
+// A file that came with the message being forwarded, or that a saved draft
+// already holds, has no picked file or staged copy: it is still on the
+// server, on the original message or on the draft itself.
+function composeFileSource(draft, name) {
+  if (!draft) return null;
+  const byId = id => (id ? messages.find(m => m.id === id) : null);
+  const original = byId(draft.msgId);
+  const candidates = [original, original && byId(original.replyTo), byId(draft.draftId), byId(draft.serverDraftId)];
+  for (const msg of candidates) {
+    if (!msg || !serverMessage(msg)) continue;
+    const file = messageFiles(msg).find(f => f.name === name && f.id);
+    if (file) return { msg, file };
+  }
+  return null;
+}
+
+function openComposeFile(name, file, stagedItem, staging, draft) {
   const sendName = (stagedItem && stagedItem.sendName) || name;
   const id = stagedItem && stagedItem.id;
   const outside = inDesktop() && id
@@ -20173,6 +20190,8 @@ function openComposeFile(name, file, stagedItem, staging) {
     return;
   }
   if (outside) { outside(); return; }
+  const source = !file && !staging ? composeFileSource(draft, name) : null;
+  if (source) { openAttachment(source.msg, source.file); return; }
   toast(staging ? "Still attaching that file. Try again in a moment." : "That file can't be opened from here.");
 }
 
@@ -21154,7 +21173,7 @@ function bindCompose(root, ctx) {
     const opener = e.target.closest("[data-open-file]");
     if (opener) {
       const chip = opener.closest(".file");
-      if (chip && chip.dataset.name) openComposeFile(chip.dataset.name, pickedFiles[chip.dataset.name], staged[chip.dataset.name], !!chip.dataset.staging);
+      if (chip && chip.dataset.name) openComposeFile(chip.dataset.name, pickedFiles[chip.dataset.name], staged[chip.dataset.name], !!chip.dataset.staging, ctx.draft);
       return;
     }
     const btn = e.target.closest("[data-drop-file]");
@@ -21497,33 +21516,47 @@ function bindCompose(root, ctx) {
       files: stagedFilesFor(form, ctx.draft ? ctx.draft.staged : form._staged)
     };
   }
-  form.querySelector("#cancel").onclick = () => {
-    confirmDiscard(() => {
-      if (ctx.draft) {
-        clearTimeout(ctx.draft._saveTimer);
-        ctx.draft._closed = true;
-        ctx.draft._sentWith = "";
-      }
-      discardServerDraft(ctx.draft);
-      if (ctx.mode === "pop") {
-        localStorage.setItem("outlook-mock-mail-event", JSON.stringify({ type: "discard", draftId: ctx.draft && ctx.draft.draftId }));
-        localStorage.removeItem("outlook-mock-reply");
-        closeComposeWindow();
-        return;
-      }
-      if (ctx.mode === "pane") {
-        paneCompose = null;
-        render();
-        return;
-      }
-      if (ctx.mode === "inline") {
-        discardInlineReply();
-        return;
-      }
-      closePop();
-    });
+  const discardNow = () => {
+    if (ctx.draft) {
+      clearTimeout(ctx.draft._saveTimer);
+      ctx.draft._closed = true;
+      ctx.draft._sentWith = "";
+    }
+    discardServerDraft(ctx.draft);
+    if (ctx.mode === "pop") {
+      localStorage.setItem("outlook-mock-mail-event", JSON.stringify({ type: "discard", draftId: ctx.draft && ctx.draft.draftId }));
+      localStorage.removeItem("outlook-mock-reply");
+      closeComposeWindow();
+      return;
+    }
+    if (ctx.mode === "pane") {
+      paneCompose = null;
+      render();
+      return;
+    }
+    if (ctx.mode === "inline") {
+      discardInlineReply();
+      return;
+    }
+    closePop();
   };
+  form.querySelector("#cancel").onclick = () => confirmDiscard(discardNow);
   bindDraftAutosave(ctx, form, payload);
+  // Closing the compose window asks, as classic Outlook does, unless nothing
+  // changed in it (2026-12-15: closing always kept a draft).
+  if (ctx.mode === "pop") {
+    const revAtOpen = (ctx.draft && ctx.draft._rev) || 0;
+    const filesAtOpen = payload().attachments.join("\n");
+    window.askCloseCompose = () => {
+      if (window.__composeClosing) return;
+      const changed = !!ctx.draft && (((ctx.draft._rev || 0) !== revAtOpen) || payload().attachments.join("\n") !== filesAtOpen);
+      if (!changed) { closeComposeWindow(); return; }
+      confirmCloseCompose({
+        save: () => { Promise.resolve(flushOpenDrafts()).finally(() => closeComposeWindow()); },
+        discard: discardNow
+      });
+    };
+  }
   const popOut = form.querySelector("#pop-out");
   if (popOut) popOut.onclick = () => { popOutCompose(form, ctx); };
   // Message options: importance and a read receipt.
@@ -21975,6 +22008,38 @@ function confirmDiscard(done) {
     close();
     done();
   });
+  layer.querySelector(".primary").focus();
+}
+
+function confirmCloseCompose({ save, discard }) {
+  if (document.getElementById("close-confirm")) return;
+  const layer = document.createElement("div");
+  layer.id = "close-confirm";
+  layer.innerHTML = `
+    <div class="backdrop dim" data-close-cancel></div>
+    <form class="dialog" role="dialog" aria-modal="true" aria-label="Save draft">
+      <h2>Save this draft?</h2>
+      <p class="dialog-note">Save keeps it in Drafts. Discard deletes it.</p>
+      <div class="dialog-actions">
+        <button class="ghost" type="button" data-close-cancel>Cancel</button>
+        <button class="ghost danger" type="button" data-close-discard>Discard</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>`;
+  document.body.appendChild(layer);
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    layer.remove();
+  };
+  function onKey(ev) {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    close();
+  }
+  document.addEventListener("keydown", onKey);
+  layer.querySelectorAll("[data-close-cancel]").forEach(el => el.addEventListener("click", (ev) => { ev.preventDefault(); close(); }));
+  layer.querySelector("[data-close-discard]").addEventListener("click", (ev) => { ev.preventDefault(); close(); discard(); });
+  layer.querySelector("form").addEventListener("submit", (ev) => { ev.preventDefault(); close(); save(); });
   layer.querySelector(".primary").focus();
 }
 
@@ -23461,7 +23526,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.4";
+const APP_VERSION = "2.2.6";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

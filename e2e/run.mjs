@@ -904,6 +904,65 @@ test("a deleted signature comes back from the Signature button, inline, in a rep
   await putBack("pop-out");
 });
 
+test("closing the compose window asks Save or Discard, unless nothing changed", { fake: true }, async ({ p, calls, clear }) => {
+  const openPop = async () => { await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500); };
+  // Untouched: it just closes, and leaves no draft.
+  await openPop(); await clear();
+  await p.evaluate(() => window.askCloseCompose());
+  await wait(300);
+  expect(!(await p.$("#close-confirm")), "no question for an untouched message");
+  same((await calls("plugin:window|close")).length, 1, "the window closes");
+  same(await calls("save_draft"), [], "no draft is written");
+  // Written in: Cancel keeps the window open.
+  await openPop();
+  await p.click("#compose-body"); await p.keyboard.type("Half a thought");
+  await clear();
+  await p.evaluate(() => window.askCloseCompose());
+  await wait(300);
+  expect(await p.$("#close-confirm"), "asks");
+  await p.click("#close-confirm [data-close-cancel].ghost"); await wait(200);
+  expect(!(await p.$("#close-confirm")), "Cancel closes the question");
+  same((await calls("plugin:window|close")).length, 0, "and not the window");
+  // Discard deletes the draft and closes.
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  await p.click("#close-confirm [data-close-discard]"); await wait(400);
+  same((await calls("plugin:window|close")).length, 1, "Discard closes the window");
+  same(await calls("save_draft"), [], "nothing is saved");
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-mail-event") || "{}").type), "discard", "the main window is told to drop it");
+  // Save writes it, then closes.
+  await openPop();
+  await p.click("#compose-body"); await p.keyboard.type("Keep this");
+  await clear();
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  await p.click('#close-confirm button[type="submit"]'); await wait(800);
+  const saves = await calls("save_draft");
+  same(saves.length, 1, "Save writes the draft");
+  expect(String(saves[0].bodyHtml).includes("Keep this"), "with what was written", saves[0].bodyHtml);
+  same((await calls("plugin:window|close")).length, 1, "then closes");
+  // Once the page has closed the window itself, a close request just goes through.
+  await clear();
+  await p.evaluate(() => window.askCloseCompose()); await wait(300);
+  expect(!(await p.$("#close-confirm")), "no second question while closing");
+});
+
+test("a long message in the compose window scrolls", { fake: true }, async ({ p }) => {
+  await p.setViewport({ width: 800, height: 600 });
+  await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500);
+  // 2026-12-15: a long Markdown paste ran past the bottom and could not be scrolled to.
+  await p.$eval("#compose-body .body-write", w => { w.innerHTML = Array.from({ length: 120 }, (_, i) => "<p>- item " + i + "</p>").join(""); });
+  await wait(300);
+  const fit = await p.$eval(".compose-canvas", c => [c.scrollHeight > c.clientHeight * 3, c.querySelector("#compose-body").scrollHeight <= c.scrollHeight]);
+  same(fit, [true, true], "the canvas holds all of it");
+  await p.mouse.move(400, 400); await p.mouse.wheel({ deltaY: 800 }); await wait(400);
+  expect(await p.$eval(".compose-canvas", c => c.scrollTop) > 0, "the wheel scrolls it");
+  await p.$eval(".compose-canvas", c => { c.scrollTop = c.scrollHeight; });
+  const last = await p.evaluate(() => {
+    const ps = document.querySelectorAll("#compose-body .body-write p"), r = ps[ps.length - 1].getBoundingClientRect();
+    return r.bottom <= innerHeight + 1 && r.top >= 0;
+  });
+  expect(last, "the last line can be reached");
+});
+
 test("a web address becomes a link when Space or Enter follows it, typed or pasted", { fake: false }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-body");
@@ -1455,6 +1514,17 @@ test("an attached file opens to check it before sending", { fake: true }, async 
   expect(/^[0-9a-f]{32}$/.test(opened[0].id), "by its staged id", opened[0].id);
   // Opening is not removing.
   same(await p.$$eval("#compose-files [data-name]", els => els.map(el => el.dataset.name)), ["sample.pdf", "quote.txt"], "both still attached");
+});
+
+test("a file kept from a forwarded message opens from the original", { fake: true }, async ({ p, calls, clear }) => {
+  await p.click('.row[data-id="m3"]'); await wait(300);
+  await p.click("#forward"); await wait(300);
+  await clear();
+  // 2026-12-15: an .xls on a forward said "That file can't be opened from here."
+  await p.click('#compose-files [data-name="old.xlsx"] [data-open-file]'); await wait(300);
+  same((await calls("open_attachment")).map(a => [a.messageId, a.fileId, a.name]), [["m3", "a2", "old.xlsx"]], "opened from the forwarded message");
+  same(await calls("open_staged_file"), [], "no staged copy needed");
+  same(await p.$$eval("#compose-files [data-name]", els => els.map(el => el.dataset.name)), ["plan.pdf", "old.xlsx"], "both still attached");
 });
 
 test("pictures go in the message or attach, at Small, Medium, Large or Original", { fake: true }, async ({ p, calls, clear }) => {

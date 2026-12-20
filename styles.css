@@ -3796,8 +3796,11 @@
     background: transparent;
     overflow: auto;
   }
+  /* Grows with what is written and never shrinks below it: shrunk to the
+     window, a long paste ran past the canvas and could not be scrolled to
+     (2026-12-15). */
   .pop-form .html-body {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     min-height: 100%;
     margin: 0;
     border: 0;
