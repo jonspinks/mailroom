@@ -2088,6 +2088,8 @@ test("Forward and Reply on your own reply from Sent Items, inside the thread", {
   same(fw, { form: true, subject: "FW: Pump order", files: ["quote.pdf"] }, "Forward opens a forward of it, with its attachment");
   await p.evaluate(() => { replyDraft = null; render(); }); await wait(300);
   if (await p.$('#reading [data-fold="pump-sent"]')) { await p.click('#reading [data-fold="pump-sent"]'); await wait(400); }
+  // The card's action buttons show on hover, as for a user.
+  await p.hover('#reading .thread-card:has([data-reply="pump-sent"]) .thread-head'); await wait(100);
   await p.click('#reading [data-reply="pump-sent"]'); await wait(600);
   same(await p.evaluate(() => [!!document.querySelector('#reading form#compose-form[data-msg="pump-sent"]'), replyDraft.compose || "reply"]), [true, "reply"], "and Reply opens a reply");
 });
@@ -4817,6 +4819,29 @@ test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner k
     return out;
   });
   same(found, [], "DOMPurify removed nothing else from the cleaner's output");
+});
+
+// Rebuilding an is= element must not throw on names the parser takes but a
+// stricter engine's createElement or setAttribute refuses.
+test("hostile mail: an is= element with odd names is rebuilt, never stops the cleaner", { fake: true }, async ({ p }) => {
+  const r = await p.evaluate(() => {
+    const strict = name => /[^A-Za-z0-9:_.-]/.test(name);
+    const realNS = Document.prototype.createElementNS;
+    const realSet = Element.prototype.setAttribute;
+    Document.prototype.createElementNS = function (ns, name) { if (strict(name)) throw new DOMException("bad name", "InvalidCharacterError"); return realNS.call(this, ns, name); };
+    Element.prototype.setAttribute = function (name, value) { if (strict(name)) throw new DOMException("bad name", "InvalidCharacterError"); return realSet.call(this, name, value); };
+    try {
+      const odd = sanitizeMailHtml(`<b is=x a"b=1 class=k onclick=alert(1)>hi</b><x"y is=q><img src=x onerror=alert(1)>t</x"y>`, false);
+      return { odd };
+    } catch (e) {
+      return { threw: String(e) };
+    } finally {
+      Document.prototype.createElementNS = realNS;
+      Element.prototype.setAttribute = realSet;
+    }
+  });
+  expect(!r.threw, "the cleaner does not throw", r.threw);
+  expect(r.odd.includes("hi") && r.odd.includes('class="k"') && !/\bis=|onclick|onerror/.test(r.odd), "is= and handlers gone, the rest kept", r.odd);
 });
 
 // ---------------------------------------------------------------- Unread filter and Graph errors

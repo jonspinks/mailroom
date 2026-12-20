@@ -16315,11 +16315,24 @@ function safeMailStyle(value) {
 
 // An element parsed with is="..." keeps that value for life: removing the
 // attribute still writes it back out when the letter is serialised (found by
-// the DOMPurify cross-check, #213). Such an element is rebuilt without it.
+// the DOMPurify cross-check, #213). Such an element is rebuilt without it,
+// in its own namespace. The parser takes tag and
+// attribute names that createElement and setAttribute refuse in some
+// engines, so the attributes move across as nodes, which checks no names,
+// and a name that can't be made again becomes a span: one odd letter must
+// not stop the reading pane drawing.
 function withoutIsValue(el) {
   if (!el.hasAttribute("is")) return el;
-  const fresh = el.ownerDocument.createElement(el.localName);
-  [...el.attributes].forEach(attr => { if (attr.name.toLowerCase() !== "is") fresh.setAttribute(attr.name, attr.value); });
+  let fresh;
+  try {
+    fresh = el.ownerDocument.createElementNS(el.namespaceURI, el.localName);
+  } catch (e) {
+    fresh = el.ownerDocument.createElement("span");
+  }
+  [...el.attributes].forEach(attr => {
+    el.removeAttributeNode(attr);
+    if (attr.name.toLowerCase() !== "is") fresh.setAttributeNode(attr);
+  });
   fresh.append(...el.childNodes);
   el.replaceWith(fresh);
   return fresh;
