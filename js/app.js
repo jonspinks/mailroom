@@ -7035,13 +7035,13 @@ async function checkFollowUps() {
 
 // ---- Search anything: people and events that match, above the mail ----
 function searchEvents(q, limit) {
-  const needle = String(q || "").trim().toLowerCase();
-  if (needle.length < 2) return [];
+  const words = searchWords(q);
+  if (!words.length) return [];
   const soon = Date.now() - 86400000;
   const seen = new Set();
   const text = (value) => (value && typeof value === "object" ? [value.name, value.email].filter(Boolean).join(" ") : String(value || ""));
   return events.concat(allday)
-    .filter(ev => ev && !ev.hidden && (!ev.account || accountInProfile(ev.account)) && [ev.title, ev.where, text(ev.organizer), ev.notes].filter(Boolean).join(" ").toLowerCase().includes(needle))
+    .filter(ev => ev && !ev.hidden && (!ev.account || accountInProfile(ev.account)) && hasWords([ev.title, ev.where, text(ev.organizer), ...(ev.attendees || []).map(text), ev.notes].filter(Boolean).join(" "), words))
     .map(ev => ({ ev, at: dateFromDay(ev.day).getTime() + (Number(ev.start) || 0) * 60000 }))
     // Coming up first, nearest first; then the past, latest first.
     .sort((a, b) => {
@@ -7068,7 +7068,7 @@ function paintSearchExtras() {
   bar.hidden = !people.length && !found.length;
   if (bar.hidden) { bar.innerHTML = ""; return; }
   const personChip = person => `<button type="button" class="extra-chip" data-extra-person="${esc(person.email)}" title="${esc(person.email)}"><span class="extra-initials" aria-hidden="true">${esc(initialsFor(person.name || person.email))}</span><span class="extra-text">${esc(person.name || person.email)}</span></button>`;
-  const eventChip = ev => `<button type="button" class="extra-chip" data-extra-event="${esc(ev.id)}" title="${esc(eventWhen(ev, ev.start == null ? "all" : "timed"))}"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span class="extra-text">${esc(ev.title || "(No title)")}</span><small>${esc(formatDayLong(ev.day))}</small></button>`;
+  const eventChip = ev => `<button type="button" class="extra-chip" data-extra-event="${esc(ev.id)}" title="${esc(eventWhen(ev, ev.start == null ? "all" : "timed") + (ev.where ? " · " + ev.where : ""))}"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span class="extra-text">${esc(ev.title || "(No title)")}</span><small>${esc(formatDayLong(ev.day))}</small></button>`;
   bar.innerHTML = (people.length ? `<div class="extra-row"><span class="extra-label">People</span>${people.map(personChip).join("")}</div>` : "")
     + (found.length ? `<div class="extra-row"><span class="extra-label">Calendar</span>${found.map(eventChip).join("")}</div>` : "");
 }
@@ -10414,7 +10414,7 @@ function commandBarResults(text) {
     group: "Folders", label: item.label, meta: item.group === "Favorites" ? item.meta : item.group, icon: folderIcon(item.key, item.acct),
     run: () => { if (view !== "mail") setView("mail"); openFolder(item.acct, item.key, folderIdFor(item.acct, item.key), item.fav ? "fav" : "folder"); }
   }));
-  searchEvents(q, 5).forEach(ev => out.push({ group: "Calendar", label: ev.title || "(No title)", meta: eventWhen(ev, ev.start == null ? "all" : "timed"), run: () => openFoundEvent(ev.id) }));
+  searchEvents(q, 5).forEach(ev => out.push({ group: "Calendar", label: ev.title || "(No title)", meta: eventWhen(ev, ev.start == null ? "all" : "timed") + (ev.where ? " · " + ev.where : ""), run: () => openFoundEvent(ev.id) }));
   peopleMatches(q, 4).forEach(person => out.push({
     group: "People", label: person.name, meta: person.email,
     run: () => {
@@ -16575,7 +16575,9 @@ document.getElementById("q").addEventListener("keydown", (e) => {
   if (view === "calendar") {
     // Enter opens the nearest match.
     const first = searchEvents(e.target.value, 1)[0];
-    if (first) {
+    const onServer = !first && document.querySelector("#q-suggest:not([hidden]) [data-suggest-server]");
+    if (onServer) onServer.click();
+    else if (first) {
       e.target.value = "";
       paintSearchSuggest();
       openFoundEvent(first.id);
@@ -17349,7 +17351,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.10";
+const APP_VERSION = "2.2.11";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

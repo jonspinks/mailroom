@@ -192,7 +192,7 @@
     // Calendar search on the server (#138): __serverHits are its matches;
     // __farEvent is one of them, which sync_calendar returns once the range
     // asked for reaches it.
-    search_events: (a) => (window.__serverHits || []).filter(e => e.title.toLowerCase().includes(String(a.text || "").toLowerCase())),
+    search_events: (a) => (window.__serverHits || []).filter(e => JSON.stringify([e.title, e.location, e.notes, e.attendees]).toLowerCase().includes(String(a.text || "").toLowerCase())),
     sync_calendar: (args) => {
       const d = new Date(); d.setDate(d.getDate() + 1);
       const day = d.toISOString().slice(0, 10);

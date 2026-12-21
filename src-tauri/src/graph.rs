@@ -2655,6 +2655,90 @@ pub fn search_events_url(calendar_id: &str, text: &str) -> Result<String, String
     ))
 }
 
+/// What was typed, as words for Microsoft Search, which reads its query as a
+/// language: capitals make AND, OR and NOT operators, and a colon, quotes,
+/// brackets or a leading minus mean something too. `open` ends the last word
+/// with *, so a word still being typed matches.
+fn event_query(text: &str, open: bool) -> String {
+    let plain = text.trim().chars().take(80).collect::<String>().to_lowercase();
+    let mut words = plain
+        .split(|c: char| !(c.is_alphanumeric() || "@._'-".contains(c)))
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if open {
+        if let Some(last) = words.last_mut() {
+            last.push('*');
+        }
+    }
+    words.join(" ")
+}
+
+/// The ids in a search reply. They come in Exchange's spelling, with / and +
+/// where Graph's own ids have - and _.
+fn event_hits(reply: &serde_json::Value) -> Vec<String> {
+    let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
+    list(&reply["value"])
+        .iter()
+        .flat_map(|part| list(&part["hitsContainers"]))
+        .flat_map(|part| list(&part["hits"]))
+        .filter_map(|hit| hit["hitId"].as_str().map(|id| id.trim().replace('/', "-").replace('+', "_")))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// One $batch that reads these events: a search hit has no place, people or
+/// notes. A batch takes 20.
+fn read_events_body(ids: &[String]) -> serde_json::Value {
+    let requests = ids
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(i, id)| {
+            serde_json::json!({
+                "id": i.to_string(),
+                "method": "GET",
+                "url": format!("/me/events/{}?$select={EVENT_SELECT}", path_segment(id)),
+                "headers": { "Prefer": "outlook.timezone=\"UTC\"" }
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({ "requests": requests })
+}
+
+/// Events of your own calendar with the words anywhere: place, people, notes.
+/// Work and school accounts only. Microsoft refuses this search on a personal
+/// account, which keeps the title search below, so a failure is not an error.
+fn find_events(client: &reqwest::blocking::Client, token: &str, text: &str) -> Vec<serde_json::Value> {
+    let mut ids = Vec::new();
+    // Microsoft documents * for mail but not for events, so whole words are
+    // tried as well when it finds nothing.
+    for query in [event_query(text, true), event_query(text, false)] {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let body = serde_json::json!({ "requests": [{ "entityTypes": ["event"], "query": { "queryString": query }, "from": 0, "size": SEARCH_EVENTS_MAX }] });
+        match graph_post(client, token, "https://graph.microsoft.com/v1.0/search/query", &body) {
+            Ok(reply) => ids = event_hits(&reply),
+            Err(_) => return Vec::new(),
+        }
+        if !ids.is_empty() {
+            break;
+        }
+    }
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Ok(reply) = graph_post(client, token, "https://graph.microsoft.com/v1.0/$batch", &read_events_body(&ids)) else {
+        return Vec::new();
+    };
+    reply["responses"]
+        .as_array()
+        .map(|list| list.iter().filter(|item| item["status"].as_u64() == Some(200)).map(|item| item["body"].clone()).collect())
+        .unwrap_or_default()
+}
+
 pub fn next_instance_url(event_id: &str, from: &str, to: &str) -> String {
     format!(
         "https://graph.microsoft.com/v1.0/me/events/{}/instances?startDateTime={}&endDateTime={}&$top=1&$select={EVENT_SELECT}",
@@ -2675,11 +2759,19 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Ve
     )?;
     let calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
     let mut read = Vec::new();
-    for calendar in calendars.iter().take(24) {
-        let url = search_events_url(&calendar.id, text)?;
-        read.push((calendar.id.as_str(), graph_pages(&client, &token, &url, 1)));
-    }
-    let found = events_of_readable(read)?;
+    let anywhere = std::thread::scope(|scope| {
+        let anywhere = scope.spawn(|| find_events(&client, &token, text));
+        for calendar in calendars.iter().take(24) {
+            let url = search_events_url(&calendar.id, text)?;
+            read.push((calendar.id.as_str(), graph_pages(&client, &token, &url, 1)));
+        }
+        Ok::<_, String>(anywhere.join().unwrap_or_default())
+    })?;
+    let mut found = events_of_readable(read)?;
+    let own = calendars.iter().find(|calendar| calendar.is_default).map_or("", |calendar| calendar.id.as_str());
+    found.extend(anywhere.iter().filter_map(|item| event_from_value(item, own)));
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|event| seen.insert(event.id.clone()));
     let mut out = Vec::new();
     let mut masters = 0usize;
     for event in found {
@@ -2699,7 +2791,7 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Ve
         }
         out.push(event);
     }
-    out.truncate(SEARCH_EVENTS_MAX * 2);
+    out.truncate(SEARCH_EVENTS_MAX * 3);
     Ok(out)
 }
 
@@ -4723,6 +4815,30 @@ mod tests {
         assert_eq!(value["error"]["innerError"]["request-id"], "abc-123");
         assert!(clipped.len() < 400);
         assert_eq!(clip("plain\ntext"), "plain text");
+    }
+
+    #[test]
+    fn typed_text_is_searched_as_plain_words() {
+        assert_eq!(event_query("  Lakeside ", true), "lakeside*");
+        assert_eq!(event_query("Ana OR (Bo) NOT -kiln", false), "ana or bo not kiln");
+        assert_eq!(event_query("subject:\"Q4 plan\"", true), "subject q4 plan*");
+        assert_eq!(event_query("ana.lee@example.org", false), "ana.lee@example.org");
+        assert_eq!(event_query("O'Brien, Zoë*", true), "o'brien zoë*");
+        assert_eq!(event_query(" \"*\" - ", true), "");
+    }
+
+    #[test]
+    fn search_hits_are_read_as_whole_events() {
+        let reply = serde_json::json!({ "value": [{ "hitsContainers": [{ "hits": [
+            { "hitId": "AAMk+a/b=", "resource": { "subject": "Board" } }, { "hitId": "" }, {}
+        ] }] }] });
+        let ids = event_hits(&reply);
+        assert_eq!(ids, ["AAMk_a-b="]);
+        assert!(event_hits(&serde_json::json!({ "value": [{ "hitsContainers": [{ "total": 0 }] }] })).is_empty());
+        let body = read_events_body(&ids);
+        assert_eq!(body["requests"][0]["id"], "0");
+        assert!(body["requests"][0]["url"].as_str().unwrap().starts_with("/me/events/AAMk_a-b%3D?$select=id,subject,"));
+        assert_eq!(read_events_body(&vec!["x".to_string(); 25])["requests"].as_array().unwrap().len(), 20);
     }
 
     #[test]

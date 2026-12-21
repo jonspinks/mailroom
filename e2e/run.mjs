@@ -2906,6 +2906,38 @@ test("calendar search reaches the server: a match outside the loaded range opens
   expect(opened.editor, "and the event is open", opened);
 });
 
+test("calendar search finds a place, a person or the notes, and shows where it matched (#236)", { fake: true, tz: true, setup: () => {
+  const at = (days, hour) => { const d = new Date(Date.now() + days * 86400000); d.setHours(hour, 0, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
+  const ev = (id, days, extra) => Object.assign({ id, calendarId: "AAMkCal1", title: id, start: at(days, 14), end: at(days, 15), allDay: false, showAs: "busy", notes: "", location: "", organizerName: "", organizerEmail: "", attendees: [], response: "", isOrganizer: true, kind: "singleInstance", seriesMasterId: "" }, extra);
+  window.__serverHits = [
+    ev("Retreat", 400, { location: "Lakeside <Hall>" }),
+    ev("Budget", 401, { attendees: [{ name: "Priya Lakeman", email: "priya@example.org", status: "none" }, { name: "Bo", email: "bo@example.org", status: "none" }] }),
+    ev("Planning", 402, { notes: "First the numbers from last year, then who is driving.\nThe old lake road is closed, so come by the bridge & bring <b>boots</b>." })
+  ];
+} }, async ({ p }) => {
+  await p.evaluate(() => { setView("calendar"); render(); }); await wait(800);
+  const search = async (text) => { await p.evaluate(() => { document.getElementById("q").value = ""; }); await p.click("#q"); await p.type("#q", text); await wait(700); };
+  const rows = () => p.$$eval("#q-suggest [data-suggest-event], #q-suggest [data-suggest-server]", bs => bs.map(b => [...b.children].map(c => c.textContent)));
+  const marks = () => p.$$eval("#q-suggest mark", ms => ms.map(m => m.textContent));
+  await search("lake");
+  const found = await rows();
+  same(found.map(r => r[0]), ["Retreat", "Budget", "Planning"], "place, person and notes all match");
+  same(found[0].slice(2), ["Lakeside <Hall>"], "the place has a line of its own");
+  same(found[1].slice(2), ["With Priya Lakeman"], "the person who matched is named");
+  expect(found[2][2].startsWith("…") && found[2][2].includes("The old lake road is closed") && found[2][2].includes("<b>boots</b>"), "the notes around the match, as plain text", found[2]);
+  same(await marks(), ["Lake", "Lake", "lake"], "and the matches are marked");
+  same(await p.$$eval("#q-suggest b", els => els.length), 0, "nothing from an event becomes markup");
+  // Events already loaded: the words in any order, people included.
+  await p.evaluate(() => { const ev = events.find(e => e.title === "Single"); ev.where = "Room 4 (north)"; ev.attendees = [{ name: "Ada Lovelace", email: "ada@example.org", status: "none" }]; });
+  await search("ada (north");
+  same((await rows()).map(r => [r[0], r[2], r[3]]), [["Single", "Room 4 (north)", "With Ada Lovelace"]], "found by a person and a place together");
+  same(await marks(), ["(north", "Ada"], "brackets are only text");
+  // Enter with nothing loaded that matches opens the server's first.
+  await search("lakeside");
+  await p.keyboard.press("Enter"); await wait(300);
+  same(await p.evaluate(() => dayFromDate(calFocus) === dayFromDate(new Date(window.__serverHits[0].start))), true, "Enter goes to it");
+});
+
 test("calendar: drag an all-day chip to another day; Month moves a timed one, keeping its time (#101)", { fake: true, tz: true, setup: () => { window.__allDay = true; } }, async ({ p, calls, clear }) => {
   await p.evaluate(() => { calFocus = new Date(Date.now() + 86400000); setView("calendar"); calView = "week"; render(); }); await wait(1000);
   const dragTo = async (from, to) => {
