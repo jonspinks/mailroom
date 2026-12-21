@@ -1114,6 +1114,63 @@ test("recipients are chips that drag between To, Cc and Bcc", { fake: false }, a
 });
 
 
+test("with the folders hidden, Mail keeps its favourites in the slim column (#226)", { fake: true }, async ({ p, calls, clear }) => {
+  const vp = p.viewport();
+  const slim = () => p.$$eval("#rail-favs .slim-fav", bs => bs.filter(b => !b.hidden).map(b => b.title));
+  try {
+    const acct = await p.evaluate(() => {
+      const id = profileAccountIds()[0];
+      accounts[id].liveFolders.find(f => f.key === "f-jobs").unread = 120;
+      accounts[id].categories = [{ name: "Urgent", color: "preset0" }];
+      favorites = [{ account: id, box: "f-jobs", name: "Jobs" }, { account: id, box: "cat:Urgent", name: "Urgent" }, { account: id, box: "inbox", name: "Inbox" }];
+      setFoldersOpen(true); setView("mail"); render();
+      return { id, name: accounts[id].name };
+    });
+    same(await slim(), [], "none while the folders show");
+    await p.evaluate(() => setFoldersOpen(false)); await wait(100);
+    const pinned = (await slim()).filter(t => t.startsWith(acct.name));
+    same(pinned.map(t => t.replace(/ \(\d+\)$/, "")), ["Jobs", "Urgent", "Inbox"].map(n => acct.name + " " + n), "each favourite, by name");
+    const looks = await p.$$eval('#rail-favs .slim-fav[data-acct]:not([data-task])', bs => bs.map(b => b.querySelector(".slim-letter") ? b.querySelector(".slim-letter").textContent : b.querySelector(".cat-dot") ? "dot" : "icon"));
+    same(looks, ["J", "dot", "icon"], "a letter, the category's colour, or the folder's icon");
+
+    await p.click('#rail-favs [data-box="f-jobs"]'); await wait(300);
+    same(await p.evaluate(() => [box, folderPick, document.body.dataset.folders]), ["f-jobs", "fav", "closed"], "a click opens it and the folders stay hidden");
+    same(await p.$eval('#rail-favs [data-box="f-jobs"]', b => b.getAttribute("aria-current")), "true", "and it shows as the open one");
+    await p.click('#rail-favs [data-box="inbox"]', { button: "right" }); await wait(100);
+    expect(await p.$eval("#row-menu", m => !m.hidden && m.textContent.includes("Remove from favorites")), "a right click has the folder's menu");
+    await p.click('#row-menu [data-act="unfav"]'); await wait(100);
+    expect(!(await slim()).some(t => t.includes("Inbox")), "which can take it away");
+
+    // A message dropped on one moves there.
+    await p.evaluate(() => openFolder("all", "inbox", "", "folder")); await wait(300);
+    await clear();
+    await p.evaluate(() => {
+      const row = document.querySelector(".row[data-id]"), to = document.querySelector('#rail-favs [data-box="f-jobs"]');
+      const dt = new DataTransfer();
+      const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 200 }));
+      fire(row, "dragstart"); fire(to, "dragover"); window.__lit = to.classList.contains("drop-into"); fire(to, "drop"); fire(row, "dragend");
+    });
+    await wait(300);
+    same(await p.evaluate(() => [window.__lit, document.querySelectorAll("#rail-favs .drop-into").length]), [true, 0], "it lights up under the message, and only then");
+    expect((await calls("apply_mail")).length > 0, "and the message is moved");
+
+    // More than fit: as many as there is room for, then "…".
+    await p.evaluate(id => { for (let i = 0; i < 20; i++) accounts[id].liveFolders.push({ id: "x" + i, parentId: "", name: "Extra " + i, key: "x" + i, unread: 0, total: 0, depth: 0 }); favorites = accounts[id].liveFolders.filter(f => f.key[0] === "x").map(f => ({ account: id, box: f.key, name: f.name })); render(); }, acct.id);
+    await p.setViewport({ width: 1280, height: 640 }); await wait(200);
+    const fit = await p.evaluate(() => { const box = document.getElementById("rail-favs").getBoundingClientRect(), more = document.getElementById("slim-more"), gear = document.getElementById("rail-settings").getBoundingClientRect(); return { more: !more.hidden, inside: more.getBoundingClientRect().bottom <= box.bottom + 1, clear: box.bottom <= gear.top + 1, gear: gear.bottom <= innerHeight }; });
+    same(fit, { more: true, inside: true, clear: true, gear: true }, "the rest are behind … and Settings keeps its place");
+    const few = (await slim()).length;
+    await p.setViewport({ width: 1280, height: 900 }); await wait(200);
+    expect((await slim()).length > few, "a taller window shows more", [few, (await slim()).length]);
+    await p.click("#slim-more"); await wait(150);
+    same(await p.evaluate(() => [document.body.dataset.folders, document.getElementById("rail-favs").hidden]), ["open", true], "… opens the folders");
+    await p.evaluate(() => { setFoldersOpen(false); setView("calendar"); }); await wait(150);
+    same(await p.$eval("#rail-favs", e => e.hidden), true, "Calendar has none");
+  } finally {
+    if (vp) await p.setViewport(vp);
+  }
+});
+
 test("a narrow window folds the folders away and brings them back", { fake: false }, async ({ p }) => {
   const state = () => p.evaluate(() => document.body.dataset.folders);
   const vp = p.viewport();

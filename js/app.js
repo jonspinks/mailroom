@@ -1760,6 +1760,8 @@ if (rsvp === "accepted" || rsvp === "tentative" || rsvp === "declined") {
 }
 
 const folders = document.getElementById("folder-nav");
+// The whole left column: the view buttons, the slim favourites and the folders.
+const folderPane = document.getElementById("folders");
 const rows = document.getElementById("rows");
 const reading = document.getElementById("reading");
 const listTitle = document.getElementById("list-title");
@@ -2544,6 +2546,66 @@ function favoriteButton(acct, folder) {
     <span class="count">${count || ""}</span>
   </button>`;
 }
+
+// ---- Favorites in the slim column (#226) ----
+// With the folder pane hidden, Mail keeps its favourites as icons under the
+// view buttons: a click opens one, a right click has its menu and a message
+// can be dropped on it, as in the pane. A folder without an icon of its own
+// shows its first letter, since every one of them would look the same.
+const slimFavs = document.getElementById("rail-favs");
+let slimFavsHtml = "";
+
+function slimFavoriteButton(acct, folder) {
+  const task = isTaskBox(folder);
+  const count = task ? taskBoxCount(folder) : folderBadge(acct, folder);
+  if (task && !count) return "";
+  const saved = favorites.find(item => item.account === acct && item.box === folder);
+  let label = boxLabel(folder, acct);
+  if (label === "Folder" && saved && saved.name) label = saved.name;
+  const live = task ? null : (accounts[acct].liveFolders || []).find(item => item.key === folder);
+  const search = task ? null : searchFolderOf(acct, folder);
+  const kind = task ? (folder === "task:flagged" ? "flag" : "snooze") : folderKind(folder, acct);
+  const icon = isCategoryBox(folder) ? `<span class="cat-dot" style="background:${categoryColour(acct, label)}"></span>`
+    : kind === "folder" ? `<span class="slim-letter">${esc(([...label.trim()][0] || "?").toUpperCase())}</span>`
+    : folderIconSvg(kind);
+  const full = (task ? "" : accounts[acct].name + " ") + label + (count ? " (" + count + ")" : "");
+  // Two accounts' folders can look alike, so the account's colour is beside them.
+  const mark = !task && profileEntries().length > 1 ? `<span class="acct-mark ${esc(accounts[acct].cls || "work")}" aria-hidden="true"></span>` : "";
+  return `<button type="button" class="slim-fav" data-acct="${esc(acct)}" data-box="${esc(folder)}" data-folder-id="${esc((search && search.id) || (live && live.id) || "")}"${task ? ` data-task="1"` : ""}${isCategoryBox(folder) ? ` data-cat-name="${esc(label)}"` : ""} aria-current="${account === acct && box === folder}" title="${esc(full)}" aria-label="${esc(full)}">${mark}${icon}${count ? `<span class="slim-count" aria-hidden="true">${count > 99 ? "99+" : count}</span>` : ""}</button>`;
+}
+
+function paintSlimFavorites() {
+  const shown = view === "mail" && document.body.dataset.folders === "closed" && !sideWindow && profileEntries().length > 0;
+  const buttons = shown ? ["task:flagged", "task:snoozed"].map(key => slimFavoriteButton("all", key)).join("") + favorites.filter(favoriteVisible).map(item => slimFavoriteButton(item.account, item.box)).join("") : "";
+  const html = buttons && buttons + `<button type="button" id="slim-more" title="Show folders" aria-label="More favorites: show folders" hidden>…</button>`;
+  if (html !== slimFavsHtml) slimFavs.innerHTML = slimFavsHtml = html;
+  slimFavs.hidden = !html;
+  fitSlimFavorites();
+}
+
+// As many as the column has room for, then "…", which opens the pane.
+function fitSlimFavorites() {
+  const more = document.getElementById("slim-more");
+  if (!more) return;
+  const favs = [...slimFavs.querySelectorAll(".slim-fav")];
+  const room = Math.floor((slimFavs.clientHeight - 8 + 4) / 44); // 40px and a 4px gap, under 8px of padding
+  const fits = favs.length <= room ? favs.length : Math.max(0, room - 1);
+  favs.forEach((btn, i) => { btn.hidden = i >= fits; });
+  more.hidden = favs.length <= room;
+}
+
+new ResizeObserver(fitSlimFavorites).observe(slimFavs);
+slimFavs.addEventListener("click", (ev) => {
+  if (ev.target.closest("#slim-more")) return setFoldersOpen(true);
+  const btn = ev.target.closest(".slim-fav");
+  if (btn) openFolder(btn.dataset.acct, btn.dataset.box, btn.dataset.folderId, btn.dataset.task ? "task" : "fav");
+});
+slimFavs.addEventListener("contextmenu", (ev) => {
+  const btn = ev.target.closest(".slim-fav");
+  if (!btn) return;
+  ev.preventDefault();
+  if (!btn.dataset.task) showFolderMenu(ev.clientX, ev.clientY, btn.dataset.acct, btn.dataset.box);
+});
 
 // Calendars you've hidden stay hidden after a restart (2026-11-22: a
 // Proton calendar in a Gmail account came back every time). Every change to
@@ -3723,6 +3785,7 @@ function calendarSidebarHtml() {
 }
 
 function renderFolders() {
+  paintSlimFavorites();
   if (view === "settings") {
     folders.innerHTML = `
       <h2 class="settings-nav-title">Settings</h2>
@@ -6038,7 +6101,7 @@ function bindListPart(part) {
     btn.addEventListener("dragend", () => {
       draggedMail = null;
       endMailGhost();
-      folders.querySelectorAll(".drop-into").forEach(el => el.classList.remove("drop-into"));
+      folderPane.querySelectorAll(".drop-into").forEach(el => el.classList.remove("drop-into"));
     });
     btn.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
@@ -7887,10 +7950,10 @@ function dropCategory(el) {
   return el.dataset.catName;
 }
 
-folders.addEventListener("dragover", (ev) => {
+folderPane.addEventListener("dragover", (ev) => {
   const cat = ev.target.closest("[data-cat-name]");
   const el = ev.target.closest("[data-box][data-acct]");
-  folders.querySelectorAll(".drop-into").forEach(item => { if (item !== el && item !== cat) item.classList.remove("drop-into"); });
+  folderPane.querySelectorAll(".drop-into").forEach(item => { if (item !== el && item !== cat) item.classList.remove("drop-into"); });
   if (cat && dropCategory(cat)) {
     ev.preventDefault();
     ev.dataTransfer.dropEffect = "copy";
@@ -7902,16 +7965,16 @@ folders.addEventListener("dragover", (ev) => {
   ev.dataTransfer.dropEffect = "move";
   el.classList.add("drop-into");
 });
-folders.addEventListener("dragleave", (ev) => {
+folderPane.addEventListener("dragleave", (ev) => {
   const el = ev.target.closest("[data-box][data-acct], [data-cat-name]");
   if (el && !el.contains(ev.relatedTarget)) el.classList.remove("drop-into");
 });
-folders.addEventListener("drop", (ev) => {
+folderPane.addEventListener("drop", (ev) => {
   const cat = ev.target.closest("[data-cat-name]");
   const catName = dropCategory(cat);
   const el = ev.target.closest("[data-box][data-acct]");
   const key = dropFolder(el);
-  folders.querySelectorAll(".drop-into").forEach(item => item.classList.remove("drop-into"));
+  folderPane.querySelectorAll(".drop-into").forEach(item => item.classList.remove("drop-into"));
   if (!draggedMail) return;
   if (catName) {
     ev.preventDefault();
@@ -16701,6 +16764,7 @@ function showFolders(open) {
   btn.title = label;
   btn.setAttribute("aria-label", label);
   btn.setAttribute("aria-expanded", open ? "true" : "false");
+  paintSlimFavorites();
 }
 showFolders(true);
 
@@ -17351,7 +17415,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.11";
+const APP_VERSION = "2.2.12";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
