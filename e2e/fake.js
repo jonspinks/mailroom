@@ -203,7 +203,7 @@
       return { calendars: [{ id: "AAMkCal1", name: "Calendar", color: "auto", isDefault: true, teams: true, canEdit: true }].concat(window.__sharedCal ? [{ id: "AAMkShared", name: "Maya Chen", color: "auto", isDefault: false, teams: false, canEdit: false, owner: "maya@example.org", ownerName: "Maya Chen", isShared: true }] : []), events: [
         ev("Zoom call", { id: "zoom-1", start: at(12), end: at(12, 30), location: "https://us02web.zoom.us/j/8812345?pwd=abc" }),
         ev("Meet call", { id: "meet-1", start: at(13), end: at(13, 30), notes: "Join with Google Meet: https://meet.google.com/abc-defg-hij." }),
-        ev("Standup soon", { id: "soon-1", start: z(soon), end: z(soonEnd), reminder: 15, joinUrl: "https://teams.microsoft.com/l/meetup-join/x" }),
+        ev("Standup soon", { id: "soon-1", start: z(soon), end: z(soonEnd), reminder: window.__noReminder ? null : 15, joinUrl: "https://teams.microsoft.com/l/meetup-join/x" }),
         ev("Single", { start: at(9), end: at(10) }),
         ev("Weekly sync", { id: "occ-1", start: at(11), end: at(11, 30), kind: "occurrence", seriesMasterId: "ser-1" }),
         ev("Their meeting", { id: "inv-1", start: at(14), end: at(15), isOrganizer: false, organizerName: "Maya", organizerEmail: "maya@example.org", attendees: [{ name: "Jon", email: "jon@example.com", status: "none" }] }),

@@ -711,7 +711,9 @@ test("arrow keys move through the calendar grid; Enter opens a new event there (
   same(slot, ["2026-10-19", 570], "Enter on an empty slot opens a new event at that time");
 });
 
-test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true, tz: true }, async ({ p, calls, clear, toast, rightClick, menu }) => {
+// The sample meeting's reminder comes 5 seconds after the page loads and would
+// cover the message this reads.
+test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true, setup: () => { window.__noReminder = true; }, tz: true }, async ({ p, calls, clear, toast, rightClick, menu }) => {
   await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
   const chip = t => p.evaluateHandle(t => [...document.querySelectorAll("#cal [data-event]")].find(b => b.querySelector("strong") && b.querySelector("strong").textContent === t), t);
   const rightOn = async t => {
@@ -2621,7 +2623,9 @@ test("sanitised mail is reused, and settings read on paint stay current (#77)", 
 
 // ---------------------------------------------------------------- calendar
 
-test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, tz: true }, async ({ p, calls, clear, toast }) => {
+// The sample meeting's reminder comes 5 seconds after the page loads and would
+// cover the message this reads.
+test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, setup: () => { window.__noReminder = true; }, tz: true }, async ({ p, calls, clear, toast }) => {
   await p.evaluate(() => setView("calendar")); await wait(1000);
   await clear();
   await p.evaluate(() => { window.__delays = { save_event: 1500 }; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
