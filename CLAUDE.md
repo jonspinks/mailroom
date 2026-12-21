@@ -22,7 +22,7 @@ The version is in six places. Change all of them together:
 - `docs/index.html`: the meta description, the sidebar, "What this version is"
   and the footer
 
-Don't find-and-replace the old version across `js/app.js`. An SVG path in the
-compose toolbar contains the same digits (for example `2.2.6`). Edit the
-`APP_VERSION` line only. Afterwards run `git grep -n '<old version>'`: the only
+Don't find-and-replace the old version across `js/`. An SVG path in the compose
+toolbar (`js/compose.js`) contains the same digits (for example `2.2.6`). Edit
+the `APP_VERSION` line in `js/app.js` only. Afterwards run `git grep -n '<old version>'`: the only
 match left should be that SVG path.

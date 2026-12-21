@@ -11,8 +11,10 @@
 // load time: each file's top-level code, and the functions it calls, however
 // deep. A function's body counts only when it is called then: directly, or
 // handed to something that calls it now (forEach, new Promise), but not
-// when it is handed to something that calls it later (addEventListener,
-// setTimeout, then) or only stored. It can't see which branch an if takes,
+// when it is handed to something that calls it later (addEventListener) or
+// only stored. A timer or a promise (setTimeout, then) is in between: it
+// waits for its own file to finish, but can run before the next one loads,
+// so for it only names from later files count. It can't see which branch an if takes,
 // so it errs towards finding too much. It also finds a name declared in two
 // files: the second file then fails to load, or replaces the first's.
 //
@@ -37,9 +39,13 @@ export function pageScripts(html) {
 
 // Calls that keep a function for later instead of running it now.
 const LATER = new Set([
-  "addEventListener", "setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback",
-  "then", "catch", "finally", "addListener", "listen", "once",
+  "addEventListener", "addListener", "listen", "once",
   "MutationObserver", "ResizeObserver", "IntersectionObserver", "PerformanceObserver"
+]);
+// Calls that may run it as soon as this file is done, before the next loads.
+const SOON = new Set([
+  "setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback", "queueMicrotask",
+  "then", "catch", "finally"
 ]);
 
 function calledName(callee) {
@@ -201,15 +207,22 @@ export function loadOrderProblems(files) {
           return;
         case "CallExpression": case "NewExpression": {
           const later = LATER.has(calledName(node.callee));
+          const soon = SOON.has(calledName(node.callee));
           if (isFunction(node.callee)) runFunction(node.callee, locals);
           else {
             walk(node.callee, locals);
             if (node.callee.type === "Identifier") follow(node.callee.name, locals);
           }
           node.arguments.forEach(arg => {
-            if (isFunction(arg)) { if (!later) runFunction(arg, locals); return; }
-            walk(arg, locals);
-            if (!later && arg.type === "Identifier") follow(arg.name, locals);
+            if (!isFunction(arg)) walk(arg, locals);
+            if (later) return;
+            // What a timer runs is followed afresh: a function already
+            // followed as a timer's must still be followed when called now.
+            const was = [starting, followed];
+            if (soon && !starting) { starting = true; followed = new Set(); }
+            if (isFunction(arg)) runFunction(arg, locals);
+            else if (arg.type === "Identifier") follow(arg.name, locals);
+            starting = was[0]; followed = was[1];
           });
           return;
         }
@@ -271,8 +284,13 @@ export function selfTest() {
     [[["a.js", "let list = load();\nfunction load() { return LABELS.has('x'); }\nconst LABELS = new Set();"]], 1],
     // The same across files.
     [[["a.js", "let list = load();\nfunction load() { return LABELS.has('x'); }"], ["b.js", "const LABELS = new Set();"]], 1],
-    // Called later: a click handler, a timer, a stored function.
-    [[["a.js", "document.addEventListener('click', () => LABELS.has('x'));\nsetTimeout(load, 0);\nconst f = () => LABELS;\nfunction load() { return LABELS; }"], ["b.js", "const LABELS = new Set();"]], 0],
+    // Called later: a click handler, a stored function.
+    [[["a.js", "document.addEventListener('click', () => LABELS.has('x'));\nconst f = () => LABELS;"], ["b.js", "const LABELS = new Set();"]], 0],
+    // A timer can run before the next file loads, but not before its own ends.
+    [[["a.js", "setTimeout(load, 0);\nfunction load() { return LABELS; }"], ["b.js", "const LABELS = new Set();"]], 1],
+    [[["a.js", "setTimeout(() => load(), 0);\nfunction load() { return LABELS; }\nconst LABELS = new Set();"]], 0],
+    // The same function on a timer and called now: the call still counts.
+    [[["a.js", "[1].forEach(() => { setTimeout(load, 0); load(); });\nfunction load() { return LABELS; }\nconst LABELS = new Set();"]], 1],
     // Called now through forEach, and a function from a later file.
     [[["a.js", "[1].forEach(n => later(n));"], ["b.js", "function later() {}"]], 1],
     // A local of the same name is not the global.
