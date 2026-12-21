@@ -1,7 +1,7 @@
 //! "Link…" on the right-click menu in text you are writing. The menu is
 //! WebKitGTK's own, so the spelling suggestions stay; this appends one item
 //! that hands over to the page's link dialog (`window.mailroomLinkFromMenu`
-//! in js/app.js), which works on the word the right-click selected.
+//! in js/helpers.js), which works on the word the right-click selected.
 
 use tauri::{Runtime, WebviewWindow};
 
