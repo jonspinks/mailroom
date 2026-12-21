@@ -139,6 +139,7 @@
     unsubscribe_options: (a) => (window.__unsub || {})[a.messageId] || { oneClick: "", web: "", mailto: "", mailtoSubject: "" },
     unsubscribe: (a) => ((window.__unsub || {})[a.messageId] || {}).web && !((window.__unsub || {})[a.messageId] || {}).oneClick ? { how: "open", url: window.__unsub[a.messageId].web } : { how: "done", url: "" },
     spelling: () => ({ enabled: true, languages: ["en_US"], installed: window.__dicts || ["en_CA", "en_GB", "en_US", "en_AG"] }),
+    set_zoom: () => null,
     set_spelling: (a) => ({ enabled: a.enabled, languages: a.languages, installed: ["en_GB", "en_US"] }),
     conversation_mail: (a) => ({ messages: (window.__thread || []).filter(m => m.thread === a.conversationId), nextLink: "" }),
     sync_contacts: () => [{ id: "c1", name: "Ada Lovelace", email: "ada@example.org", phone: "", title: "", company: "" }],

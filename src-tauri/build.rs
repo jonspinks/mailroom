@@ -83,6 +83,7 @@ fn main() {
             "unsubscribe_options",
             "unsubscribe",
             "set_spelling",
+            "set_zoom",
             "message_files",
             "open_attachment",
             "open_mail_file",

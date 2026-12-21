@@ -30,7 +30,7 @@ use auth::AccountStatus;
 use graph::{LiveCalendar, LiveContact, LiveEvent, LiveFile, LiveFolder, LiveMessage, MailSearchPage};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -976,6 +976,25 @@ async fn check_spelling(text: String, ignore: Option<Vec<String>>) -> Result<Vec
 #[tauri::command]
 fn spelling() -> spell::Spelling {
     spell::status()
+}
+
+/// How large everything is drawn, in percent. One figure for every window.
+static ZOOM: AtomicU32 = AtomicU32::new(100);
+
+fn zoom_factor(percent: u32) -> f64 {
+    f64::from(percent.clamp(80, 200)) / 100.0
+}
+
+/// Draw a newly built window at the size the others are.
+fn apply_zoom(window: &tauri::WebviewWindow) {
+    let _ = window.set_zoom(zoom_factor(ZOOM.load(Ordering::Relaxed)));
+}
+
+/// The page keeps the choice and sends it as Mailroom starts.
+#[tauri::command(async)]
+fn set_zoom(app: tauri::AppHandle, percent: u32) {
+    ZOOM.store(percent, Ordering::Relaxed);
+    app.webview_windows().values().for_each(apply_zoom);
 }
 
 #[tauri::command]
@@ -2402,6 +2421,7 @@ async fn pop_compose(app: tauri::AppHandle, query: String) -> Result<(), String>
         }
     }
     let window = builder.build().map_err(|err| err.to_string())?;
+    apply_zoom(&window);
     spell::apply(&window);
     linkmenu::attach(&window);
     Ok(())
@@ -2428,6 +2448,7 @@ async fn pop_assist(app: tauri::AppHandle, query: String) -> Result<(), String> 
         .inner_size(420.0, 720.0)
         .build()
         .map_err(|err| err.to_string())?;
+    apply_zoom(&window);
     spell::apply(&window);
     Ok(())
 }
@@ -2462,6 +2483,7 @@ async fn pop_message(app: tauri::AppHandle, query: String, title: Option<String>
         }
     }
     let window = builder.build().map_err(|err| err.to_string())?;
+    apply_zoom(&window);
     linkmenu::attach(&window);
     Ok(())
 }
@@ -3005,6 +3027,7 @@ pub fn run() {
             unsubscribe_options,
             unsubscribe,
             set_spelling,
+            set_zoom,
             search_mail,
             search_cached,
             fetch_sizes,
@@ -3475,6 +3498,18 @@ mod tests {
         });
         let response = joined.expect("background http panicked");
         assert!(response.is_err());
+    }
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::zoom_factor;
+
+    #[test]
+    fn zoom_stays_between_80_and_200_percent() {
+        assert_eq!(zoom_factor(125), 1.25);
+        assert_eq!(zoom_factor(0), 0.8);
+        assert_eq!(zoom_factor(u32::MAX), 2.0);
     }
 }
 

@@ -783,6 +783,12 @@
           "markdownDescription": "Enables the set_spelling command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_zoom command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-zoom",
+          "markdownDescription": "Enables the set_zoom command without any pre-configured scope."
+        },
+        {
           "description": "Enables the sign_in command without any pre-configured scope.",
           "type": "string",
           "const": "allow-sign-in",
@@ -1483,6 +1489,12 @@
           "type": "string",
           "const": "deny-set-spelling",
           "markdownDescription": "Denies the set_spelling command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_zoom command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-zoom",
+          "markdownDescription": "Denies the set_zoom command without any pre-configured scope."
         },
         {
           "description": "Denies the sign_in command without any pre-configured scope.",

@@ -36,6 +36,7 @@
     "allow-unsubscribe-options",
     "allow-unsubscribe",
     "allow-set-spelling",
+    "allow-set-zoom",
     "allow-message-files",
     "allow-open-attachment",
     "allow-open-mail-file",
