@@ -88,7 +88,7 @@ compares them with this list, and opens an issue for anything new.
 | Rules | **M** create from a message, turn off, delete; select several to turn on or off or delete at once; find a rule by name, sender or words |
 | Forwarding warning | **M** a banner while a rule that is on forwards mail elsewhere; Review rule or Dismiss |
 | Automatic replies | **M** |
-| Favourites | ✅ Flagged (across every folder and account in view) and Snoozed (with when each comes back) lead while they hold mail; then any folder, category or search folder you pin |
+| Favourites | ✅ Flagged (across every folder and account in view) and Snoozed (with when each comes back) lead while they hold mail; then any folder, category or search folder you pin. With the folders hidden they stay in the slim column as icons with counts |
 | Drag a message onto a category | **M** onto a category in Favorites |
 | Suggested folders in Move to | ✅ a "Suggested" group of the folders you move to most |
 | Search | ✅ mail, people and calendar in one box; dates in plain words; top results first; in Calendar the box lists events by title, place, people or notes, with the match marked, then more from the server (a year back, two ahead; on a personal Microsoft account the server searches titles only), arrow keys move through them, and the last line searches mail |
