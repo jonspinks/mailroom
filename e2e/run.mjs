@@ -711,7 +711,9 @@ test("arrow keys move through the calendar grid; Enter opens a new event there (
   same(slot, ["2026-10-19", 570], "Enter on an empty slot opens a new event at that time");
 });
 
-test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true, tz: true }, async ({ p, calls, clear, toast, rightClick, menu }) => {
+// The sample meeting's reminder comes 5 seconds after the page loads and would
+// cover the message this reads.
+test("calendar: Duplicate, and copy, cut and paste events (#201)", { fake: true, setup: () => { window.__noReminder = true; }, tz: true }, async ({ p, calls, clear, toast, rightClick, menu }) => {
   await p.evaluate(() => { setView("calendar"); calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(1200);
   const chip = t => p.evaluateHandle(t => [...document.querySelectorAll("#cal [data-event]")].find(b => b.querySelector("strong") && b.querySelector("strong").textContent === t), t);
   const rightOn = async t => {
@@ -2621,7 +2623,9 @@ test("sanitised mail is reused, and settings read on paint stay current (#77)", 
 
 // ---------------------------------------------------------------- calendar
 
-test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, tz: true }, async ({ p, calls, clear, toast }) => {
+// The sample meeting's reminder comes 5 seconds after the page loads and would
+// cover the message this reads.
+test("calendar: Save closes the form at once and the server is asked in the background", { fake: true, setup: () => { window.__noReminder = true; }, tz: true }, async ({ p, calls, clear, toast }) => {
   await p.evaluate(() => setView("calendar")); await wait(1000);
   await clear();
   await p.evaluate(() => { window.__delays = { save_event: 1500 }; openEventForm({ day: dayFromDate(todayDate()) + 2, start: 600, end: 660 }); }); await wait(200);
@@ -5240,6 +5244,25 @@ test("Mark as read when I move to another message, or never", { fake: true, setu
   same([await unread("m2"), await unread("m3")], [true, true], "never: opening and leaving marks nothing");
   await p.keyboard.down("Control"); await p.keyboard.press("q"); await p.keyboard.up("Control"); await wait(300);
   same(await unread("m2"), false, "Ctrl+Q still marks it read");
+});
+
+test("opening a message in its own window marks it read, whatever the setting (#236)", { fake: true, setup: () => { localStorage.setItem("mailroom-mark-read", "never"); } }, async ({ p, calls, clear, rightClick }) => {
+  const unread = id => p.evaluate(id => messages.find(m => m.id === id).unread, id);
+  const read = async () => (await calls("apply_mail")).filter(a => a.kind === "read").flatMap(a => a.messageIds);
+  await p.click('.row[data-id="m3"]'); await wait(700);
+  same(await unread("m3"), true, "Never: reading it in the pane leaves it unread");
+  await p.click('.row[data-id="m3"]', { count: 2 }); await wait(500);
+  same([await unread("m3"), await read()], [false, ["m3"]], "its own window marks it read, here and on the server");
+  await clear();
+  await p.evaluate(() => { markReadWhen = "delay"; });
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="open-window"]'); await wait(500);
+  same([await unread("m1"), await read()], [false, ["m1"]], "at once, not after 5 seconds");
+  await clear();
+  // No window, so nothing was read.
+  await p.evaluate(() => { markReadWhen = "never"; const real = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = (cmd, ...rest) => cmd === "pop_message" ? Promise.reject(new Error("no window")) : real(cmd, ...rest); });
+  await p.click('.row[data-id="m2"]', { count: 2 }); await wait(500);
+  same([await unread("m2"), await read()], [true, []], "left unread when the window could not open");
 });
 
 test("Sort the list: size with its bands and value, from, due date, kept per folder (#121)", { fake: true, setup: () => {
