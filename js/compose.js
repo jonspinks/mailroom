@@ -917,16 +917,282 @@ function cleanPastedHtml(html) {
   return out.innerHTML || null;
 }
 
-function pasteIntoCompose(e) {
-  const data = e.clipboardData;
-  if (!data) return;
-  if ([...(data.items || [])].some(entry => entry.kind === "file")) return;
-  const html = data.getData("text/html");
-  if (!html) return;
-  const clean = cleanPastedHtml(html);
-  if (!clean) return;
-  e.preventDefault();
-  document.execCommand("insertHTML", false, clean);
+// How pasted text comes in, as in Outlook (#226): Settings > Mail has the
+// usual way, and the button that follows a paste changes that one.
+const PASTE_WAYS = { merge: "Merge formatting", source: "Keep source formatting", text: "Keep text only" };
+function savedPasteWay() {
+  try { const v = localStorage.getItem("mailroom-paste"); return Object.hasOwn(PASTE_WAYS, v) ? v : "merge"; } catch (e) { return "merge"; }
+}
+let pasteWay = savedPasteWay();
+
+// Plain text as the message's own paragraphs, one per line.
+function plainHtml(text) {
+  const line = value => esc(value).replace(/\t/g, "    ").replace(/^ | (?= )/g, "\u00a0");
+  const lines = String(text || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
+  return lines.length === 1 ? line(lines[0]) : lines.map(value => `<p>${line(value) || "<br>"}</p>`).join("");
+}
+
+// The words of copied HTML, for a clipboard that has no plain text beside it.
+function htmlText(html) {
+  const doc = new DOMParser().parseFromString(sanitizeMailHtml(html, false), "text/html");
+  doc.querySelectorAll("br").forEach(el => el.replaceWith("\n"));
+  doc.querySelectorAll("td, th").forEach(el => { if (el.nextElementSibling) el.append("\t"); });
+  doc.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote").forEach(el => el.append("\n"));
+  return doc.body.textContent.replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// Markdown, as chat tools, assistants and notes apps copy it. Two list lines,
+// a heading with space under it, or one pair of ** or [text](address) is
+// enough to tell; "# note" right above a line of code is not a heading.
+const MD_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\S.*)$/;
+const MD_HEADING = /^ {0,3}(#{1,6})\s+(\S.*)$/;
+const MD_FENCE = /^\s*(```|~~~)/;
+const MD_RULE = /^ {0,3}([-*_])( *\1){2,}\s*$/;
+const MD_LIMIT = 100000;
+
+function looksLikeMarkdown(text) {
+  const value = String(text || "");
+  if (value.length > MD_LIMIT) return false;
+  if (/(^|[^\w*])\*\*[^\s*]([^*\n]*[^\s*])?\*\*(?![\w*])/m.test(value)) return true;
+  if (/\[[^\]\[\n]+\]\((https?:|mailto:)[^\s()]+\)/i.test(value)) return true;
+  const lines = value.split(/\r?\n/);
+  if (lines.filter(line => MD_FENCE.test(line)).length > 1) return true;
+  if (lines.some((line, i) => MD_HEADING.test(line) && lines[i + 1] !== undefined && !lines[i + 1].trim())) return true;
+  return lines.filter(line => MD_ITEM.test(line) && !MD_RULE.test(line)).length > 1;
+}
+
+const MD_CODE = "font-family: Consolas, 'Courier New', monospace";
+const MD_HEADS = ["18pt", "16pt", "14pt"];
+
+// Bold, italic, strikethrough, code and links within a line.
+function markdownInline(text) {
+  const parts = [
+    [/^\\([\\`*_{}[\]()#+\-.!~>|])/, m => esc(m[1])],
+    [/^`([^`]+)`/, m => `<span style="${MD_CODE}">${esc(m[1])}</span>`],
+    [/^!?\[([^\]\[]+)\]\(<?((?:https?:|mailto:|tel:)[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+"[^"]*")?\)/i, m => `<a href="${esc(m[2])}">${markdownInline(m[1])}</a>`],
+    [/^<((?:https?:|mailto:)[^\s<>]+)>/i, m => `<a href="${esc(m[1])}">${esc(m[1])}</a>`],
+    [/^\*\*(?!\s)((?:[^*]|\*(?!\*))+)\*\*/, m => `<b>${markdownInline(m[1])}</b>`],
+    [/^__(?!\s)((?:[^_]|_(?!_))+)__(?!\w)/, m => `<b>${markdownInline(m[1])}</b>`],
+    [/^~~(?!\s)([^~]+)~~/, m => `<s>${markdownInline(m[1])}</s>`],
+    [/^\*(?![\s*])([^*]+)\*(?![\w*])/, m => `<i>${markdownInline(m[1])}</i>`],
+    [/^_(?![\s_])([^_]+)_(?!\w)/, m => `<i>${markdownInline(m[1])}</i>`]
+  ];
+  let out = "", rest = String(text || ""), before = "";
+  while (rest) {
+    let hit = null;
+    if (/^[\\`!\[<*_~]/.test(rest)) {
+      for (const [pattern, write] of parts) {
+        const m = pattern.exec(rest);
+        // snake_case and 2*3*4 are not emphasis.
+        if (!m || (/^[*_]/.test(rest) && /\w$/.test(before)) || (/^[*_~]/.test(rest) && /\s[*_~]+$/.test(m[0]))) continue;
+        hit = { length: m[0].length, html: write(m) };
+        break;
+      }
+    }
+    const step = hit ? hit.length : Math.max(1, rest.slice(1).search(/[\\`!\[<*_~]/) + 1 || rest.length);
+    out += hit ? hit.html : esc(rest.slice(0, step));
+    before = rest.slice(0, step);
+    rest = rest.slice(step);
+  }
+  return out;
+}
+
+function markdownHtml(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").trim().split("\n");
+  const out = [];
+  const blank = "<p><br></p>";
+  // A list has space around it already.
+  const room = () => { if (out.length && out[out.length - 1] !== blank && !/^<[ou]l/.test(out[out.length - 1])) out.push(blank); };
+  // One list, from line `at`; deeper items are a list inside the item above.
+  const list = (at) => {
+    const first = MD_ITEM.exec(lines[at]);
+    const depth = first[1].length, ordered = /\d/.test(first[2]);
+    const from = ordered ? parseInt(first[2], 10) : 1;
+    const items = [];
+    while (at < lines.length) {
+      const next = lines[at].trim() ? at : at + 1;
+      const m = MD_RULE.test(lines[next] || "") ? null : MD_ITEM.exec(lines[next] || "");
+      if (m) {
+        const over = m[1].length - depth;
+        if (over < 0) break;
+        if (over > 1 && items.length) {
+          const inner = list(next);
+          items[items.length - 1] += inner.html;
+          at = inner.at;
+          continue;
+        }
+        if (/\d/.test(m[2]) !== ordered) break;
+        const box = /^\[([ xX])\]\s+(.*)$/.exec(m[3]);
+        items.push(box ? (box[1] === " " ? "\u2610 " : "\u2611 ") + markdownInline(box[2]) : markdownInline(m[3]));
+        at = next + 1;
+      } else if (next === at && /^\s{2,}\S/.test(lines[at]) && !MD_FENCE.test(lines[at])) {
+        items[items.length - 1] += "<br>" + markdownInline(lines[at].trim());
+        at += 1;
+      } else break;
+    }
+    const tag = ordered ? "ol" : "ul";
+    return { at, html: `<${tag}${from > 1 ? ` start="${from}"` : ""}>${items.map(item => `<li>${item}</li>`).join("")}</${tag}>` };
+  };
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const head = MD_HEADING.exec(line);
+    if (!line.trim()) { room(); i += 1; continue; }
+    if (MD_FENCE.test(line)) {
+      const mark = line.trim().slice(0, 3), code = [];
+      for (i += 1; i < lines.length && !lines[i].trim().startsWith(mark); i += 1) code.push(lines[i]);
+      i += 1;
+      out.push(...code.map(row => `<p style="${MD_CODE}">${plainHtml(row) || "<br>"}</p>`));
+      continue;
+    }
+    if (MD_RULE.test(line)) { out.push("<hr>"); i += 1; continue; }
+    if (head) {
+      const size = MD_HEADS[head[1].length - 1];
+      const words = `<b>${markdownInline(head[2].replace(/\s+#+\s*$/, ""))}</b>`;
+      out.push(`<p>${size ? `<span style="font-size: ${size}">${words}</span>` : words}</p>`);
+      i += 1;
+      continue;
+    }
+    if (MD_ITEM.test(line)) {
+      const made = list(i);
+      if (out[out.length - 1] === blank) out.pop();
+      out.push(made.html);
+      i = made.at;
+      continue;
+    }
+    const quote = /^ {0,3}>\s?(.*)$/.exec(line);
+    out.push(quote ? `<p style="margin: 0 0 0 24px">${markdownInline(quote[1]) || "<br>"}</p>` : `<p>${markdownInline(line.trim())}</p>`);
+    i += 1;
+  }
+  return sanitizeMailHtml(out.join(""), false);
+}
+
+// What a paste can become. No entry for a way that this clipboard can't give;
+// "native" is left to the web view, the only one with the pictures.
+function pasteChoices(html, text) {
+  if (!html) return looksLikeMarkdown(text) ? { merge: markdownHtml(text), text: plainHtml(text) } : {};
+  const ways = { source: /<img\b/i.test(html) ? "native" : sanitizeMailHtml(html, false), text: plainHtml(text || htmlText(html)) };
+  const merged = cleanPastedHtml(html);
+  if (merged) ways.merge = merged;
+  if (!ways.text) delete ways.text;
+  return ways;
+}
+
+function bindPaste(form, body) {
+  let plainKey = false;
+  let last = null;
+  const chip = document.createElement("div");
+  chip.className = "paste-float";
+  chip.hidden = true;
+  form.appendChild(chip);
+  const hide = () => { chip.hidden = true; last = null; };
+  const open = (yes) => {
+    const button = chip.querySelector("[data-paste-open]"), menu = chip.querySelector("[role=menu]");
+    if (!menu) return;
+    menu.hidden = !yes;
+    button.setAttribute("aria-expanded", String(yes));
+    if (yes) (menu.querySelector("[aria-checked=true]") || menu.querySelector("button")).focus();
+  };
+  const show = () => {
+    const names = last.markdown ? { merge: "Turn Markdown into formatting", text: PASTE_WAYS.text } : PASTE_WAYS;
+    chip.innerHTML = `<button type="button" class="paste-open" data-paste-open aria-haspopup="menu" aria-expanded="false" title="Paste options (Ctrl)" aria-label="Paste options"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3H4a1 1 0 00-1 1v9a1 1 0 001 1h8a1 1 0 001-1V4a1 1 0 00-1-1h-1.5M5.5 2h5v2.5h-5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span aria-hidden="true">▾</span></button>
+      <div class="paste-menu" role="menu" aria-label="Paste options" hidden>${Object.keys(names).filter(way => last.ways[way]).map(way => `<button type="button" role="menuitemradio" data-paste-way="${way}" aria-checked="${way === last.way}">${names[way]}</button>`).join("")}</div>`;
+    chip.hidden = false;
+    const sel = window.getSelection();
+    const box = form.getBoundingClientRect();
+    let at = null;
+    if (sel && sel.rangeCount && body.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      at = [...range.getClientRects()].pop();
+      if (!at) {
+        const node = range.startContainer.nodeType === 1 ? range.startContainer.childNodes[Math.max(0, range.startOffset - 1)] || range.startContainer : range.startContainer.parentElement;
+        at = node.nodeType === 1 ? node.getBoundingClientRect() : range.startContainer.getBoundingClientRect();
+      }
+    }
+    if (!at) at = body.getBoundingClientRect();
+    const seen = body.closest(".compose-canvas").getBoundingClientRect();
+    const low = Math.min(seen.bottom, window.innerHeight, box.bottom) - chip.offsetHeight - 4;
+    chip.style.left = Math.max(0, Math.min(at.right, box.right - 230) - box.left) + "px";
+    chip.style.top = Math.max(0, Math.min(at.bottom + 4, low) - box.top) + "px";
+    chip.classList.toggle("up", window.innerHeight - at.bottom < 150);
+  };
+  const insert = (html) => {
+    last = null;
+    document.execCommand("insertHTML", false, html);
+  };
+  body.addEventListener("keydown", (e) => {
+    plainKey = e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v";
+    if (e.key === "Control" && !e.repeat && !chip.hidden) { loneCtrl = true; return; }
+    loneCtrl = false;
+    if (!["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
+      if (e.key === "Escape" && !chip.hidden) { e.preventDefault(); e.stopPropagation(); }
+      hide();
+    }
+  });
+  // As in Word: Ctrl on its own opens the options of the paste just made. The
+  // Ctrl still down from Ctrl+V was pressed before them, so it doesn't count.
+  let loneCtrl = false;
+  body.addEventListener("keyup", (e) => {
+    if (e.key === "Control" && loneCtrl && !chip.hidden) open(true);
+    loneCtrl = false;
+  });
+  body.addEventListener("input", () => { if (last && last.settled) hide(); });
+  body.addEventListener("mousedown", hide);
+  document.addEventListener("scroll", (e) => { if (!chip.hidden && e.target.contains && e.target.contains(body)) hide(); }, true);
+  body.addEventListener("paste", (e) => {
+    const data = e.clipboardData;
+    const plain = plainKey;
+    plainKey = false;
+    hide();
+    if (!data || e.defaultPrevented || [...(data.items || [])].some(entry => entry.kind === "file")) return;
+    const html = data.getData("text/html"), text = data.getData("text/plain");
+    if (plain && !html) return;
+    const ways = pasteChoices(html, text);
+    let way = plain ? "text" : pasteWay;
+    // Markdown is formatting to keep, whichever way that is.
+    if (!html && way === "source") way = "merge";
+    if (!ways[way]) way = ways.source ? "source" : "";
+    if (!way) return;
+    if (ways[way] !== "native") {
+      e.preventDefault();
+      insert(ways[way]);
+    }
+    if (plain) return;
+    const now = { ways, way, markdown: !html, settled: false };
+    last = now;
+    // Once the web view has put its own paste in, and it is drawn.
+    setTimeout(() => {
+      if (last !== now || !form.isConnected || Object.keys(ways).length < 2) return;
+      show();
+      now.settled = true;
+    }, 0);
+  });
+  chip.addEventListener("mousedown", (e) => e.preventDefault());
+  chip.addEventListener("keydown", (e) => {
+    const items = [...chip.querySelectorAll("[data-paste-way]")];
+    const at = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    else if (e.key === "Escape" || e.key === "Tab") { hide(); body.focus(); }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  chip.addEventListener("click", (e) => {
+    if (e.target.closest("[data-paste-open]")) { open(chip.querySelector("[role=menu]").hidden); return; }
+    const pick = e.target.closest("[data-paste-way]");
+    if (!pick || !last) return;
+    const now = last, way = pick.dataset.pasteWay;
+    body.focus();
+    if (way === now.way) { hide(); return; }
+    last = null;
+    document.execCommand("undo");
+    insert(now.ways[way]);
+    // The web view's own paste can't be made again, so there is no way back
+    // to it but Undo.
+    if (now.ways[now.way] === "native") { hide(); return; }
+    last = { ...now, way, settled: false };
+    show();
+    last.settled = true;
+  });
 }
 
 function tidyLists(write) {
@@ -2358,7 +2624,7 @@ function bindCompose(root, ctx) {
   });
   bindColourButtons(form, body, () => { if (ctx.draft) ctx.draft.bodyHtml = body.innerHTML; });
   markDarkInks(body);
-  body.addEventListener("paste", pasteIntoCompose);
+  bindPaste(form, body);
   // The caret or selection in the message, kept for the font pickers: a
   // <select> takes focus while its list is open.
   let formatRange = null;

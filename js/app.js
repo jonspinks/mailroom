@@ -7553,7 +7553,7 @@ const SHORTCUTS = [
   ["Ctrl+N", "New message, or new event in Calendar"],
   ["Ctrl+R", "Reply"], ["Ctrl+Shift+R", "Reply all"], ["Ctrl+Shift+F", "Forward"],
   ["Ctrl+P", "Print the message"],
-  ["Ctrl+Enter", "Send, while writing"], ["Ctrl+Shift+> / Ctrl+Shift+<", "Larger or smaller text, while writing"],
+  ["Ctrl+Enter", "Send, while writing"], ["Ctrl+Shift+> / Ctrl+Shift+<", "Larger or smaller text, while writing"], ["Ctrl+Shift+V", "Paste as text only, while writing"],
   ["Delete", "Delete"], ["E", "Archive"], ["V", "Move to a folder"], ["Ctrl+Y", "Go to a folder"], ["Ctrl+K", "Search or run a command"],
   ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
@@ -15670,6 +15670,13 @@ function renderMailSettings(body) {
       <label class="check-row"><input type="checkbox" id="focused-on"${focusedInbox ? " checked" : ""}> Sort my Inbox into Focused and Other</label>
       <p class="field-hint">Microsoft sorts it, as in Outlook; for a Google account, Other is Gmail's Promotions, Social, Updates and Forums tabs. New-mail alerts are for Focused only.</p>
     </section>
+    <section class="notify-setting">
+      <h2>Pasting</h2>
+      <label class="field">Paste into a message
+        <select id="paste-way">${Object.entries(PASTE_WAYS).map(([key, name]) => `<option value="${key}"${key === pasteWay ? " selected" : ""}>${name}</option>`).join("")}</select>
+        <span class="field-hint">Merge keeps bold, links and lists and uses the message's own font. Markdown turns into formatting, unless you keep text only. The button that appears after a paste changes that one, and Ctrl+Shift+V always pastes text only.</span>
+      </label>
+    </section>
     <section class="notify-setting" id="spelling-setting">
       <h2>Spelling</h2>
       <label class="check-row"><input type="checkbox" id="spell-on"${spellingPref().enabled ? " checked" : ""}> Check spelling as I type</label>
@@ -15735,6 +15742,11 @@ function renderMailSettings(body) {
     markReadWhen = MARK_READ_CHOICES.includes(markReadSelect.value) ? markReadSelect.value : "open";
     if (pendingRead) { clearTimeout(pendingRead.timer); pendingRead = null; }
     try { localStorage.setItem("mailroom-mark-read", markReadWhen); } catch (e) {}
+  };
+  const pasteSelect = body.querySelector("#paste-way");
+  pasteSelect.onchange = () => {
+    pasteWay = PASTE_WAYS[pasteSelect.value] ? pasteSelect.value : "merge";
+    try { localStorage.setItem("mailroom-paste", pasteWay); } catch (e) {}
   };
   const tidyBox = body.querySelector("#tidy-invites");
   tidyBox.onchange = () => {
@@ -17410,12 +17422,13 @@ window.addEventListener("storage", (e) => {
   }
   if (e.key === "mailroom-assist-insert") onAssistInsert(e.newValue);
   if (e.key === "mailroom-zoom") paintZoomChoice();
+  if (e.key === "mailroom-paste") pasteWay = savedPasteWay();
 });
 const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.14";
+const APP_VERSION = "2.3.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
