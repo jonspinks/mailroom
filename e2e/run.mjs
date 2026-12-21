@@ -5325,12 +5325,65 @@ test("Settings > Mail: preview text none, 1 line or 2 lines, kept (#122)", { fak
   same(await lines(), 0, "none hides it");
 });
 
+test("zoom: Ctrl+=, Ctrl+- and Ctrl+0 size the whole app, and the choice is kept (#236)", { fake: true }, async ({ p, calls, clear, toast }) => {
+  const press = async (key, ...held) => {
+    for (const k of ["Control", ...held]) await p.keyboard.down(k);
+    await p.keyboard.press(key);
+    for (const k of ["Control", ...held]) await p.keyboard.up(k);
+    await wait(60);
+  };
+  const sent = async () => (await calls("set_zoom")).map(a => a.percent);
+  const kept = () => p.evaluate(() => localStorage.getItem("mailroom-zoom"));
+  same(await sent(), [], "nothing to set at 100%");
+  await press("="); await press("=");
+  same(await sent(), [110, 125], "two steps up");
+  same(await kept(), "125", "kept for next time");
+  expect((await toast()).startsWith("Zoom 125%"), "says the size", await toast());
+  await p.click("#toast .toast-action"); await wait(60);
+  same(await kept(), "100", "Reset in the message goes back");
+  await clear();
+  await press("-"); await press("-"); await press("-");
+  same(await sent(), [90, 80, 80], "stops at the smallest");
+  await press("0");
+  same(await kept(), "100", "Ctrl+0 goes back to 100%");
+
+  // While writing, with a dialog over the page, and with Ctrl+Shift.
+  await p.evaluate(() => openCompose()); await wait(300);
+  await p.focus("#compose-body");
+  await clear();
+  await press("=");
+  same(await sent(), [110], "works while writing");
+  same(await p.$eval("#compose-body", b => /=/.test(b.textContent)), false, "and types nothing");
+  await press("_", "Shift");
+  same(await sent(), [110], "Ctrl+Shift+- is not zoom");
+  await press("+", "Shift");
+  same(await sent(), [110, 125], "Ctrl and + is");
+  await p.keyboard.press("="); await wait(60);
+  same(await sent(), [110, 125], "= alone is only typed");
+});
+
+test("zoom: set as Mailroom starts, and offered in Settings and the command bar (#236)", { fake: true, setup: () => { localStorage.setItem("mailroom-zoom", "150"); } }, async ({ p, calls, clear }) => {
+  same((await calls("set_zoom")).map(a => a.percent), [150], "the kept size is set at the start");
+  await clear();
+  await p.evaluate(() => { setView("settings"); showSettings("appearance"); }); await wait(200);
+  same(await p.$eval("#app-zoom", e => e.value), "150", "Settings shows it");
+  await p.select("#app-zoom", "200"); await wait(60);
+  same((await calls("set_zoom")).map(a => a.percent), [200], "and sets it");
+  await p.evaluate(() => commandChoices().find(c => c.label === "Zoom out").run()); await wait(60);
+  same(await p.$eval("#app-zoom", e => e.value), "175", "a change from elsewhere shows on the page");
+});
+
+test("zoom: in a browser, its own zoom keys are left alone (#236)", {}, async ({ p }) => {
+  same(await p.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "=", ctrlKey: true, bubbles: true, cancelable: true }))), true, "the browser gets the key");
+  same(await p.evaluate(() => { setView("settings"); showSettings("appearance"); return !!document.getElementById("app-zoom"); }), false, "and Settings has no Zoom");
+});
+
 test("Settings > Appearance holds the theme, density, preview, folder list and reading size; the title bar keeps only the assistant", { fake: true }, async ({ p }) => {
   same(await p.$("#theme-btn"), null, "no theme button in the title bar");
   same(await p.$$eval(".top-actions > *", els => els.map(e => e.id)), ["assist-top"], "the title bar's right side holds only the assistant button");
   await p.click("#rail-settings"); await wait(200);
   await p.click("#settings-appearance"); await wait(200);
-  same(await p.$$eval("#settings select", els => els.map(e => e.id)), ["theme-choice", "folder-list", "list-density", "list-preview", "read-size"], "every appearance choice on one page");
+  same(await p.$$eval("#settings select", els => els.map(e => e.id)), ["theme-choice", "app-zoom", "folder-list", "list-density", "list-preview", "read-size"], "every appearance choice on one page");
   await p.select("#theme-choice", "light"); await wait(100);
   same(await p.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("mailroom-theme")]), ["light", "light"], "the theme changes and is kept");
   await p.select("#list-density", "compact"); await wait(100);

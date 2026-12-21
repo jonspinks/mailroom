@@ -7495,6 +7495,7 @@ const SHORTCUTS = [
   ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
   ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last move"],
+  ["Ctrl+= / Ctrl+-", "Make everything larger or smaller"], ["Ctrl+0", "Back to normal size"],
   ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"],
   ["Arrows, Page Up/Down", "Move around the calendar grid; Enter opens or creates"],
   ["Ctrl+C / Ctrl+X, Ctrl+V", "Copy or cut a calendar event, paste it at the grid's place"]
@@ -10382,6 +10383,11 @@ function commandChoices() {
   add("Theme: dark", "", () => setTheme("dark"), "appearance look colour color night");
   add("Theme: follow the system", "", () => setTheme("system"), "appearance look auto");
   if (omarchyLook) add("Theme: Omarchy", "", () => setTheme("omarchy"), "appearance look");
+  if (canZoom) {
+    add("Zoom in", "Ctrl+=", () => stepZoom(1), "appearance larger bigger text size");
+    add("Zoom out", "Ctrl+-", () => stepZoom(-1), "appearance smaller text size");
+    add("Reset zoom", "Ctrl+0", () => setZoom(100), "appearance normal text size 100%");
+  }
   LIST_DENSITIES.forEach(kind => add("Message list: " + kind, "", () => {
     listDensity = kind;
     document.body.dataset.listDensity = kind;
@@ -15123,6 +15129,56 @@ function fitWideMail(root) {
 // Compact is two lines a message, with a paperclip for attachments.
 const LIST_DENSITIES = ["compact", "comfortable", "roomy"];
 let listDensity = (() => { try { const saved = localStorage.getItem("mailroom-list-density"); return LIST_DENSITIES.includes(saved) ? saved : "comfortable"; } catch (e) { return "comfortable"; } })();
+
+// ---- Zoom: the whole app larger or smaller, every window alike (#236) ----
+// The app applies it (set_zoom in lib.rs), to windows opened later as well.
+// Mailroom in a browser leaves zoom, and its keys, to the browser.
+const ZOOMS = [80, 90, 100, 110, 125, 150, 175, 200];
+const canZoom = !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+
+// Read each time: another window may have changed it.
+function savedZoom() {
+  try {
+    const saved = Number(localStorage.getItem("mailroom-zoom"));
+    return ZOOMS.includes(saved) ? saved : 100;
+  } catch (e) { return 100; }
+}
+
+function setZoom(percent) {
+  try { localStorage.setItem("mailroom-zoom", String(percent)); } catch (e) {}
+  tauriInvoke("set_zoom", { percent }).catch(() => {});
+  paintZoomChoice();
+  toast("Zoom " + percent + "%", percent === 100 ? null : { label: "Reset", run: () => setZoom(100) });
+}
+
+function stepZoom(dir) {
+  const at = ZOOMS.indexOf(savedZoom()) + dir;
+  setZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, at))]);
+}
+
+function paintZoomChoice() {
+  const select = document.getElementById("app-zoom");
+  if (select) select.value = String(savedZoom());
+}
+
+if (canZoom) {
+  // The main window sets it for the whole app as Mailroom starts.
+  if (!sideWindow && savedZoom() !== 100) tauriInvoke("set_zoom", { percent: savedZoom() }).catch(() => {});
+  // Ahead of every other key handler, so it works while writing, in a dialog
+  // and in the attachment viewer.
+  document.addEventListener("keydown", (ev) => {
+    if (!ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    // "+" needs Shift on some keyboards. "0" does on a French one, so that
+    // key counts without it.
+    const dir = ev.key === "+" || (ev.key === "=" && !ev.shiftKey) ? 1
+      : ev.key === "-" ? -1
+      : ev.key === "0" || (ev.code === "Digit0" && !ev.shiftKey) ? 0 : null;
+    if (dir === null) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (dir) stepZoom(dir); else setZoom(100);
+  }, true);
+}
 document.body.dataset.listDensity = listDensity;
 // Preview text under each message: none, one line or two, as Outlook's
 // Settings > Layout has it (#122). Compact has none whatever this says.
@@ -15434,6 +15490,15 @@ function renderAppearanceSettings(body) {
         <span class="field-hint">System follows your desktop's light or dark setting.${omarchyLook ? " Omarchy follows the Omarchy theme, its font and its corners, as the theme changes." : ""} Also in the command bar (Ctrl+K).</span>
       </label>
     </section>
+    ${canZoom ? `<section class="notify-setting">
+      <h2>Zoom</h2>
+      <label class="field">Size of everything
+        <select id="app-zoom">
+          ${ZOOMS.map(z => `<option value="${z}"${z === savedZoom() ? " selected" : ""}>${z}%</option>`).join("")}
+        </select>
+        <span class="field-hint">For every Mailroom window. Ctrl+= and Ctrl+- change it from anywhere, and Ctrl+0 goes back to 100%.</span>
+      </label>
+    </section>` : ""}
     <section class="notify-setting">
       <h2>Folder list</h2>
       <label class="field">Show
@@ -15476,6 +15541,8 @@ function renderAppearanceSettings(body) {
   `;
   const themeSelect = body.querySelector("#theme-choice");
   themeSelect.onchange = () => setTheme(themeSelect.value);
+  const zoomSelect = body.querySelector("#app-zoom");
+  if (zoomSelect) zoomSelect.onchange = () => setZoom(Number(zoomSelect.value));
   const folderListSelect = body.querySelector("#folder-list");
   folderListSelect.onchange = () => {
     folderList = folderListSelect.value === "full" ? "full" : "short";
@@ -17276,12 +17343,13 @@ window.addEventListener("storage", (e) => {
     paintAssistLog();
   }
   if (e.key === "mailroom-assist-insert") onAssistInsert(e.newValue);
+  if (e.key === "mailroom-zoom") paintZoomChoice();
 });
 const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.9";
+const APP_VERSION = "2.2.10";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

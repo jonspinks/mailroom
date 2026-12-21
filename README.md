@@ -48,7 +48,7 @@ expired sign-in now asks you to sign in again instead of showing an error.
 
 **New in 2.0.** A pass over the whole interface. Mail, Calendar and People
 are tabs at the top of the sidebar, and the reading pane gets the old icon
-column's width back. Settings > Appearance holds the theme, density,
+column's width back. Settings > Appearance holds the theme, zoom, density,
 preview lines and folder list. Flagged and Snoozed sit in Favorites and
 reach across every folder and account. Join appears on a meeting ten
 minutes before it starts. Calendar search asks the server too, so an event
