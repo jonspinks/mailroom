@@ -7553,7 +7553,7 @@ const SHORTCUTS = [
   ["Ctrl+N", "New message, or new event in Calendar"],
   ["Ctrl+R", "Reply"], ["Ctrl+Shift+R", "Reply all"], ["Ctrl+Shift+F", "Forward"],
   ["Ctrl+P", "Print the message"],
-  ["Ctrl+Enter", "Send, while writing"],
+  ["Ctrl+Enter", "Send, while writing"], ["Ctrl+Shift+> / Ctrl+Shift+<", "Larger or smaller text, while writing"],
   ["Delete", "Delete"], ["E", "Archive"], ["V", "Move to a folder"], ["Ctrl+Y", "Go to a folder"], ["Ctrl+K", "Search or run a command"],
   ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
@@ -17415,7 +17415,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.12";
+const APP_VERSION = "2.2.13";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
