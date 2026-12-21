@@ -1601,6 +1601,85 @@ test("a pasted picture goes in at Large, and every size can be picked after it",
   }
 });
 
+// Files dragged in from outside, through Chrome's own drag input: real files,
+// real hit testing.
+async function fileDrag(p) {
+  const cdp = await p.createCDPSession();
+  const send = (type, x, y, names) => cdp.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files: names.map(n => path.join(FILES, n)), dragOperationsMask: 1 } });
+  const middle = async sel => { const b = await (await p.$(sel)).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const over = async (at, names) => { const [x, y] = typeof at === "string" ? await middle(at) : at; await send("dragEnter", x, y, names); await send("dragOver", x, y, names); await wait(80); return [x, y]; };
+  return {
+    over,
+    drop: async (at, names) => { const [x, y] = await over(at, names); await send("drop", x, y, names); await wait(400); }
+  };
+}
+const composeState = p => p.evaluate(() => ({
+  files: [...document.querySelectorAll("#compose-files [data-name]")].map(el => el.dataset.name),
+  pictures: document.querySelectorAll("#compose-body img").length,
+  asking: document.querySelectorAll(".pic-choice").length,
+  lit: !!document.querySelector("#compose-form.file-over")
+}));
+
+test("pictures dragged onto a new message ask once, and land where they were dropped", { fake: true }, async ({ p }) => {
+  const conf = JSON.parse(fs.readFileSync(path.join(here, "..", "src-tauri", "tauri.conf.json"), "utf8"));
+  same(conf.app.windows[0].dragDropEnabled, false, "Tauri leaves the drop to the page");
+  await p.click("#compose"); await wait(300);
+  await p.click("#compose-body"); await p.keyboard.type("First line"); await p.keyboard.press("Enter"); await p.keyboard.type("Last line");
+  const drag = await fileDrag(p);
+  // Between "First" and " line".
+  const spot = await p.evaluate(() => {
+    const walk = document.createTreeWalker(document.querySelector("#compose-body"), NodeFilter.SHOW_TEXT);
+    let node; while ((node = walk.nextNode()) && !node.data.startsWith("First"));
+    const r = document.createRange(); r.setStart(node, 5); r.setEnd(node, 5);
+    const b = r.getBoundingClientRect(); return [b.x, b.y + b.height / 2];
+  });
+  await drag.over(spot, ["wide.png", "photo.jpg"]);
+  same((await composeState(p)).lit, true, "the message lights up under the drag");
+  await drag.over("#folder-nav", ["wide.png"]);
+  same((await composeState(p)).lit, false, "and stops when the drag moves off it");
+  await drag.drop(spot, ["wide.png", "photo.jpg"]);
+  same(await composeState(p), { files: [], pictures: 0, asking: 1, lit: false }, "one question for both");
+  expect(/Add 2 pictures/.test(await p.$eval(".pic-choice", el => el.textContent)), "both are in it");
+  await p.click('[data-pic-choice="inline"]'); await wait(1200);
+  same(await p.evaluate(() => {
+    const line = [...document.querySelectorAll("#compose-body p, #compose-body div")].filter(el => !el.querySelector("p, div") && el.querySelector("img"));
+    return line.map(el => [...el.childNodes].map(n => n.nodeName === "IMG" ? n.alt : n.textContent));
+  }), [["First", "wide.png", "photo.jpg", " line"]], "in the middle of the first line, in order");
+  same(await p.evaluate(() => [...document.querySelectorAll("#compose-body img")].map(i => i.dataset.size)), ["medium", "medium"], "at Medium, as from Attach");
+});
+
+test("other files dragged onto a reply attach; dropped beside it, nothing happens", { fake: true }, async ({ p }) => {
+  await p.click('.row[data-id="m3"]'); await wait(300);
+  await p.click("#reply"); await wait(400);
+  expect(await p.$("#compose-form.inline-reply"), "an inline reply");
+  const drag = await fileDrag(p);
+  const url = p.url(), staged = await p.evaluate(() => window.__staged || 0);
+  for (const away of ["#folder-nav", "#list-title"]) {
+    await drag.drop(away, ["quote.txt", "wide.png"]);
+    same(await composeState(p), { files: [], pictures: 0, asking: 0, lit: false }, "nothing from a drop on " + away);
+  }
+  same(p.url(), url, "the page stays");
+  await drag.drop("#compose-body", ["quote.txt", "photo.jpg"]);
+  same(await composeState(p), { files: ["quote.txt"], pictures: 0, asking: 1, lit: false }, "the text file attached, the picture asked about");
+  await p.click('[data-pic-choice="attach"]'); await wait(500);
+  same((await composeState(p)).files, ["quote.txt", "photo.jpg"], "attached");
+  same(await p.evaluate(() => window.__staged || 0), staged + 2, "both reached the app");
+  // Off the text itself, a picture goes at the end of the message.
+  await p.click("#compose-body"); await p.keyboard.type("Hello there");
+  await drag.drop("#compose-form .compose-bar .compose-spacer", ["wide.png"]);
+  await p.click('[data-pic-choice="inline"]'); await wait(800);
+  same(await p.evaluate(() => { const img = document.querySelector("#compose-body img"); return [img.closest(".body-sig") === null, img.previousSibling && img.previousSibling.textContent]; }), [true, "Hello there"], "after the last words, not in the signature");
+});
+
+test("files dropped on the pop-out compose window attach there", { fake: true }, async ({ p }) => {
+  await p.goto(p.url().split("?")[0] + "?compose=new", { waitUntil: "load" }); await wait(1200);
+  const drag = await fileDrag(p);
+  await drag.drop("#compose-body", ["sample.pdf"]);
+  same((await composeState(p)).files, ["sample.pdf"], "attached");
+  await drag.drop("#compose-subject", ["wide.png"]);
+  same((await composeState(p)).asking, 1, "a picture asks");
+});
+
 test("a picture already in the message can go back up after Small", { fake: true }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   const png = fs.readFileSync(path.join(FILES, "wide.png")).toString("base64");

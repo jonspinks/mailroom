@@ -55,7 +55,8 @@ compares them with this list, and opens an issue for anything new.
 | Share availability | ✅ pick free half hours from the next five working days (busy times shaded from your calendar); goes in as a list naming the time zone; working hours in Settings > Calendar; no booking link |
 | Formatting, colour, highlight | ✅ 12pt Aptos by default, shown as it is sent; Outlook's ribbon order: undo, font, size, strikethrough, alignment, indents; none in an inline reply until Format text |
 | Links | ✅ Link on the ribbon or right-click a word: address and text to display, edit or remove; email addresses become mailto: |
-| Pictures inline or attached | ✅ Small, Medium, Large or Original |
+| Pictures inline or attached | ✅ Small, Medium, Large or Original; pick, paste or drag them in |
+| Drag files onto an email | ✅ from a file manager, onto a reply or a new message; pictures ask whether they go in the message or attach |
 | Check a file before sending | ✅ click an attached file's name: PDFs and pictures open in the viewer, anything else in its app |
 | Signatures | ✅ per account; pasted Outlook signatures keep their look |
 | Templates (My Templates) | ✅ |

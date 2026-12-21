@@ -1808,6 +1808,65 @@ function bindRecipientChips(form) {
   form.addEventListener("keydown", ev => { if (drag && ev.key === "Escape") { ev.stopPropagation(); end(false); } }, true);
 }
 
+// ---- Files dragged in from a file manager (2.2.8) ----
+// WebKitGTK never gives a page the files in a drop: dataTransfer has no
+// "Files" and an empty list (https://webkit.org/b/271957). It does put them in
+// an <input type=file> they are dropped on, so while files are over an email
+// being written, a clear one lies on top of it (bindFileDrop).
+//
+// Tauri's own file-drop handling takes the drop first, so it is off for the
+// main and compose windows. Left alone, the web view would then open a dropped
+// file or link in place of Mailroom: anywhere else, a drop does nothing.
+let dragFromPage = false;
+document.addEventListener("dragstart", () => { dragFromPage = true; }, true);
+["dragend", "pointerdown"].forEach(name => document.addEventListener(name, () => { dragFromPage = false; }, true));
+
+// WebKitGTK shows files as an address list with no plain text; a link dragged
+// from a browser has both. Dragging something already on the page isn't files.
+function dragHasFiles(ev) {
+  const types = ev.dataTransfer ? [...ev.dataTransfer.types] : [];
+  return !dragFromPage && (types.includes("Files") || (types.includes("text/uri-list") && !types.includes("text/plain")));
+}
+
+["dragover", "drop"].forEach(name => document.addEventListener(name, (ev) => {
+  if (dragFromPage || !ev.dataTransfer || (ev.target.classList && ev.target.classList.contains("file-catch"))) return;
+  if (!dragHasFiles(ev) && ![...ev.dataTransfer.types].includes("text/uri-list")) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = "none";
+}));
+
+// Calls take(files, x, y) when files are dropped anywhere on the form.
+function bindFileDrop(form, take) {
+  const catcher = document.createElement("input");
+  catcher.type = "file";
+  catcher.multiple = true;
+  catcher.className = "file-catch";
+  catcher.tabIndex = -1;
+  catcher.setAttribute("aria-hidden", "true");
+  catcher.hidden = true;
+  form.appendChild(catcher);
+  // Entering a child fires before leaving the last one, so the drag has left
+  // the form when it leaves the element it entered last.
+  let over = null;
+  let at = [0, 0];
+  const end = () => { over = null; catcher.hidden = true; form.classList.remove("file-over"); };
+  form.addEventListener("dragenter", (ev) => {
+    if (!dragHasFiles(ev)) return;
+    over = ev.target;
+    catcher.hidden = false;
+    form.classList.add("file-over");
+  });
+  form.addEventListener("dragleave", (ev) => { if (ev.target === over) end(); });
+  // The drop comes first, with its place; the files follow as a change, even
+  // though the input is hidden by then.
+  catcher.addEventListener("drop", (ev) => { at = [ev.clientX, ev.clientY]; end(); });
+  catcher.addEventListener("change", () => {
+    const files = [...catcher.files];
+    catcher.value = "";
+    if (files.length) take(files, at[0], at[1]);
+  });
+}
+
 function bindCompose(root, ctx) {
   const form = root.querySelector("#compose-form");
   const fromSelect = form.querySelector("#compose-from");
@@ -2081,7 +2140,8 @@ function bindCompose(root, ctx) {
     const chip = select && select.closest(".file");
     if (chip) resizeAttached(chip, select.value);
   });
-  function askPictures(pictures) {
+  // `at` is where dropped pictures landed; picked ones go where the caret was.
+  function askPictures(pictures, at) {
     const old = form.querySelector(".pic-choice");
     if (old) old.remove();
     const bar = document.createElement("div");
@@ -2095,23 +2155,44 @@ function bindCompose(root, ctx) {
       const btn = e.target.closest("[data-pic-choice]");
       if (!btn) return;
       bar.remove();
-      if (btn.dataset.picChoice === "inline") insertPictures(pictures);
-      else if (btn.dataset.picChoice === "attach") attachPicked(pictures);
+      if (btn.dataset.picChoice === "inline") {
+        if (at) pictureRange = at;
+        insertPictures(pictures);
+      } else if (btn.dataset.picChoice === "attach") attachPicked(pictures);
     };
   }
   if (addFile && picker) {
     addFile.onclick = () => { keepCaret(); picker.click(); };
     picker.addEventListener("change", () => {
-      const have = new Set([...fileList.querySelectorAll("[data-name]")].map(el => el.dataset.name));
-      const picked = [...picker.files].filter(file => file.name && !have.has(file.name));
+      const picked = [...picker.files];
       picker.value = "";
-      if (!picked.length) return;
-      const pictures = picked.filter(file => /^image\//i.test(file.type || ""));
-      const rest = picked.filter(file => !pictures.includes(file));
-      if (rest.length) attachPicked(rest);
-      if (pictures.length) askPictures(pictures);
+      takeFiles(picked);
     });
   }
+  // Files picked or dropped: pictures ask where to go, the rest are attached.
+  function takeFiles(files, at) {
+    const have = new Set([...fileList.querySelectorAll("[data-name]")].map(el => el.dataset.name));
+    const picked = files.filter(file => file.name && !have.has(file.name));
+    if (!picked.length) return;
+    const pictures = picked.filter(file => /^image\//i.test(file.type || ""));
+    const rest = picked.filter(file => !pictures.includes(file));
+    if (rest.length) attachPicked(rest);
+    if (pictures.length) askPictures(pictures, at);
+  }
+  // Where in the message a drop landed; anywhere else on the form (the
+  // subject, the signature, the history below) means the end of the message.
+  function dropRange(x, y) {
+    const write = body.querySelector(".body-write") || body;
+    const at = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    const spot = at && (at.startContainer.nodeType === 1 ? at.startContainer : at.startContainer.parentElement);
+    if (spot && write.contains(spot) && !inSignature(spot)) return at;
+    const last = write.lastElementChild && /^(P|DIV)$/.test(write.lastElementChild.tagName) ? write.lastElementChild : write;
+    const end = document.createRange();
+    end.selectNodeContents(last);
+    end.collapse(false);
+    return end;
+  }
+  bindFileDrop(form, (files, x, y) => takeFiles(files, dropRange(x, y)));
   function attachPicked(picked) {
     {
       if (inDesktop()) {

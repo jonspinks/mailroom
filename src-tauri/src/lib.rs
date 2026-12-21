@@ -2389,7 +2389,10 @@ async fn pop_compose(app: tauri::AppHandle, query: String) -> Result<(), String>
     let mut builder = tauri::WebviewWindowBuilder::new(&app, "compose", url)
         .title(if on_omarchy { "New message" } else { "Mailroom" })
         .decorations(!on_omarchy)
-        .inner_size(760.0, 740.0);
+        .inner_size(760.0, 740.0)
+        // Files dropped on the message go to the page, as in the main window
+        // (dragDropEnabled in tauri.conf.json).
+        .disable_drag_drop_handler();
     // A child of Mailroom's window floats over it, centred, instead of being
     // tiled beside it. From the "New email" shortcut with Mailroom hidden in
     // the tray, it is a window of its own.

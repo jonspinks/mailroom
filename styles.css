@@ -2720,6 +2720,11 @@
   .pic-choice button { flex: none; white-space: nowrap; }
   .pic-choice button:not(.linkish) { border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--panel); color: inherit; padding: 4px 10px; }
   .pic-choice button:not(.linkish):hover { background: var(--hover); }
+  /* Files dragged over an email being written. */
+  form.file-over { outline: 2px dashed var(--blue); outline-offset: -2px; border-radius: min(6px, var(--r-max)); }
+  form.file-over .compose-canvas { background: color-mix(in srgb, var(--blue) 10%, transparent); }
+  .file-catch { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; }
+  .file-catch[hidden] { display: none; }
   .pic-size-float { position: absolute; z-index: 20; }
   .pic-size-float[hidden] { display: none; }
   .pic-size { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: min(6px, var(--r-max)); background: var(--panel); box-shadow: var(--shadow); }
