@@ -2216,6 +2216,55 @@ function serverEventRange() {
   return { start: new Date(now - 365 * 86400000).toISOString().replace(/\.\d+Z$/, "Z"), end: new Date(now + 730 * 86400000).toISOString().replace(/\.\d+Z$/, "Z") };
 }
 
+// What was typed, as words. An event matches when it has them all, in any
+// order and any part of it: "ana lakeside" finds a meeting there with Ana.
+function searchWords(q) {
+  const text = String(q || "").trim().toLowerCase();
+  return text.length < 2 ? [] : [...new Set(text.split(/\s+/))];
+}
+
+function hasWords(text, words) {
+  const low = String(text || "").toLowerCase();
+  return words.every(word => low.includes(word));
+}
+
+// Escaped, with the words in <mark>. A single letter is not worth marking.
+function markWords(text, words) {
+  const marked = words.filter(word => word.length > 1).sort((a, b) => b.length - a.length).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!marked.length) return esc(text);
+  return String(text || "").split(new RegExp("(" + marked.join("|") + ")", "gi")).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join("");
+}
+
+// Why an event is listed when its title and place don't say: the people in it
+// who match, or the notes around the first match.
+function matchReason(ev, words) {
+  const missing = words.filter(word => !hasWords((ev.title || "") + " " + (ev.where || ""), [word]));
+  if (!missing.length) return "";
+  const hit = (text) => missing.some(word => hasWords(text, [word]));
+  const people = [];
+  [ev.organizer].concat(ev.attendees || []).forEach(person => {
+    if (!person) return;
+    const name = person.name || person.email || "";
+    const shown = hit(name) ? name : hit(person.email) ? person.email : "";
+    if (shown && !people.includes(shown)) people.push(shown);
+  });
+  if (people.length) return "With " + people.slice(0, 3).join(", ") + (people.length > 3 ? " and " + (people.length - 3) + " more" : "");
+  const notes = String(ev.notes || "").replace(/\s+/g, " ").trim();
+  const at = Math.min(...missing.map(word => notes.toLowerCase().indexOf(word)).filter(i => i >= 0));
+  if (!Number.isFinite(at)) return "";
+  // Start at a word, a little before the match.
+  const from = at < 30 ? 0 : notes.indexOf(" ", at - 25) + 1 || at;
+  const start = from > at ? at : from;
+  return (start ? "…" : "") + notes.slice(start, start + 120) + (notes.length > start + 120 ? "…" : "");
+}
+
+function eventHitHtml(attr, ev, when, words) {
+  const why = matchReason(ev, words);
+  return `<button type="button" ${attr}><span>${markWords(ev.title || "(No title)", words)}</span><small>${esc(when)}</small>`
+    + (ev.where ? `<small>${markWords(ev.where, words)}</small>` : "")
+    + (why ? `<small class="suggest-why">${markWords(why, words)}</small>` : "") + `</button>`;
+}
+
 function serverEventFrom(accountId, item) {
   if (!item || !item.id) return null;
   return {
@@ -2223,6 +2272,9 @@ function serverEventFrom(accountId, item) {
     eventId: String(item.id),
     title: item.title || "(No title)",
     where: item.location || "",
+    notes: item.notes || "",
+    organizer: item.organizerEmail ? { name: item.organizerName || "", email: item.organizerEmail } : null,
+    attendees: Array.isArray(item.attendees) ? item.attendees : [],
     start: String(item.start || ""),
     allDay: !!item.allDay,
     repeats: item.kind === "occurrence" || item.kind === "seriesMaster" || !!item.seriesMasterId
@@ -2288,8 +2340,9 @@ function paintEventSuggest(box, q, fromServer) {
     seenSeries.add(key);
     return true;
   }).slice(0, 8) : [];
-  const localHtml = local.map(ev => `<button type="button" data-suggest-event="${esc(ev.id)}"><span>${esc(ev.title || "(No title)")}</span><small>${esc(eventWhen(ev, ev.start == null ? "all" : "timed") + (ev.where ? " · " + ev.where : ""))}</small></button>`).join("");
-  const serverHtml = server.map((hit, i) => `<button type="button" data-suggest-server="${i}"><span>${esc(hit.title)}</span><small>${esc(serverEventWhen(hit) + (hit.repeats ? " · repeats" : "") + (hit.where ? " · " + hit.where : ""))}</small></button>`).join("");
+  const words = searchWords(q);
+  const localHtml = local.map(ev => eventHitHtml(`data-suggest-event="${esc(ev.id)}"`, ev, eventWhen(ev, ev.start == null ? "all" : "timed"), words)).join("");
+  const serverHtml = server.map((hit, i) => eventHitHtml(`data-suggest-server="${i}"`, hit, serverEventWhen(hit) + (hit.repeats ? " · repeats" : ""), words)).join("");
   const searching = serverEventSearch.loading && serverEventSearch.q === q.trim() && q.trim().length >= 2;
   let html = localHtml;
   if (serverHtml) html += `<p class="suggest-head">More on the server</p>` + serverHtml;
