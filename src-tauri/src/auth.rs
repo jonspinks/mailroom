@@ -250,7 +250,7 @@ fn refusal_needs_sign_in(err: &str) -> bool {
 }
 
 /// The page finds the account's address in this sentence and offers its
-/// Sign in button (js/app.js `SIGN_IN_AGAIN`).
+/// Sign in button (js/accounts.js `SIGN_IN_AGAIN`).
 fn sign_in_again(provider: Provider, saved: &str, asked: &str) -> String {
     let email = if saved.trim().is_empty() { asked.trim() } else { saved.trim() };
     let who = if provider == Provider::Google { "Google" } else { "Microsoft" };
