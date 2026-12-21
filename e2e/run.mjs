@@ -4224,6 +4224,58 @@ test("Share availability: busy times shaded, pick free ones, the list goes in wi
   expect(text.indexOf("Hi Andre,") < text.indexOf("Here are some times"), "where the caret was, after the greeting", text);
 });
 
+test("larger and smaller text: the buttons, Ctrl+Shift+> and <, and a selection of several sizes (#226)", { fake: true }, async ({ p }) => {
+  await p.click("#compose"); await wait(300);
+  const write = "#compose-body .body-write";
+  const keys = async (key) => { await p.keyboard.down("Control"); await p.keyboard.down("Shift"); await p.keyboard.press(key); await p.keyboard.up("Shift"); await p.keyboard.up("Control"); await wait(60); };
+  const select = (from, to) => p.evaluate((from, to) => {
+    const w = document.querySelector("#compose-body .body-write"), r = document.createRange(), tw = document.createTreeWalker(w, NodeFilter.SHOW_TEXT);
+    let n; while ((n = tw.nextNode())) { if (n.data.includes(from)) r.setStart(n, n.data.indexOf(from)); if (n.data.includes(to)) { r.setEnd(n, n.data.indexOf(to) + to.length); break; } }
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.querySelector("#compose-body").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  }, from, to);
+  const sizeOf = (word) => p.evaluate((word) => {
+    const w = document.querySelector("#compose-body .body-write"), tw = document.createTreeWalker(w, NodeFilter.SHOW_TEXT);
+    let n; while ((n = tw.nextNode())) if (n.data.includes(word)) { for (let el = n.parentElement; el && el !== w; el = el.parentElement) if (el.style.fontSize) return el.style.fontSize; return ""; }
+    return "gone";
+  }, word);
+  const picker = () => p.$eval("#compose-form [data-font-size]", s => s.value);
+  const selected = () => p.evaluate(() => getSelection().toString());
+  await p.click("#compose-body"); await p.keyboard.type("alpha beta gamma");
+  await select("beta", "beta");
+  await p.click('#compose-form [data-cmd="grow"]'); await wait(60);
+  same([await sizeOf("beta"), await picker(), await selected()], ["14pt", "14", "beta"], "one size up; the picker follows and the word stays selected");
+  await keys(">");
+  same(await sizeOf("beta"), "16pt", "Ctrl+Shift+> again");
+  await keys("<");
+  same([await sizeOf("beta"), await sizeOf("alpha"), await sizeOf("gamma")], ["14pt", "", ""], "Ctrl+Shift+< back, and only the word changed");
+  // alpha 12, beta 14, gamma 12: each steps by itself.
+  await select("pha", "gam");
+  await p.click('#compose-form [data-cmd="grow"]'); await wait(60);
+  same([await sizeOf("beta"), await sizeOf("pha"), await sizeOf("gam")], ["16pt", "14pt", "14pt"], "a mixed selection keeps its differences");
+  same([await selected(), await p.$eval(write, w => w.textContent.trim()), await sizeOf("al")], ["pha beta gam", "alpha beta gamma", ""], "the same text is selected, and the rest is as it was");
+  await p.click('#compose-form [data-cmd="shrink"]'); await wait(60);
+  same([await sizeOf("beta"), await sizeOf("pha")], ["14pt", "12pt"], "and back down together");
+  // With nothing selected, for what is typed next; two steps add up.
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("End"); await wait(60);
+  await keys(">"); await keys(">");
+  same(await picker(), "16", "two steps from 12");
+  await p.keyboard.type("Z"); await wait(60);
+  same([await sizeOf("Z"), await p.$eval(write, w => !!w.querySelector("font"))], ["16pt", false], "typed at that size");
+  // The list's ends.
+  await select("Z", "Z");
+  await p.select("#compose-form [data-font-size]", "72"); await wait(60); await keys(">");
+  same(await sizeOf("Z"), "72pt", "72 is the largest");
+  same(await p.$eval(write, w => w.textContent.includes(">") || w.textContent.includes("<")), false, "the keys type nothing");
+  // No room in the bar: under More formatting.
+  await p.$eval("#compose-form .format-bar", b => { b.style.width = "400px"; }); await wait(60);
+  same(await p.$eval('#compose-form [data-cmd="grow"]', b => !!b.offsetParent), false, "a narrow bar leaves them out");
+  await p.click("#compose-form [data-format-more]"); await wait(100);
+  same(await p.$$eval("#format-more-menu [data-more-cmd]", b => b.slice(0, 2).map(x => x.textContent.trim())), ["Larger text", "Smaller text"], "and More formatting has them");
+  await p.click('#format-more-menu [data-more-cmd="shrink"]'); await wait(60);
+  same(await sizeOf("Z"), "48pt", "where they work the same");
+});
+
 test("Settings > Calendar: working hours are kept, and must end after they start (#120)", { fake: true }, async ({ p }) => {
   await p.evaluate(() => showSettings("calendar")); await wait(300);
   await p.select("#work-start", "480"); await wait(100);
@@ -4236,8 +4288,8 @@ test("Settings > Calendar: working hours are kept, and must end after they start
 test("compose bar follows Outlook: full ribbon in a new message, none in an inline reply until Format text", { fake: true }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   const order = await p.$$eval("#compose-form .format-bar > *", els => els.map(e => e.matches("select") ? e.getAttribute("aria-label") : (e.getAttribute("aria-label") || e.getAttribute("title") || e.className)).filter(x => x && x !== "fmt-sep" && !/file-picker/.test(x)));
-  same(order.slice(0, 11), ["Undo", "Redo", "Font", "Font size", "Bold", "Italic", "Underline", "Strikethrough", "colour-split", "colour-split", "Bullets"], "Outlook's order");
-  same(order.slice(11, 15), ["Numbers", "More formatting", "Attach", "Link"], "then More, Attach, Link");
+  same(order.slice(0, 12), ["Undo", "Redo", "Font", "Font size", "Larger text", "Smaller text", "Bold", "Italic", "Underline", "Strikethrough", "colour-split", "colour-split"], "Outlook's order");
+  same(order.slice(12, 17), ["Bullets", "Numbers", "More formatting", "Attach", "Link"], "then More, Attach, Link");
   const write = "#compose-body .body-write";
   await p.click("#compose-body"); await p.keyboard.type("Hello world");
   const selectWord = (word) => p.evaluate((w) => {

@@ -2863,6 +2863,8 @@
   .format-bar select.font-face, .format-bar select.font-size { height: 28px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--field); color: var(--ink); font: inherit; font-size: var(--text-ui); line-height: normal; }
   .format-bar select.font-face { width: 128px; }
   .format-bar select.font-size { width: 58px; }
+  .format-bar { container-type: inline-size; }
+  @container (max-width: 440px) { .format-bar .size-step { display: none; } }
   .format-bar .format-more { font-weight: var(--weight-semibold); letter-spacing: 1px; }
   .format-toggle[aria-pressed="true"] { background: var(--hover); }
   .colour-split { display: inline-flex; }

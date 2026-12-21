@@ -671,6 +671,8 @@ function formatBarHtml({ attach = true, assistant = true, hidden = false } = {})
           ${sep}
           <select class="font-face" data-font-face${skip} title="Font" aria-label="Font">${FONT_FACES.map(([name, stack]) => `<option value="${esc(stack)}">${esc(name)}</option>`).join("")}</select>
           <select class="font-size" data-font-size${skip} title="Font size" aria-label="Font size">${FONT_SIZES.map(n => `<option value="${n}"${n === DEFAULT_FONT_SIZE ? " selected" : ""}>${n}</option>`).join("")}</select>
+          <button type="button" class="format-icon size-step" data-cmd="grow"${skip} title="Larger text (Ctrl+Shift+>)" aria-label="Larger text"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 13L5.6 3.2h.8L10.2 13M3.2 9.6h5.6M11.2 5.4l1.7-1.9 1.7 1.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="format-icon size-step" data-cmd="shrink"${skip} title="Smaller text (Ctrl+Shift+<)" aria-label="Smaller text"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 13l2.9-7.4h.6L9.2 13M3.9 10.4h4.2M11.2 3.6l1.7 1.9 1.7-1.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           ${sep}
           <button type="button" data-cmd="bold"${skip} title="Bold" aria-label="Bold"><b>B</b></button>
           <button type="button" data-cmd="italic"${skip} title="Italic" aria-label="Italic"><i>I</i></button>
@@ -2366,6 +2368,7 @@ function bindCompose(root, ctx) {
     showFormatState();
   };
   function runFormat(cmd) {
+    if (cmd === "grow" || cmd === "shrink") return stepSize(cmd === "grow" ? 1 : -1);
     const write = caretInMessage(null);
     if (cmd === "link") {
       editLink(write);
@@ -2447,6 +2450,9 @@ function bindCompose(root, ctx) {
   // swapped for the real size here, and again as typing fills a size picked
   // with nothing selected.
   let pendingSize = 0;
+  // Where a size was picked with nothing selected. It holds until the caret
+  // moves or something is typed there.
+  let sizeCaret = null;
   const swapSizeMarks = (write) => {
     if (!pendingSize) return;
     const marks = write.querySelectorAll('font[size="7"]');
@@ -2472,6 +2478,76 @@ function bindCompose(root, ctx) {
   body.addEventListener("input", () => swapSizeMarks(body.querySelector(".body-write") || body));
   const faceSelect = form.querySelector(".format-bar [data-font-face]");
   const sizeSelect = form.querySelector(".format-bar [data-font-size]");
+  // The size of the text at a node, in points: the nearest one set, or 0.
+  function sizeAt(node, write) {
+    for (let el = node.nodeType === 1 ? node : node.parentElement; el && el !== write; el = el.parentElement) {
+      if (/pt$/.test(el.style.fontSize)) return parseFloat(el.style.fontSize);
+      if (/px$/.test(el.style.fontSize)) return Math.round(parseFloat(el.style.fontSize) * 0.75 * 2) / 2;
+    }
+    return 0;
+  }
+  function caretSize(sel) {
+    return sizeCaret && sel.isCollapsed && sel.anchorNode === sizeCaret.node && sel.anchorOffset === sizeCaret.offset ? pendingSize : 0;
+  }
+  function applySize(write, size) {
+    pendingSize = size;
+    document.execCommand("styleWithCSS", false, false);
+    document.execCommand("fontSize", false, "7");
+    swapSizeMarks(write);
+    const sel = window.getSelection();
+    sizeCaret = sel && sel.isCollapsed ? { node: sel.anchorNode, offset: sel.anchorOffset } : null;
+  }
+  // One size up or down the list, as Word's buttons do. Where the selection
+  // mixes sizes, each keeps its difference from the others.
+  function stepSize(dir) {
+    const write = caretInMessage(null);
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const step = (size) => (dir > 0 ? FONT_SIZES.find(n => n > size) : FONT_SIZES.filter(n => n < size).pop()) || size;
+    const range = sel.getRangeAt(0);
+    const texts = [];
+    if (!range.collapsed) {
+      const walker = document.createTreeWalker(write, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const from = node === range.startContainer ? range.startOffset : 0;
+        const to = node === range.endContainer ? range.endOffset : node.data.length;
+        if (range.intersectsNode(node) && to > from) texts.push({ node, from, to, size: sizeAt(node, write) || DEFAULT_FONT_SIZE });
+      }
+    }
+    if (!texts.some(t => t.size !== texts[0].size)) {
+      applySize(write, step(texts.length ? texts[0].size : caretSize(sel) || sizeAt(sel.anchorNode, write) || DEFAULT_FONT_SIZE));
+    } else {
+      // Cut the ends to whole text nodes, which stay the same nodes while
+      // each run of one size is changed by itself.
+      const last = texts[texts.length - 1];
+      if (last.to < last.node.data.length) last.node.splitText(last.to);
+      if (texts[0].from > 0) texts[0].node = texts[0].node.splitText(texts[0].from);
+      const select = (first, end) => {
+        const part = document.createRange();
+        part.setStart(first, 0);
+        part.setEnd(end, end.data.length);
+        sel.removeAllRanges();
+        sel.addRange(part);
+      };
+      for (let i = 0; i < texts.length;) {
+        let j = i;
+        while (j + 1 < texts.length && texts[j + 1].size === texts[i].size) j++;
+        select(texts[i].node, texts[j].node);
+        applySize(write, step(texts[i].size));
+        i = j + 1;
+      }
+      select(texts[0].node, last.node);
+    }
+    afterFormat(write);
+    keepFormatRange();
+    showFormatState();
+  }
+  // Ctrl+Shift+> and <, as Outlook. Some keyboards have < without Shift.
+  body.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey || (e.key !== ">" && e.key !== "<")) return;
+    e.preventDefault();
+    stepSize(e.key === ">" ? 1 : -1);
+  });
   // The selects show the font where the caret is: the nearest chosen one, or
   // what the message goes out in.
   function showFormatState() {
@@ -2479,11 +2555,10 @@ function bindCompose(root, ctx) {
     const sel = window.getSelection();
     const write = body.querySelector(".body-write") || body;
     if (!sel || !sel.anchorNode || !write.contains(sel.anchorNode)) return;
-    let face = "", size = 0;
+    let face = "";
+    const size = caretSize(sel) || sizeAt(sel.anchorNode, write);
     for (let el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement; el && el !== write; el = el.parentElement) {
       if (!face && (el.style.fontFamily || el.getAttribute("face"))) face = el.style.fontFamily || el.getAttribute("face");
-      if (!size && el.style.fontSize && /pt$/.test(el.style.fontSize)) size = parseFloat(el.style.fontSize);
-      if (!size && el.style.fontSize && /px$/.test(el.style.fontSize)) size = Math.round(parseFloat(el.style.fontSize) * 0.75 * 2) / 2;
     }
     const first = String(face).split(",")[0].replace(/['"]/g, "").trim().toLowerCase();
     const match = FONT_FACES.find(([name]) => name.toLowerCase() === first) || (face ? null : FONT_FACES[0]);
@@ -2504,10 +2579,7 @@ function bindCompose(root, ctx) {
   });
   if (sizeSelect) sizeSelect.addEventListener("change", () => {
     const write = caretInMessage(formatRange);
-    pendingSize = Number(sizeSelect.value) || DEFAULT_FONT_SIZE;
-    document.execCommand("styleWithCSS", false, false);
-    document.execCommand("fontSize", false, "7");
-    swapSizeMarks(write);
+    applySize(write, Number(sizeSelect.value) || DEFAULT_FONT_SIZE);
     afterFormat(write);
   });
   // More formatting (…): alignment, indents, super/subscript, clear.
@@ -2521,7 +2593,10 @@ function bindCompose(root, ctx) {
       menu.id = "format-more-menu";
       menu.className = "send-options-menu format-more-menu";
       menu.setAttribute("role", "menu");
-      menu.innerHTML = MORE_FORMATS.map(([cmd, label], i) => (i === 3 || i === 5 || i === 7 ? `<div class="menu-rule"></div>` : "") + `<button type="button" role="menuitem" data-more-cmd="${cmd}"><span></span>${label}</button>`).join("");
+      // The size buttons are here when the bar has no room for them.
+      const step = form.querySelector(".format-bar .size-step");
+      const sizes = step && !step.offsetParent ? `<button type="button" role="menuitem" data-more-cmd="grow"><span></span>Larger text</button><button type="button" role="menuitem" data-more-cmd="shrink"><span></span>Smaller text</button><div class="menu-rule"></div>` : "";
+      menu.innerHTML = sizes + MORE_FORMATS.map(([cmd, label], i) => (i === 3 || i === 5 || i === 7 ? `<div class="menu-rule"></div>` : "") + `<button type="button" role="menuitem" data-more-cmd="${cmd}"><span></span>${label}</button>`).join("");
       document.body.appendChild(menu);
       const at = moreBtn.getBoundingClientRect();
       menu.style.left = Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8)) + "px";
