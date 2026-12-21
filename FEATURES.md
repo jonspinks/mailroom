@@ -24,7 +24,7 @@ compares them with this list, and opens an issue for anything new.
 | Conversation view | ✅ newest first, with your replies from Sent |
 | Focused Inbox | ✅ Focused and Other, Always move for a sender (Gmail: its inbox tabs) |
 | Filters: unread, flagged, mentions… | ✅ Unread, Read, Flagged, Events |
-| Choose when mail is marked as read | ✅ when opened, after 5 seconds, when you move on, or never (Settings > Mail) |
+| Choose when mail is marked as read | ✅ when opened, after 5 seconds, when you move on, or never (Settings > Mail); opening it in its own window always marks it read |
 | Group by date | ✅ Today, Yesterday, weekdays, Last week…; groups (Pinned too) fold to a count and stay folded between runs |
 | Message preview lines | ✅ none, 1 line or 2 lines (Settings > Appearance) |
 | Density | ✅ Compact, Comfortable or Roomy (Settings > Appearance) |

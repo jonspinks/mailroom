@@ -5242,6 +5242,25 @@ test("Mark as read when I move to another message, or never", { fake: true, setu
   same(await unread("m2"), false, "Ctrl+Q still marks it read");
 });
 
+test("opening a message in its own window marks it read, whatever the setting (#236)", { fake: true, setup: () => { localStorage.setItem("mailroom-mark-read", "never"); } }, async ({ p, calls, clear, rightClick }) => {
+  const unread = id => p.evaluate(id => messages.find(m => m.id === id).unread, id);
+  const read = async () => (await calls("apply_mail")).filter(a => a.kind === "read").flatMap(a => a.messageIds);
+  await p.click('.row[data-id="m3"]'); await wait(700);
+  same(await unread("m3"), true, "Never: reading it in the pane leaves it unread");
+  await p.click('.row[data-id="m3"]', { count: 2 }); await wait(500);
+  same([await unread("m3"), await read()], [false, ["m3"]], "its own window marks it read, here and on the server");
+  await clear();
+  await p.evaluate(() => { markReadWhen = "delay"; });
+  await rightClick('.row[data-id="m1"]');
+  await p.click('#row-menu [data-act="open-window"]'); await wait(500);
+  same([await unread("m1"), await read()], [false, ["m1"]], "at once, not after 5 seconds");
+  await clear();
+  // No window, so nothing was read.
+  await p.evaluate(() => { markReadWhen = "never"; const real = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = (cmd, ...rest) => cmd === "pop_message" ? Promise.reject(new Error("no window")) : real(cmd, ...rest); });
+  await p.click('.row[data-id="m2"]', { count: 2 }); await wait(500);
+  same([await unread("m2"), await read()], [true, []], "left unread when the window could not open");
+});
+
 test("Sort the list: size with its bands and value, from, due date, kept per folder (#121)", { fake: true, setup: () => {
   const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   Object.assign(window.__inbox[0], { flagged: true, due: day(30) });

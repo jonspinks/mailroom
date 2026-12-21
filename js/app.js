@@ -7944,10 +7944,16 @@ function selectListedMessage(id) {
   revealReading = true;
   if (msg.draft) focusReply = true;
   document.body.dataset.open = "1";
-  const targets = conv.latest.id === msg.id
+  shownInPane(openedWith(msg));
+}
+
+// What opening a message reads: the newest of a conversation stands for the
+// rest of it in that folder, any other just for itself.
+function openedWith(msg) {
+  const conv = conversations().find(c => c.id === msg.thread);
+  return conv && conv.latest.id === msg.id
     ? conv.messages.filter(m => m.account === msg.account && messageBox(m) === messageBox(msg))
     : [msg];
-  shownInPane(targets);
 }
 
 const replyIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5.4L3.6 9.6 8 13.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.4 9.6h7.2a4.4 4.4 0 014.4 4.4V16.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
@@ -15827,7 +15833,10 @@ async function popOutMessage(id) {
     toast("Could not open that message in a window");
     return;
   }
-  await openReadPop(msg);
+  // Read once it has a window of its own, whatever Settings > Mail says about
+  // the reading pane, as in Outlook (#236).
+  const opened = openedWith(msg);
+  if (await openReadPop(msg)) setUnread(opened, false, false);
 }
 
 // The message window for a message already handed over with storeReadPop.
@@ -15840,11 +15849,14 @@ async function openReadPop(msg) {
       await pending;
     } catch (e) {
       toast("Could not open that message in a window");
+      return false;
     }
-    return;
+    return true;
   }
   const base = location.href.split("?")[0];
-  if (!window.open(base + "?" + query, "mailroom-read", "popup=yes,width=820,height=760")) toast("Could not open that message in a window");
+  if (window.open(base + "?" + query, "mailroom-read", "popup=yes,width=820,height=760")) return true;
+  toast("Could not open that message in a window");
+  return false;
 }
 
 function openReadWindow() {
@@ -17269,7 +17281,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.2.8";
+const APP_VERSION = "2.2.9";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
