@@ -81,8 +81,8 @@ answers are shown as plain text, never run as markup.
 
 **Writing that behaves.** Undo send, send later, server drafts saved as you
 type, templates, per-account signatures (pasted Outlook signatures keep
-their look), pictures inline at the size you pick, spelling checked before
-it goes. Reply-all builds To and Cc the way Outlook does. Enter never sends.
+their look), pictures inline at the size you pick, files dragged in from a
+file manager, spelling checked before it goes. Reply-all builds To and Cc the way Outlook does. Enter never sends.
 
 ![Replying inline to everyone, with the original under it](screenshots/4-reply.png)
 
