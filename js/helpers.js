@@ -1,0 +1,568 @@
+// Shared helpers: settings kept in memory, dates, escaping, links in notes,
+// small dialogs, menus and toasts, and calls to the app, moved from app.js
+// (#212). Every other file uses them, so it loads first.
+
+// Settings read on every paint (#77): kept in memory, and forgotten whenever
+// anything writes local storage here, or another Mailroom window does
+// (the storage event), so a change is never missed.
+const storedMemo = new Map();
+function storedItem(key) {
+  if (!storedMemo.has(key)) {
+    let value = null;
+    try { value = localStorage.getItem(key); } catch (e) {}
+    storedMemo.set(key, value);
+  }
+  return storedMemo.get(key);
+}
+(() => {
+  try {
+    const proto = Storage.prototype;
+    const set = proto.setItem, remove = proto.removeItem, clear = proto.clear;
+    proto.setItem = function (key, value) { storedMemo.delete(String(key)); return set.call(this, key, value); };
+    proto.removeItem = function (key) { storedMemo.delete(String(key)); return remove.call(this, key); };
+    proto.clear = function () { storedMemo.clear(); return clear.call(this); };
+  } catch (e) {}
+  window.addEventListener("storage", ev => { if (ev.key == null) storedMemo.clear(); else storedMemo.delete(ev.key); });
+})();
+
+function prettyDate(iso) {
+  if (!iso) return "";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const [y, m, d] = iso.split("-").map(Number);
+  return d + " " + months[m - 1] + " " + y;
+}
+
+function typingIn(el) {
+  return !!(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)));
+}
+
+// Parsed in an inert document: an <img> made in the live one starts loading
+// at once, before the remote-picture block has had its say.
+function plainFromHtml(html) {
+  const doc = new DOMParser().parseFromString(htmlFor(html || ""), "text/html");
+  return (doc.body ? doc.body.textContent : "").replace(/\s+/g, " ").trim();
+}
+
+function localDateKey(date) {
+  const day = date || todayDate();
+  return day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0");
+}
+
+function placeMenu(menu, x, y) {
+  // Another menu taking this one's place still sends the categories ticked.
+  if (categoryPending) flushCategoryPicks();
+  menu.hidden = false;
+  menu.style.left = x + "px";
+  menu.style.top = y + "px";
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - rect.width - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, innerHeight - rect.height - 8)) + "px";
+}
+
+function label(key) {
+  return { accepted: "Accept", tentative: "Tentative", declined: "Decline" }[key];
+}
+
+function fmt(mins) {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+}
+
+const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const dowLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const dowShort = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const mockToday = new Date(2026, 9, 15);
+
+function todayDate() {
+  return inDesktop() ? new Date() : mockToday;
+}
+
+function isToday(date) {
+  const today = todayDate();
+  return date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
+}
+
+function dateFromDay(day) {
+  const d = new Date(2026, 9, 12);
+  d.setDate(d.getDate() + Number(day));
+  return d;
+}
+
+function dayFromDate(date) {
+  const anchor = new Date(2026, 9, 12);
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.round((d.getTime() - anchor.getTime()) / 86400000);
+}
+
+function formatDayLong(day) {
+  const d = dateFromDay(day);
+  return dowLong[d.getDay()] + " " + d.getDate() + " " + monthNames[d.getMonth()];
+}
+
+function isoFromDay(day) {
+  const d = dateFromDay(day);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function dayFromIso(iso) {
+  const match = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  return dayFromDate(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
+// A small choice dialog that sits above the event editor. Resolves to the
+// chosen value, or null when dismissed.
+function chooseDialog(title, note, choices) {
+  return new Promise(resolve => {
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    layer.innerHTML = `
+      <div class="backdrop dim" data-choose-dismiss></div>
+      <div class="dialog choose-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2>
+        ${note ? `<p class="dialog-note">${esc(note)}</p>` : ""}
+        <div class="choose-list">${choices.map(c => `<button type="button" class="${c.danger ? "primary danger" : c.primary ? "primary" : "ghost"}" data-choose="${esc(c.value)}">${esc(c.label)}</button>`).join("")}</div>
+        <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button></div>
+      </div>`;
+    document.body.appendChild(layer);
+    const done = (value) => {
+      document.removeEventListener("keydown", onKey, true);
+      layer.remove();
+      resolve(value);
+    };
+    function onKey(ev) {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      done(null);
+    }
+    document.addEventListener("keydown", onKey, true);
+    layer.addEventListener("click", ev => {
+      const pick = ev.target.closest("[data-choose]");
+      if (pick) return done(pick.dataset.choose);
+      if (ev.target.closest("[data-choose-dismiss]")) done(null);
+    });
+    const first = layer.querySelector("[data-choose]");
+    if (first) first.focus();
+  });
+}
+
+// A one-line name, as chooseDialog asks a choice. Resolves to the trimmed
+// text, or null when cancelled.
+function nameDialog(title, note, value, okLabel) {
+  return new Promise(resolve => {
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    layer.innerHTML = `
+      <div class="backdrop dim" data-choose-dismiss></div>
+      <form class="dialog choose-dialog name-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2>
+        ${note ? `<p class="dialog-note">${esc(note)}</p>` : ""}
+        <input id="name-dialog-input" autocomplete="off" spellcheck="false" aria-label="Name" value="${esc(value || "")}">
+        <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="submit">${esc(okLabel || "OK")}</button></div>
+      </form>`;
+    document.body.appendChild(layer);
+    const input = layer.querySelector("#name-dialog-input");
+    const done = (text) => {
+      document.removeEventListener("keydown", onKey, true);
+      layer.remove();
+      resolve(text);
+    };
+    function onKey(ev) {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      done(null);
+    }
+    document.addEventListener("keydown", onKey, true);
+    layer.querySelector("form").addEventListener("submit", ev => {
+      ev.preventDefault();
+      const text = input.value.trim();
+      if (text) done(text);
+      else input.focus();
+    });
+    layer.addEventListener("click", ev => { if (ev.target.closest("[data-choose-dismiss]")) done(null); });
+    input.focus();
+    input.select();
+  });
+}
+
+function utcStamp(date) {
+  return date.toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+function at(dayOffset, hour, base) {
+  const d = new Date(base || Date.now());
+  d.setDate(d.getDate() + dayOffset);
+  d.setHours(hour, 0, 0, 0);
+  return d;
+}
+
+function nextWeekday(target, hour) {
+  const now = new Date();
+  const ahead = (target - now.getDay() + 7) % 7 || 7;
+  return at(ahead, hour);
+}
+
+function sendLaterPresets() {
+  const presets = [{ label: "Tomorrow morning", when: at(1, 8) }];
+  // On a Sunday, tomorrow morning is Monday morning: offer it once.
+  const monday = nextWeekday(1, 8);
+  if (monday.getTime() !== presets[0].when.getTime()) presets.push({ label: "Monday morning", when: monday });
+  return presets;
+}
+
+function snoozePresets() {
+  const later = new Date(Date.now() + 3 * 3600 * 1000);
+  later.setMinutes(0, 0, 0);
+  const presets = [
+    { label: "Tomorrow", when: at(1, 8) },
+    { label: "This weekend", when: nextWeekday(6, 9) },
+    { label: "Next week", when: nextWeekday(1, 8) }
+  ];
+  if (later.getDate() === new Date().getDate() && later.getHours() <= 20) presets.unshift({ label: "Later today", when: later });
+  return presets;
+}
+
+// Presets plus a date and time of your own. Resolves to a Date, or null.
+function pickTime(title, note, presets, verb) {
+  return new Promise(resolve => {
+    // Within the week ahead the weekday says which day; past that, the date too.
+    const fmtWhen = d => d.toLocaleString("en-GB", d.getTime() - Date.now() < 6.5 * 86400000
+      ? { weekday: "short", hour: "2-digit", minute: "2-digit" }
+      : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const local = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 16); };
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    layer.innerHTML = `
+      <div class="backdrop dim" data-choose-dismiss></div>
+      <div class="dialog choose-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2>
+        ${note ? `<p class="dialog-note">${esc(note)}</p>` : ""}
+        <div class="choose-list">${presets.map((p, i) => `<button type="button" class="ghost time-preset" data-preset="${i}"><span>${esc(p.label)}</span><small>${esc(fmtWhen(p.when))}</small></button>`).join("")}</div>
+        <label class="field">Or choose<input type="datetime-local" id="pick-when" value="${local(presets[0] ? presets[0].when : new Date(Date.now() + 3600000))}"></label>
+        <p class="form-error" id="pick-error" hidden></p>
+        <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="button" id="pick-ok">${esc(verb || "OK")}</button></div>
+      </div>`;
+    document.body.appendChild(layer);
+    const done = value => { document.removeEventListener("keydown", onKey, true); layer.remove(); resolve(value); };
+    function onKey(ev) { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); done(null); } }
+    document.addEventListener("keydown", onKey, true);
+    layer.addEventListener("click", ev => {
+      const preset = ev.target.closest("[data-preset]");
+      if (preset) return done(presets[Number(preset.dataset.preset)].when);
+      if (ev.target.closest("[data-choose-dismiss]")) return done(null);
+      if (ev.target.closest("#pick-ok")) {
+        const value = new Date(layer.querySelector("#pick-when").value);
+        if (isNaN(value) || value.getTime() < Date.now() + 60000) {
+          const note = layer.querySelector("#pick-error");
+          note.hidden = false;
+          note.textContent = "Choose a time in the future.";
+          return;
+        }
+        done(value);
+      }
+    });
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function decodeBasicEntities(text) {
+  return String(text || "")
+    .replace(/&#(\d+);/g, (all, n) => {
+      const code = Number(n);
+      return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (all, n) => {
+      const code = parseInt(n, 16);
+      return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all;
+    })
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
+function safeNoteUrl(raw) {
+  const text = decodeBasicEntities(raw).trim();
+  if (!text || text.length > 2000) return "";
+  if (/[\u0000-\u001f\u007f\s<>"'`\\]/.test(text)) return "";
+  const lower = text.toLowerCase();
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    try {
+      const url = new URL(text);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      if (!url.hostname || url.username || url.password) return "";
+      return url.href;
+    } catch (e) {
+      return "";
+    }
+  }
+  if (lower.startsWith("mailto:")) {
+    const addr = text.slice(7).split("?")[0];
+    if (!addr || !addr.includes("@") || addr.startsWith("@") || addr.endsWith("@")) return "";
+    return text;
+  }
+  return "";
+}
+
+// What was typed in a link's address, as a link: a web address with or
+// without https://, or an email address. "" when it is neither.
+function linkAddress(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (/^[^\s@:/]+@[^\s@]+\.[^\s@]+$/.test(text)) return safeNoteUrl("mailto:" + text);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return safeNoteUrl(text);
+  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?([/?#]|$)/i.test(text)) return safeNoteUrl("https://" + text);
+  return "";
+}
+
+// Outlook's Insert link: the address and the text to show. Resolves to
+// { href, text }, "remove" for Remove link, or null when cancelled.
+function linkDialog({ href, text, editing }) {
+  return new Promise(resolve => {
+    const layer = document.createElement("div");
+    layer.id = "choose-layer";
+    layer.innerHTML = `
+      <div class="backdrop dim" data-link-dismiss></div>
+      <form class="dialog link-dialog" role="dialog" aria-modal="true" aria-label="${editing ? "Edit link" : "Insert link"}" novalidate>
+        <h2>${editing ? "Edit link" : "Insert link"}</h2>
+        <p class="form-error" hidden></p>
+        <label class="field">Web address or email<input name="href" autocomplete="off" spellcheck="false" placeholder="https://example.com" value="${esc(href)}"></label>
+        <label class="field">Text to display<input name="text" autocomplete="off" value="${esc(text)}"></label>
+        <div class="dialog-actions">
+          ${editing ? `<button class="ghost link-remove" type="button" data-link-remove>Remove link</button>` : ""}
+          <button class="ghost" type="button" data-link-dismiss>Cancel</button>
+          <button class="primary" type="submit">${editing ? "Save" : "Insert"}</button>
+        </div>
+      </form>`;
+    document.body.appendChild(layer);
+    const form = layer.querySelector("form");
+    const hrefInput = form.querySelector("[name=href]");
+    const textInput = form.querySelector("[name=text]");
+    const done = (value) => {
+      document.removeEventListener("keydown", onKey, true);
+      layer.remove();
+      resolve(value);
+    };
+    function onKey(ev) {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      done(null);
+    }
+    document.addEventListener("keydown", onKey, true);
+    layer.addEventListener("click", ev => {
+      if (ev.target.closest("[data-link-remove]")) return done("remove");
+      if (ev.target.closest("[data-link-dismiss]")) done(null);
+    });
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      const address = linkAddress(hrefInput.value);
+      if (!address) {
+        const note = form.querySelector(".form-error");
+        note.hidden = false;
+        note.textContent = "Enter a web address or an email address.";
+        hrefInput.focus();
+        return;
+      }
+      done({ href: address, text: textInput.value.trim() || hrefInput.value.trim() });
+    };
+    hrefInput.focus();
+    hrefInput.select();
+  });
+}
+
+// "Link…" on WebKit's right-click menu runs this (src-tauri/src/linkmenu.rs).
+window.mailroomLinkFromMenu = () => {
+  const sel = window.getSelection();
+  const node = sel && sel.anchorNode;
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  const host = el && el.closest("#compose-body");
+  if (host && host.linkFromMenu) host.linkFromMenu();
+};
+
+function trimUrlTail(url) {
+  let end = url.length;
+  while (end > 0 && ".,;:!?".includes(url[end - 1])) end -= 1;
+  while (end > 0 && url[end - 1] === ")") {
+    const head = url.slice(0, end);
+    const open = (head.match(/\(/g) || []).length;
+    const close = (head.match(/\)/g) || []).length;
+    if (close <= open) break;
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
+
+function linkTag(href, label) {
+  return `<a class="note-link" href="${esc(href)}">${esc(label)}</a>`;
+}
+
+function linkifyText(text) {
+  const src = String(text || "");
+  const re = /(?:https?:\/\/|mailto:)[^\s<>"']+/gi;
+  let out = "";
+  let last = 0;
+  let match;
+  while ((match = re.exec(src))) {
+    const raw = match[0];
+    const trimmed = trimUrlTail(raw);
+    const href = safeNoteUrl(trimmed);
+    out += esc(src.slice(last, match.index));
+    if (href) {
+      out += linkTag(href, trimmed);
+      out += esc(raw.slice(trimmed.length));
+    } else {
+      out += esc(raw);
+    }
+    last = match.index + raw.length;
+  }
+  out += esc(src.slice(last));
+  return out;
+}
+
+function stripTags(text) {
+  return String(text || "").replace(/<\/?[a-zA-Z][^>]*>/g, "");
+}
+
+// Teams and Outlook fence the join details with lines of underscores. Each
+// becomes one thin rule, with the blank lines around it dropped, and notes
+// that are nothing but such lines are no notes.
+const NOTE_RULE = /(^|\n)[ \t]*_{10,}[ \t]*(?=\r?\n|$)/g;
+
+function meetingNotes(text) {
+  const src = String(text || "").trim();
+  return src.replace(NOTE_RULE, "$1").trim() ? src : "";
+}
+
+function noteHtml(text) {
+  const src = String(text || "").replace(/\u0000/g, "").replace(/\r\n?/g, "\n").replace(NOTE_RULE, "$1\u0000");
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const rest = src.slice(i);
+    const lower = rest.toLowerCase();
+    if (lower.startsWith("<a") && (rest.length === 2 || /[\s>/]/.test(rest[2]))) {
+      const end = rest.indexOf(">");
+      const close = lower.indexOf("</a>");
+      if (end !== -1 && close !== -1 && close > end) {
+        const tag = rest.slice(0, end + 1);
+        const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+        const inner = rest.slice(end + 1, close);
+        if (hrefMatch) {
+          const href = safeNoteUrl(hrefMatch[1] != null ? hrefMatch[1] : hrefMatch[2]);
+          if (href) {
+            const label = stripTags(inner).replace(/\s+/g, " ").trim() || href;
+            out += linkTag(href, label);
+          } else {
+            out += linkifyText(stripTags(inner));
+          }
+          i += close + 4;
+          continue;
+        }
+      }
+    }
+    const next = lower.indexOf("<a", 1);
+    const chunkEnd = next === -1 ? src.length : i + next;
+    out += linkifyText(src.slice(i, chunkEnd));
+    if (next === -1) break;
+    i = chunkEnd;
+  }
+  return out.replace(/\s*\u0000\s*/g, '<span class="note-rule"></span>');
+}
+
+function noteHasLink(text) {
+  return noteHtml(text).indexOf('class="note-link"') !== -1;
+}
+
+function openNoteLink(href) {
+  const safe = safeNoteUrl(href);
+  if (!safe) return;
+  if (inDesktop()) {
+    const pending = tauriInvoke("open_link", { url: safe });
+    if (pending && pending.catch) pending.catch(() => {});
+    return;
+  }
+  window.open(safe, "_blank", "noopener,noreferrer");
+}
+
+// A link inside a message must never move this window. Open it in the
+// browser instead, through the same check as calendar note links.
+document.addEventListener("click", (ev) => {
+  if (ev.defaultPrevented) return;
+  const path = ev.composedPath ? ev.composedPath() : [ev.target];
+  const link = path.find(node => node && node.localName === "a" && node.hasAttribute && node.hasAttribute("href"));
+  if (!link) return;
+  const inMail = path.some(node => node && node.classList && (node.classList.contains("letter") || node.classList.contains("history-body") || node.classList.contains("body-sig")));
+  if (!inMail) return;
+  ev.preventDefault();
+  if (path.some(node => node && node.id === "compose-body")) return;
+  const href = String(link.getAttribute("href") || "").trim();
+  if (!href || href.startsWith("#")) return;
+  openNoteLink(href);
+}, true);
+
+function bindNoteLinks(root) {
+  if (!root) return;
+  root.querySelectorAll("a.note-link").forEach(link => {
+    if (link.dataset.noteBound) return;
+    link.dataset.noteBound = "1";
+    link.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openNoteLink(link.getAttribute("href"));
+    });
+    link.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openNoteLink(link.getAttribute("href"));
+    });
+  });
+}
+
+function htmlFragment(raw) {
+  const marked = String(raw).match(/<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i);
+  if (marked) return marked[1].trim();
+  const body = String(raw).match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  return (body ? body[1] : String(raw)).trim();
+}
+
+let toastTimer;
+function toast(text, action) {
+  let el = document.getElementById("toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "toast";
+    el.className = "toast";
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-action";
+    btn.textContent = action.label;
+    btn.onclick = () => { el.remove(); action.run(); };
+    el.appendChild(btn);
+  }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), action ? 6000 : 2200);
+}
+
+function tauriInvoke(cmd, args) {
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals || !internals.invoke) return null;
+  return internals.invoke(cmd, args || {});
+}
+
+function inDesktop() {
+  return !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+}
