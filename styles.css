@@ -3951,6 +3951,8 @@
     body[data-folders="closed"][data-view="calendar"] .shell { grid-template-columns: 48px minmax(0, 1fr); }
     /* Reading in one pane: the ✕ before the subject goes back to the list. */
     body[data-view="mail"][data-open="1"] .close-message { display: inline-grid; }
+    /* It's taller than the subject, so the row needs room above for its box. */
+    body[data-view="mail"][data-open="1"] .read-subject { padding-top: 4px; }
   }
 
 .reminder-row .event-show { margin-right: 12px; }
@@ -4227,6 +4229,7 @@ body[data-read="window"] .shell > :not(.reading) { display: none; }
 body[data-read="window"] .shell { display: block; height: 100%; }
 html body[data-read="window"] .shell > .reading { display: flex; height: 100%; }
 html body[data-read="window"] .close-message { display: inline-grid; }
+html body[data-read="window"] .read-subject { padding-top: 4px; }
 
 @media print {
   html, body { background: #fff !important; color: #000 !important; height: auto !important; overflow: visible !important; }

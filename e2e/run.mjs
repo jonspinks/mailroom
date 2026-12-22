@@ -1212,6 +1212,9 @@ test("narrow and reading a message: the close button, Mail or Escape go back to 
     same(await shown(".shell > .list"), false, "hovering Mail pops nothing out");
     const box = await p.evaluate(() => { const b = document.getElementById("close-message").getBoundingClientRect(); const h = document.querySelector(".read-subject h2").getBoundingClientRect(); return [b.left < h.left + 40, b.top < h.bottom]; });
     same(box, [true, true], "the close button sits before the subject");
+    // The toolbar above is painted over this row, so nothing may slide up under it.
+    const edges = await p.evaluate(() => { const b = document.getElementById("close-message"), r = b.getBoundingClientRect(); return [r.top + 0.5, r.bottom - 0.5].map(y => document.elementFromPoint(r.left + r.width / 2, y) === b); });
+    same(edges, [true, true], "the close button's box isn't cut off");
     await p.click("#close-message"); await wait(200);
     same([await shown(".shell > .list"), await p.evaluate(() => document.body.dataset.open)], [true, "0"], "the close button goes back to the list");
 
