@@ -2075,6 +2075,34 @@ function bindCompose(root, ctx) {
     keepCaret();
     insertPictures(files.map((file, i) => file.name ? file : new File([file], "pasted-" + (i + 1) + "." + ((file.type.split("/")[1] || "png").replace("jpeg", "jpg")), { type: file.type })), "large");
   });
+  // The app's own web view gives the page no files on a paste (as with drops,
+  // https://webkit.org/b/271957). It puts the picture in itself, with a blob:
+  // address that means nothing outside this window, so it was sent as an
+  // empty picture. Such a picture is read back and kept as any other.
+  body.addEventListener("input", () => {
+    const write = body.querySelector(".body-write") || body;
+    write.querySelectorAll('img[src^="blob:"]:not([data-picture-id])').forEach(keepPastedPicture);
+  });
+  async function keepPastedPicture(img) {
+    const id = "pic" + Math.random().toString(36).slice(2, 10);
+    img.dataset.pictureId = id;
+    let error = "That picture could not be pasted. Attach it as a file instead.";
+    try {
+      const whole = await loadPicture(img.getAttribute("src"));
+      const canvas = document.createElement("canvas");
+      canvas.width = whole.naturalWidth;
+      canvas.height = whole.naturalHeight;
+      canvas.getContext("2d").drawImage(whole, 0, 0);
+      pictureOriginals.set(id, { url: canvas.toDataURL("image/png"), type: "image/png" });
+      if (await sizeInlinePicture(img, "large", body)) error = "";
+      else error = "That picture is too large to put in the message. Attach it as a file instead.";
+    } catch (err) {}
+    if (error) {
+      img.remove();
+      toast(error);
+    }
+    changed();
+  }
   // The size bar for a picture in the message.
   const picBar = document.createElement("div");
   picBar.className = "pic-size-float";

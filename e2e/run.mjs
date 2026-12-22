@@ -1638,6 +1638,27 @@ test("pictures go in the message or attach, at Small, Medium, Large or Original"
   expect(!html.includes("data-picture-id") && !html.includes("pic-size"), "no editing bits are sent");
 });
 
+test("a picture the web view pastes by itself is kept, not sent empty", { fake: true }, async ({ p, toast }) => {
+  await p.click("#compose"); await wait(300);
+  await p.click("#compose-body"); await p.keyboard.type("Look: ");
+  // As WebKitGTK does it: no files in the paste, only an <img> with a blob: address.
+  const paste = (broken) => p.evaluate(async (broken) => {
+    const canvas = document.createElement("canvas"); canvas.width = 1600; canvas.height = 400;
+    canvas.getContext("2d").fillRect(0, 0, 900, 400);
+    const blob = broken ? new Blob(["not a picture"], { type: "image/png" }) : await new Promise(done => canvas.toBlob(done));
+    document.execCommand("insertHTML", false, `<img src="${URL.createObjectURL(blob)}">`);
+  }, !!broken);
+  await paste(); await wait(500);
+  const img = await p.$eval("#compose-body .body-write img", i => ({ src: i.src.slice(0, 11), size: i.dataset.size, wide: i.naturalWidth > 100, before: i.closest("p, div").textContent.includes("Look:") }));
+  same(img, { src: "data:image/", size: "large", wide: true, before: true }, "it becomes a picture of the message, at Large, where it was pasted");
+  same(await p.$eval("#compose-body .body-write", w => /<img[^>]+src="data:image/.test(sanitizeMailHtml(w.innerHTML, false))), true, "and is still there in what is sent");
+  await p.click("#compose-body .body-write img"); await wait(100);
+  expect(await p.$eval("#compose-form .pic-size-float", b => !b.hidden), "with the size bar");
+  await paste(true); await wait(300);
+  same(await p.$$eval("#compose-body .body-write img", l => l.length), 1, "one that can't be read is not left behind");
+  expect((await toast()).includes("could not be pasted"), "and says so", await toast());
+});
+
 test("a pasted picture goes in at Large, and every size can be picked after it", { fake: true }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-body"); await p.keyboard.type("Look ");
