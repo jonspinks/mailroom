@@ -7543,8 +7543,8 @@ function openEventForm(seed) {
         <textarea class="event-notes" name="notes" placeholder="Add notes" aria-label="Notes">${esc(seed.notes || "")}</textarea>
       </div>
     </form>`;
-  document.getElementById("backdrop").onclick = closePop;
-  popRoot.querySelector("#cancel").onclick = closePop;
+  document.getElementById("backdrop").onclick = leaveEventForm;
+  popRoot.querySelector("#cancel").onclick = leaveEventForm;
   const storedMeeting = () => events.find(item => item.id === seed.id) || allday.find(item => item.id === seed.id);
   const mailMode = (mode) => {
     const ev = storedMeeting();
@@ -7810,6 +7810,10 @@ function openEventForm(seed) {
     deleteCalendarEvent(ev.id, ev.start == null ? "all" : "timed");
   };
   if (!editing) form.querySelector("[name=title]").focus();
+  // Whether anything was changed since it opened, for leaveEventForm.
+  const filled = () => JSON.stringify([[...form.elements].filter(el => el.name || el === inviteInput).map(el => (el.type === "checkbox" ? el.checked : el.value)), people.map(person => person.email), reply]);
+  const opened = filled();
+  form.changed = () => !readOnly && filled() !== opened;
   form.onsubmit = (e) => {
     e.preventDefault();
     const data = new FormData(form);
@@ -7872,6 +7876,34 @@ function openEventForm(seed) {
   };
 }
 
+// The close button, a click outside and Escape all leave an open event this
+// way (2.3.4): changes are not thrown away without asking.
+async function leaveEventForm() {
+  const form = document.getElementById("event-form");
+  if (!form || !form.changed()) return closePop();
+  const at = document.activeElement;
+  const choice = await chooseDialog("Discard your changes?", "This event has changes that are not saved.", [{ value: "discard", label: "Discard changes", danger: true }]);
+  if (!form.isConnected) return;
+  if (choice === "discard") closePop();
+  else if (at && at.isConnected) at.focus();
+}
+
+// Escape closes an open event, wherever the focus is: one opened from
+// the calendar leaves it there. A list open inside the event closes first.
+// Seen on its way down, so a list or question that closes itself with this
+// same key still counts as open.
+document.addEventListener("keydown", (ev) => {
+  const form = document.getElementById("event-form");
+  if (ev.key !== "Escape" || ev.isComposing || !form) return;
+  const menu = document.getElementById("row-menu");
+  if (floatPicker || document.getElementById("choose-layer") || document.getElementById("discard-confirm") || document.getElementById("viewer") || (menu && !menu.hidden)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const people = document.getElementById("event-suggest");
+  if (people && !people.hidden) { people.hidden = true; return; }
+  leaveEventForm();
+}, true);
+
 window.addEventListener("resize", () => {
   const kept = shownHour();
   if (kept != null) calTopHour = kept;
@@ -7909,7 +7941,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.3";
+const APP_VERSION = "2.3.4";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
