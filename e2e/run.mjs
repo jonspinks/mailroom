@@ -4367,6 +4367,63 @@ test("compose bar follows Outlook: full ribbon in a new message, none in an inli
   same(await p.evaluate(() => localStorage.getItem("mailroom-format-bar")), "1", "remembered");
 });
 
+test("Symbol: found by name, put in at the caret, and the last ones used come first (#254)", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => localStorage.removeItem("mailroom-symbols"));
+  await p.click("#compose"); await wait(300);
+  const text = () => p.$eval("#compose-body .body-write", w => w.textContent.replace(/\u00a0/g, " ").trim());
+  const open = () => p.evaluate(() => !!document.getElementById("symbol-menu"));
+  const names = () => p.$$eval("#symbol-menu [data-symbol]", b => b.map(x => x.title));
+  const lit = () => p.$eval("#symbol-menu .symbol-name", n => n.textContent);
+  const button = '#compose-form [data-cmd="symbol"]';
+  await p.click("#compose-body"); await p.keyboard.type("Price: 20 each");
+  for (let i = 0; i < 5; i++) await p.keyboard.press("ArrowLeft");
+  // By name, with the keyboard.
+  await p.click(button); await wait(80);
+  same(await p.evaluate(() => document.activeElement.id), "symbol-find", "it opens ready to type a name");
+  await p.keyboard.type("eur"); await wait(40);
+  same(await names(), ["Euro"], "the name finds it");
+  await p.keyboard.press("Enter"); await wait(60);
+  same([await open(), await text()], [false, "Price: 20€ each"], "Enter puts it in where the caret was");
+  await p.keyboard.type("!"); await wait(40);
+  same(await text(), "Price: 20€! each", "and typing carries on after it");
+  await p.keyboard.press("Backspace");
+  // The arrows, and Escape.
+  await p.click(button); await wait(80);
+  same([(await names())[0], await lit()], ["Euro", "Euro"], "the one just used is first");
+  await p.keyboard.press("ArrowDown"); await wait(30);
+  same(await lit(), "Euro", "Down goes to the grid below");
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowDown"); await wait(30);
+  same(await lit(), "Degree", "right one, down one");
+  await p.keyboard.press("ArrowUp"); await wait(30);
+  same(await lit(), "Pound", "and back up");
+  await p.keyboard.press("Escape"); await wait(60);
+  same([await open(), await p.evaluate(() => !!document.getElementById("compose-form"))], [false, true], "Escape closes the picker, not the message");
+  await p.keyboard.type("?"); await wait(40);
+  same(await text(), "Price: 20€? each", "with the caret where it was");
+  // The mouse, over a selection; undo takes it back.
+  await p.evaluate(() => { const w = document.querySelector("#compose-body .body-write"), tw = document.createTreeWalker(w, NodeFilter.SHOW_TEXT); let n; while ((n = tw.nextNode())) if (n.data.includes("each")) { const r = document.createRange(); r.setStart(n, n.data.indexOf("each")); r.setEnd(n, n.data.indexOf("each") + 4); getSelection().removeAllRanges(); getSelection().addRange(r); } });
+  await p.click(button); await wait(80);
+  await p.click('#symbol-menu [data-symbol="½"]'); await wait(60);
+  same(await text(), "Price: 20€? ½", "it takes the place of the selected text");
+  await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(60);
+  same(await text(), "Price: 20€? each", "and Ctrl+Z brings that back");
+  await p.click(button); await wait(80);
+  same((await names()).slice(0, 2), ["One half", "Euro"], "newest first");
+  await p.keyboard.type("zzz"); await wait(40);
+  same([await names(), /No symbol by that name/.test(await p.$eval("#symbol-menu", m => m.textContent))], [[], true], "it says when there is none");
+  await p.keyboard.press("Enter"); await wait(40);
+  same(await open(), true, "and Enter then does nothing");
+  await p.click(button); await wait(60);
+  same(await open(), false, "the button closes it too");
+  // No room in the bar: under More formatting.
+  await p.$eval("#compose-form .format-bar", b => { b.style.width = "400px"; }); await wait(60);
+  same(await p.$eval(button, b => !!b.offsetParent), false, "a narrow bar leaves it out");
+  await p.click("#compose-form [data-format-more]"); await wait(100);
+  await p.click('#format-more-menu [data-more-cmd="symbol"]'); await wait(80);
+  same(await open(), true, "and More formatting has it");
+  await p.evaluate(() => localStorage.removeItem("mailroom-symbols"));
+});
+
 test("compose: what you type shows at the size it is sent, 12pt as Outlook", { fake: true }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-body"); await wait(100);
