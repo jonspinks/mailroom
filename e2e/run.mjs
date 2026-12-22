@@ -3066,8 +3066,7 @@ test("calendar search: Enter lists every match beside the calendar, by date, aro
   await p.evaluate(() => { [...document.querySelectorAll("#cal-results .result")].find(e => e.textContent.includes("Single")).click(); }); await wait(400);
   expect(await p.$("#pop-root .event-editor"), "a loaded event opens");
   await p.keyboard.press("Escape"); await wait(200);
-  same([await shown(), await p.$eval("#q", q => q.value)], [true, "kiln"], "Escape leaves the results behind an open event");
-  await p.evaluate(() => closePop());
+  same([!!(await p.$("#pop-root .event-editor")), await shown(), await p.$eval("#q", q => q.value)], [false, true, "kiln"], "Escape closes the event and leaves the results behind it");
   await p.keyboard.press("Escape"); await wait(200);
   same([await shown(), await p.$eval("#q", q => q.value)], [false, ""], "with nothing open it closes them and clears the box");
   // An account that cannot be searched says so, and can be tried again.
@@ -6220,7 +6219,7 @@ test("in Calendar the search box finds events, and Enter lists them", { fake: fa
   await p.click("#q-suggest [data-suggest-event]"); await wait(500);
   expect(await p.$("#pop-root .dialog, #pop-root form"), "choosing one opens the event");
   await p.keyboard.press("Escape"); await wait(200);
-  await p.evaluate(() => closePop());
+  same(!!(await p.$("#pop-root form")), false, "and Escape closes it");
   await p.click("#q"); await p.type("#q", "zzzz"); await wait(300);
   same(await p.$eval("#q-suggest .suggest-none", e => e.textContent.trim()), "No events match.", "nothing found says so");
   expect(await p.$eval("#q-suggest", e => e.textContent.includes("Search mail for")), "and offers to search mail");
@@ -6249,6 +6248,57 @@ test("an opened message keeps its files when a sync brings it again without them
   await wait(400);
   const after = await names();
   expect(after.some(n => n.includes("plan.pdf")) && !after.includes("Attachment"), "still the files, not one Attachment", after);
+});
+
+test("closing an open event: Escape takes one layer at a time, and changes are asked about", { fake: false }, async ({ p }) => {
+  const open = () => p.evaluate(() => !!document.getElementById("event-form"));
+  const asked = () => p.evaluate(() => !!document.getElementById("choose-layer"));
+  const press = async (key) => { await p.keyboard.press(key); await wait(150); };
+  await p.click("#rail-cal"); await wait(400);
+  const chip = async () => { await p.click("#cal .event", { offset: { x: 12, y: 6 } }); await wait(300); };
+  await chip();
+  same(await open(), true, "an event opens from the calendar");
+  await press("Escape");
+  same([await open(), await asked()], [false, false], "Escape closes it, with the focus still on the calendar");
+  // A list inside it closes first.
+  await chip();
+  await p.click("#event-form .date-btn"); await wait(150);
+  await press("Escape");
+  same([await p.evaluate(() => !!floatPicker), await open()], [false, true], "the date picker closes first");
+  await p.type("#event-invite", "a"); await wait(150);
+  same(await p.$eval("#event-suggest", s => s.hidden), false, "people are suggested");
+  await press("Escape");
+  same([await p.$eval("#event-suggest", s => s.hidden), await open(), await asked()], [true, true, false], "then the suggested people");
+  await press("Backspace"); await press("Escape");
+  same([await open(), await asked()], [false, false], "with nothing changed, the event");
+  // Changes are asked about.
+  await chip();
+  await p.click("#event-form [name=title]"); await p.keyboard.type("x");
+  await press("Escape");
+  same([await open(), await asked()], [true, true], "a changed one asks");
+  await press("Escape");
+  same([await open(), await asked(), await p.evaluate(() => document.activeElement.name)], [true, false, "title"], "Escape there goes back to the event");
+  await press("Escape"); await p.click('#choose-layer [data-choose="discard"]'); await wait(150);
+  same([await open(), await p.evaluate(() => events.some(e => /x$/.test(e.title)))], [false, false], "Discard closes it, unsaved");
+  // The close button and a click outside ask the same.
+  for (const [name, leave] of [["the close button", () => p.click("#event-form #cancel")], ["a click outside", () => p.mouse.click(5, 300)]]) {
+    await chip();
+    await leave(); await wait(150);
+    same([await open(), await asked()], [false, false], name + " closes an unchanged one at once");
+    await chip();
+    await p.click("#event-form [name=title]"); await p.keyboard.type("x");
+    await leave(); await wait(150);
+    same([await open(), await asked()], [true, true], name + " asks about a changed one");
+    await p.click("#choose-layer .dialog-actions [data-choose-dismiss]"); await wait(150);
+    expect(await p.$eval("#event-form [name=title]", t => t.value.endsWith("x")), "Cancel keeps the changes");
+    await leave(); await wait(150);
+    await p.click('#choose-layer [data-choose="discard"]'); await wait(150);
+    same(await open(), false, "Discard closes it");
+  }
+  // A new event, still empty, closes at once.
+  await p.evaluate(() => openEventForm({})); await wait(150);
+  await press("Escape");
+  same([await open(), await asked()], [false, false], "an untouched new event closes");
 });
 
 test("moving to another folder, or between Work and Personal, ends the search", { fake: true }, async ({ p }) => {
