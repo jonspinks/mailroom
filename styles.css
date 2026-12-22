@@ -2739,6 +2739,16 @@
   .file-catch { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; }
   .file-catch[hidden] { display: none; }
   .pic-size-float { position: absolute; z-index: 20; }
+  /* The button that follows a paste, and its choices. */
+  form:has(> .paste-float) { position: relative; }
+  .paste-float { position: absolute; z-index: 21; }
+  .paste-float[hidden], .paste-menu[hidden] { display: none; }
+  .paste-open { display: inline-flex; align-items: center; gap: 3px; padding: 3px 5px; border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--panel); color: inherit; font-size: var(--text-label); box-shadow: var(--shadow); }
+  .paste-menu { position: absolute; left: 0; top: calc(100% + 2px); display: grid; width: max-content; padding: 3px; border: 1px solid var(--line-strong); border-radius: min(6px, var(--r-max)); background: var(--panel); box-shadow: var(--shadow); }
+  .paste-float.up .paste-menu { top: auto; bottom: calc(100% + 2px); }
+  .paste-menu button { border: 0; border-radius: min(4px, var(--r-max)); background: transparent; color: inherit; padding: 6px 12px; text-align: left; font-size: var(--text-ui); }
+  .paste-menu button:hover, .paste-menu button:focus-visible, .paste-open:hover { background: var(--hover); }
+  .paste-menu button[aria-checked="true"] { color: var(--blue-ink); font-weight: var(--weight-semibold); }
   .pic-size-float[hidden] { display: none; }
   .pic-size { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: min(6px, var(--r-max)); background: var(--panel); box-shadow: var(--shadow); }
   .pic-size button { border: 0; border-radius: min(4px, var(--r-max)); background: transparent; color: inherit; padding: 4px 10px; font-size: var(--text-label); }

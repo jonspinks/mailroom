@@ -4430,6 +4430,81 @@ test("compose: Link inserts, edits and removes a link on a word, as from the rig
   same([await p.$(".link-dialog"), !!(await p.$("#compose-form"))], [null, true], "Escape closes only the dialog");
 });
 
+test("compose: Markdown is told from ordinary text, and turned into formatting", {}, async ({ p }) => {
+  const told = await p.evaluate(() => Object.fromEntries(Object.entries({
+    bold: "This is **important** today", link: "See [the plan](https://example.org/plan)", list: "Buy:\n- milk\n- eggs", numbers: "1. one\n2. two", heading: "# Notes\n\nHello", fence: "```\nls\n```",
+    prose: "Hello Sam,\n\nSee you at 3 * 4 = 12.\nJon", script: "#!/bin/sh\n# copy the files\ncp a b\n# done\nexit 0", powers: "x = 2**3**4 and a**b", oneDash: "Agenda\n- lunch", signature: "Thanks\n-- \nJon", brackets: "call(a)[0](b) and [x](y)", names: "my_file_name and __init__"
+  }).map(([k, v]) => [k, looksLikeMarkdown(v)])));
+  same(told, { bold: true, link: true, list: true, numbers: true, heading: true, fence: true, prose: false, script: false, powers: false, oneDash: false, signature: false, brackets: false, names: false }, "which texts are Markdown");
+  const made = async (text) => p.evaluate(t => markdownHtml(t), text);
+  same(await made("# Plan\n\n\nHello **big *old* world**, `a<b` and ~~no~~"), '<p><span style="font-size: 18pt"><b>Plan</b></span></p><p><br></p><p>Hello <b>big <i>old</i> world</b>, <span style="font-family: Consolas, \'Courier New\', monospace">a&lt;b</span> and <s>no</s></p>', "heading, one blank line, bold, italic, code, strikethrough");
+  same(await made("- one\n  - inner\n  - more\n- [x] two\n\n3. three\n4. four"), "<ul><li>one<ul><li>inner</li><li>more</li></ul></li><li>\u2611 two</li></ul><ol start=\"3\"><li>three</li><li>four</li></ol>", "lists, one inside another");
+  same(await made("[a](https://example.org/x_(y)) [b](javascript:alert(1)) <https://example.org>"), '<p><a href="https://example.org/x_(y)">a</a> [b](javascript:alert(1)) <a href="https://example.org">https://example.org</a></p>', "web links only");
+  same(await made("<img src=x onerror=alert(1)> **<b>x</b>**\nsnake_case_name 2*3*4 \\*kept\\*"), "<p>&lt;img src=x onerror=alert(1)&gt; <b>&lt;b&gt;x&lt;/b&gt;</b></p><p>snake_case_name 2*3*4 *kept*</p>", "HTML in it stays text, and so do names and sums");
+  // Long and awkward text must not hang the window.
+  const took = await p.evaluate(() => { const t = performance.now(); for (const x of ["*", "**a", "[", "`", "_a", "[a](https://", "- a\n  "]) { const s = x.repeat(Math.floor(20000 / x.length)); looksLikeMarkdown(s); markdownHtml(s); } return performance.now() - t; });
+  expect(took < 3000, "awkward text is quick", took);
+});
+
+test("compose: paste options change how a paste came in, and Settings has the usual way", { fake: true }, async ({ p }) => {
+  const write = "#compose-body .body-write";
+  const paste = (html, text) => p.evaluate((html, text) => {
+    const dt = new DataTransfer(); if (html) dt.setData("text/html", html); if (text) dt.setData("text/plain", text);
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, html, text);
+  const HTML = '<p style="color: rgb(200, 0, 0); font-family: Georgia">Red <b>bold</b></p><script>window.bad = 1</scr' + 'ipt>';
+  const look = () => p.$eval(write, w => ({ text: w.textContent.replace(/\u00a0/g, " ").trim(), bold: !!w.querySelector("b"), colour: /rgb\(200, 0, 0\)/.test(w.innerHTML), chip: !document.querySelector(".paste-float").hidden }));
+  const pick = async way => { await p.click(".paste-float [data-paste-open]"); await p.click(`.paste-float [data-paste-way="${way}"]`); await wait(80); };
+  await p.click("#compose"); await wait(300);
+  await p.click("#compose-body"); await p.keyboard.type("Hi ");
+  await paste(HTML, "Red bold"); await wait(80);
+  same(await look(), { text: "Hi Red bold", bold: true, colour: false, chip: true }, "merged to begin with, with the button");
+  same(await p.$$eval(".paste-float [data-paste-way]", l => l.map(b => [b.textContent, b.getAttribute("aria-checked")])), [["Merge formatting", "true"], ["Keep source formatting", "false"], ["Keep text only", "false"]], "the three ways");
+  await pick("source");
+  same(await look(), { text: "Hi Red bold", bold: true, colour: true, chip: true }, "source keeps the colour");
+  await pick("text");
+  same(await look(), { text: "Hi Red bold", bold: false, colour: false, chip: true }, "text only");
+  await pick("merge");
+  same(await look(), { text: "Hi Red bold", bold: true, colour: false, chip: true }, "and back");
+  same(await p.evaluate(() => window.bad), undefined, "no script ran");
+  // Typing goes on after the paste, and puts the button away.
+  await p.keyboard.type("!"); await wait(50);
+  same(await look(), { text: "Hi Red bold!", bold: true, colour: false, chip: false }, "typing puts the button away");
+  // Ctrl on its own opens it, arrows and Enter choose, Escape closes only it.
+  await paste(HTML, "Red bold"); await wait(80);
+  await p.keyboard.down("Control"); await p.keyboard.up("Control"); await wait(50);
+  await p.keyboard.press("ArrowUp"); await p.keyboard.press("Enter"); await wait(80);
+  same(await p.$$eval(write + " b", l => l.length), 1, "Keep text only from the keyboard");
+  await p.keyboard.press("Escape"); await wait(80);
+  same([(await look()).chip, !!(await p.$("#compose-form"))], [false, true], "Escape puts the button away and leaves the message open");
+  // Markdown, and Ctrl+Shift+V, which leaves it as it is.
+  await paste("", "- **one**\n- two"); await wait(80);
+  same(await p.$$eval(write + " li", l => l.map(x => x.innerHTML)), ["<b>one</b>", "two"], "Markdown becomes a list");
+  same(await p.$$eval(".paste-float [data-paste-way]", l => l.map(b => b.textContent)), ["Turn Markdown into formatting", "Keep text only"], "with its own two choices");
+  await pick("text");
+  same(await p.$eval(write, w => [w.querySelectorAll("li").length, w.textContent.includes("- **one**")]), [0, true], "back to the text as copied");
+  const plainKey = () => p.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })));
+  await plainKey(); await paste("", "- **three**\n- four"); await wait(80);
+  same(await p.$$eval(write + " li", l => l.length), 0, "Ctrl+Shift+V does not turn Markdown into formatting");
+  await plainKey(); await paste(HTML, ""); await wait(80);
+  same([(await look()).chip, await p.$$eval(write + " b", l => l.length)], [false, 1], "nor keep any, and it asks nothing");
+  // A table can't be merged: it comes in as copied, or as text.
+  await paste("<table><tr><td>a</td><td>b</td></tr></table>", ""); await wait(80);
+  same([await p.$$eval(write + " table", l => l.length), await p.$$eval(".paste-float [data-paste-way]", l => l.map(b => b.dataset.pasteWay))], [1, ["source", "text"]], "a table");
+});
+
+test("the way to paste is chosen in Settings and kept", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => showSettings("mail")); await wait(300);
+  same(await p.$eval("#paste-way", s => s.value), "merge", "merge to begin with");
+  await p.select("#paste-way", "text"); await wait(100);
+  same(await p.evaluate(() => localStorage.getItem("mailroom-paste")), "text", "kept");
+  await p.reload(); await wait(800);
+  await p.click("#compose"); await wait(300); await p.click("#compose-body");
+  await p.evaluate(() => { const dt = new DataTransfer(); dt.setData("text/html", "<p><b>Bold</b></p>"); dt.setData("text/plain", "Bold"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); });
+  await wait(80);
+  same(await p.$eval("#compose-body .body-write", w => [w.textContent.trim(), !!w.querySelector("b")]), ["Bold", false], "a paste follows it");
+});
+
 test("compose: pasted lines become paragraphs, so Numbers lists them all", { fake: true }, async ({ p }) => {
   await p.click("#compose"); await wait(300);
   await p.click("#compose-body"); await wait(100);
