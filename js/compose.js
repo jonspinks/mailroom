@@ -659,6 +659,124 @@ const MORE_FORMATS = [
   ["removeFormat", "Clear formatting"]
 ];
 
+// The symbols offered in compose (#254), each with the words that find it.
+const SYMBOLS = [
+  ["€", "Euro"], ["£", "Pound"], ["¥", "Yen, yuan"], ["¢", "Cent"], ["§", "Section"], ["¶", "Paragraph, pilcrow"],
+  ["©", "Copyright"], ["®", "Registered"], ["™", "Trademark"], ["°", "Degree"], ["№", "Number, numero"], ["•", "Bullet, dot"],
+  ["–", "En dash"], ["—", "Em dash"], ["…", "Ellipsis"], ["“", "Left double quote"], ["”", "Right double quote"], ["’", "Apostrophe, right single quote"],
+  ["«", "Left guillemet, quote"], ["»", "Right guillemet, quote"], ["¿", "Inverted question mark"], ["¡", "Inverted exclamation mark"], ["†", "Dagger"], ["‡", "Double dagger"],
+  ["±", "Plus or minus"], ["×", "Multiply, times"], ["÷", "Divide"], ["≈", "About, almost equal"], ["≠", "Not equal"], ["∞", "Infinity"],
+  ["≤", "Less than or equal"], ["≥", "Greater than or equal"], ["√", "Square root"], ["∑", "Sum, sigma"], ["µ", "Micro, mu"], ["π", "Pi"],
+  ["½", "One half, fraction"], ["¼", "One quarter, fraction"], ["¾", "Three quarters, fraction"], ["¹", "Superscript one"], ["²", "Squared, superscript two"], ["³", "Cubed, superscript three"],
+  ["←", "Left arrow"], ["→", "Right arrow"], ["↑", "Up arrow"], ["↓", "Down arrow"], ["⇒", "Implies, double arrow"], ["Ω", "Omega, ohm"],
+  ["✓", "Check mark, tick"], ["✗", "Cross, ballot x"], ["☐", "Empty box, checkbox"], ["☑", "Ticked box, checked checkbox"], ["★", "Star, filled"], ["☆", "Star, outline"]
+];
+const SYMBOL_RECENTS = 8;
+
+// The last symbols used, newest first.
+function recentSymbols() {
+  try {
+    const kept = JSON.parse(localStorage.getItem("mailroom-symbols") || "[]");
+    return (Array.isArray(kept) ? kept : []).map(sign => SYMBOLS.find(([s]) => s === sign)).filter(Boolean).slice(0, SYMBOL_RECENTS);
+  } catch (e) { return []; }
+}
+
+function keepRecentSymbol(sign) {
+  const signs = [sign, ...recentSymbols().map(([s]) => s).filter(s => s !== sign)].slice(0, SYMBOL_RECENTS);
+  try { localStorage.setItem("mailroom-symbols", JSON.stringify(signs)); } catch (e) {}
+}
+
+// Every word typed has to begin a word of the name, or be the symbol itself.
+function findSymbols(text) {
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return SYMBOLS.filter(([sign, name]) => {
+    const names = name.toLowerCase().split(/[\s,]+/);
+    return words.every(w => w === sign.toLowerCase() || names.some(n => n.startsWith(w)));
+  });
+}
+
+// The symbol picker, under a button of the format bar. The keyboard stays in
+// its search box: arrows move over the grid, Enter picks, Escape closes.
+function openSymbolPicker(anchor, pick, closed) {
+  const old = document.getElementById("symbol-menu");
+  if (old) { old.close(); closed(); return; }
+  const menu = document.createElement("div");
+  menu.id = "symbol-menu";
+  menu.className = "symbol-menu";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "Insert a symbol");
+  menu.innerHTML = `<input type="search" id="symbol-find" placeholder="Find a symbol" aria-label="Find a symbol" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="symbol-list"><div id="symbol-list" role="listbox" aria-label="Symbols"></div><div class="symbol-name" aria-hidden="true"></div>`;
+  document.body.appendChild(menu);
+  const find = menu.querySelector("#symbol-find");
+  const list = menu.querySelector("#symbol-list");
+  const name = menu.querySelector(".symbol-name");
+  let at = 0;
+  const cells = () => [...list.querySelectorAll("[data-symbol]")];
+  const show = (index) => {
+    const all = cells();
+    at = Math.max(0, Math.min(all.length - 1, index));
+    all.forEach((cell, i) => cell.setAttribute("aria-selected", String(i === at)));
+    const cell = all[at];
+    name.textContent = cell ? cell.title : "";
+    if (cell) { find.setAttribute("aria-activedescendant", cell.id); cell.scrollIntoView({ block: "nearest" }); }
+    else find.removeAttribute("aria-activedescendant");
+  };
+  const paint = () => {
+    const recent = find.value.trim() ? [] : recentSymbols();
+    const found = findSymbols(find.value);
+    let id = 0;
+    const grid = (items) => `<div class="symbol-grid" role="group">${items.map(([sign, label]) => `<button type="button" tabindex="-1" role="option" id="symbol-${id++}" data-symbol="${sign}" title="${esc(label.split(",")[0])}" aria-label="${esc(label.split(",")[0])}">${sign}</button>`).join("")}</div>`;
+    list.innerHTML = (recent.length ? `<p>Recent</p>${grid(recent)}<p>All symbols</p>` : "") + (found.length ? grid(found) : `<p>No symbol by that name.</p>`);
+    show(0);
+  };
+  // Up and Down go to the nearest symbol on the next line, over the headings.
+  const move = (dir) => {
+    const all = cells();
+    const here = all[at];
+    if (!here) return;
+    const from = here.getBoundingClientRect();
+    for (let i = at + dir; i >= 0 && i < all.length; i += dir) {
+      const to = all[i].getBoundingClientRect();
+      if (dir > 0 ? to.top <= from.top : to.top >= from.top) continue;
+      const line = all.filter(cell => cell.getBoundingClientRect().top === to.top);
+      show(all.indexOf(line[Math.min(line.length - 1, at - all.findIndex(cell => cell.getBoundingClientRect().top === from.top))]));
+      return;
+    }
+  };
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("resize", close);
+  };
+  function outside(ev) { if (!menu.contains(ev.target) && !anchor.contains(ev.target)) close(); }
+  const choose = (cell) => {
+    if (!cell) return;
+    keepRecentSymbol(cell.dataset.symbol);
+    close();
+    pick(cell.dataset.symbol);
+  };
+  menu.close = close;
+  document.addEventListener("mousedown", outside, true);
+  window.addEventListener("resize", close);
+  list.addEventListener("mousedown", ev => ev.preventDefault());
+  list.addEventListener("mousemove", ev => { const cell = ev.target.closest("[data-symbol]"); if (cell) { const i = cells().indexOf(cell); if (i !== at) show(i); } });
+  list.addEventListener("click", ev => choose(ev.target.closest("[data-symbol]")));
+  find.addEventListener("input", paint);
+  menu.addEventListener("keydown", ev => {
+    ev.stopPropagation();
+    const step = { ArrowRight: () => show(at + 1), ArrowLeft: () => show(at - 1), ArrowDown: () => move(1), ArrowUp: () => move(-1), Enter: () => choose(cells()[at]), Escape: () => { close(); closed(); }, Tab: () => { close(); closed(); } }[ev.key];
+    if (!step || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    ev.preventDefault();
+    step();
+  });
+  paint();
+  const spot = anchor.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(spot.left - 30, innerWidth - menu.offsetWidth - 8)) + "px";
+  const below = spot.bottom + 4;
+  menu.style.top = (below + menu.offsetHeight + 8 <= innerHeight ? below : Math.max(8, spot.top - menu.offsetHeight - 4)) + "px";
+  find.focus();
+}
+
 // The formatting bar, laid out as Outlook's Message ribbon: undo, font and
 // size, text styles, colours, lists, more, then Attach and Link.
 function formatBarHtml({ attach = true, assistant = true, hidden = false } = {}) {
@@ -687,6 +805,7 @@ function formatBarHtml({ attach = true, assistant = true, hidden = false } = {})
           ${attach ? `<button class="attach-btn" type="button" id="add-file"${skip} title="Attach" aria-label="Attach"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 8.4l3.1-3.1a1.9 1.9 0 012.7 2.7L7.8 12.2a3 3 0 01-4.2-4.2L8 3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <input class="file-picker" id="compose-file-picker" type="file" multiple tabindex="-1" aria-hidden="true">` : ""}
           <button type="button" class="format-icon" data-cmd="link"${skip} title="Link" aria-label="Link"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.9 9.1a2.5 2.5 0 003.5 0l2.3-2.3a2.5 2.5 0 00-3.5-3.5l-.9.9M9.1 6.9a2.5 2.5 0 00-3.5 0L3.3 9.2a2.5 2.5 0 003.5 3.5l.9-.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="format-icon symbol-btn" data-cmd="symbol"${skip} title="Symbol" aria-label="Symbol" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 13h3.6v-1.7A4.9 4.9 0 013.2 7a4.8 4.8 0 019.6 0 4.9 4.9 0 01-3 4.3V13h3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button type="button" class="format-icon" data-cmd="availability"${skip} title="Share availability" aria-label="Share availability"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6.4h11.6M5.4 1.8v2.6M10.6 1.8v2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.6 10.2l1.6 1.5 3.2-3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           ${assistant ? assistantButtonHtml() : ""}
         </div>`;
@@ -2663,6 +2782,7 @@ function bindCompose(root, ctx) {
   };
   function runFormat(cmd) {
     if (cmd === "grow" || cmd === "shrink") return stepSize(cmd === "grow" ? 1 : -1);
+    if (cmd === "symbol") return insertSymbol();
     const write = caretInMessage(null);
     if (cmd === "link") {
       editLink(write);
@@ -2717,6 +2837,17 @@ function bindCompose(root, ctx) {
       document.execCommand("insertHTML", false, `<a href="${esc(answer.href)}">${esc(answer.text)}</a>`);
     }
     afterFormat(write);
+  }
+  // A symbol from the picker goes in at the caret, in place of what's selected.
+  function insertSymbol() {
+    keepFormatRange();
+    const range = formatRange;
+    const own = form.querySelector(".format-bar .symbol-btn");
+    openSymbolPicker(own && own.offsetParent ? own : form.querySelector(".format-bar [data-format-more]"), (sign) => {
+      const write = caretInMessage(range);
+      document.execCommand("insertText", false, sign);
+      afterFormat(write);
+    }, () => caretInMessage(range));
   }
   body.linkFromMenu = () => editLink(body.querySelector(".body-write") || body);
   // Share availability (#120): the free times picked go in at the caret.
@@ -2890,7 +3021,9 @@ function bindCompose(root, ctx) {
       // The size buttons are here when the bar has no room for them.
       const step = form.querySelector(".format-bar .size-step");
       const sizes = step && !step.offsetParent ? `<button type="button" role="menuitem" data-more-cmd="grow"><span></span>Larger text</button><button type="button" role="menuitem" data-more-cmd="shrink"><span></span>Smaller text</button><div class="menu-rule"></div>` : "";
-      menu.innerHTML = sizes + MORE_FORMATS.map(([cmd, label], i) => (i === 3 || i === 5 || i === 7 ? `<div class="menu-rule"></div>` : "") + `<button type="button" role="menuitem" data-more-cmd="${cmd}"><span></span>${label}</button>`).join("");
+      const signs = form.querySelector(".format-bar .symbol-btn");
+      const symbol = signs && !signs.offsetParent ? `<div class="menu-rule"></div><button type="button" role="menuitem" data-more-cmd="symbol"><span></span>Symbol…</button>` : "";
+      menu.innerHTML = sizes + MORE_FORMATS.map(([cmd, label], i) => (i === 3 || i === 5 || i === 7 ? `<div class="menu-rule"></div>` : "") + `<button type="button" role="menuitem" data-more-cmd="${cmd}"><span></span>${label}</button>`).join("") + symbol;
       document.body.appendChild(menu);
       const at = moreBtn.getBoundingClientRect();
       menu.style.left = Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8)) + "px";
