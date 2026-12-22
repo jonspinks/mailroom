@@ -3013,10 +3013,73 @@ test("calendar search finds a place, a person or the notes, and shows where it m
   await search("ada (north");
   same((await rows()).map(r => [r[0], r[2], r[3]]), [["Single", "Room 4 (north)", "With Ada Lovelace"]], "found by a person and a place together");
   same(await marks(), ["(north", "Ada"], "brackets are only text");
-  // Enter with nothing loaded that matches opens the server's first.
+  // Down then Enter opens the one chosen.
   await search("lakeside");
-  await p.keyboard.press("Enter"); await wait(300);
+  await p.keyboard.press("ArrowDown"); await p.keyboard.press("Enter"); await wait(300);
   same(await p.evaluate(() => dayFromDate(calFocus) === dayFromDate(new Date(window.__serverHits[0].start))), true, "Enter goes to it");
+});
+
+test("calendar search: Enter lists every match beside the calendar, by date, around today", { fake: true, tz: true, setup: () => {
+  const at = (days, hour) => { const d = new Date(Date.now() + days * 86400000); d.setHours(hour, 0, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
+  const ev = (id, days, extra) => Object.assign({ id, calendarId: "AAMkCal1", title: id, start: at(days, 14), end: at(days, 15), allDay: false, showAs: "busy", notes: "", location: "", organizerName: "", organizerEmail: "", attendees: [], response: "", isOrganizer: true, kind: "singleInstance", seriesMasterId: "" }, extra);
+  window.__serverHits = [
+    ev("Kiln review <late>", 420, { location: "Lakeside", organizerName: "Priya Lakeman", organizerEmail: "priya@example.org" }),
+    ev("Kiln review early", -200, { response: "tentative" }),
+    ev("k-1", 300, { title: "Kiln weekly", kind: "occurrence", seriesMasterId: "kiln" }),
+    ev("k-2", 307, { title: "Kiln weekly", kind: "occurrence", seriesMasterId: "kiln" })
+  ];
+  for (let i = 0; i < 30; i++) window.__serverHits.push(ev("Kiln past " + i, -100 - i));
+  window.__farEvent = window.__serverHits[0];
+} }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); render(); }); await wait(800);
+  // One already loaded, and the server's copy of it with an older title.
+  await p.evaluate(() => { const e = events.find(x => x.title === "Single" && x.live); e.title = "Kiln now"; window.__serverHits.push(Object.assign({}, window.__serverHits[0], { id: e.eventId, title: "Kiln old title" })); });
+  await clear();
+  await p.click("#q"); await p.type("#q", "kiln"); await p.keyboard.press("Enter"); await wait(600);
+  const shown = () => p.$eval("#cal-results", el => !el.hidden && el.getBoundingClientRect().width > 0);
+  same(await shown(), true, "the results open");
+  same(await p.$eval("#q-suggest", b => b.hidden), true, "the short list closes");
+  same(await p.$eval("#q", q => q.value), "kiln", "the text stays in the box");
+  same((await calls("search_events")).map(a => [a.text, !!a.full]), [["kiln", true]], "the full list is asked for, once");
+  expect(await p.$eval("#cal .timegrid", g => g.getBoundingClientRect().width > 200), "the calendar stays beside them");
+  const titles = () => p.$$eval("#cal-results .result-title", els => els.map(e => e.textContent));
+  const all = await titles();
+  same([all[0], all[30], all.slice(31)], ["Kiln review early", "Kiln past 0", ["Kiln now", "Kiln weekly", "Kiln review <late>"]], "in date order, a series once, the loaded copy instead of the server's");
+  same(await p.$eval(".results-note", n => n.textContent), "34 events", "and counted");
+  const order = await p.$eval(".results-list", l => { const kids = [...l.children]; const line = kids.findIndex(k => k.classList.contains("result-today")); const at = t => kids.findIndex(k => k.textContent.includes(t)); return [at("Kiln past 0") < line, line < at("Kiln now")]; });
+  same(order, [true, true], "a line marks today");
+  expect(await p.evaluate(() => { const l = document.querySelector(".results-list"), m = l.querySelector(".result-today").getBoundingClientRect(), b = l.getBoundingClientRect(); return l.scrollTop > 0 && m.top > b.top && m.bottom < b.bottom; }), "and is on screen, with the past above it");
+  const last = await p.$$eval("#cal-results .result", els => { const e = els[els.length - 1]; return { mark: e.querySelector("mark").textContent, small: [...e.querySelectorAll("small")].map(s => s.textContent), html: e.querySelectorAll("late").length }; });
+  same([last.mark, last.html], ["Kiln", 0], "the match is marked, and a title is only text");
+  expect(last.small.some(s => s.startsWith("14:00–15:00") && s.includes("Lakeside")) && last.small.includes("Priya Lakeman"), "with its time, place and organiser", last);
+  expect(await p.$("#cal-results .result:first-of-type .result-bar.tentative"), "a tentative one is striped");
+  // Opening one moves the calendar and leaves the list where it was.
+  await p.$eval(".results-list", l => { l.scrollTop = 200; }); await wait(50);
+  const before = await p.$eval(".results-list", l => l.scrollTop);
+  await p.$$eval("#cal-results .result", els => els[els.length - 1].click()); await wait(500);
+  same(await p.evaluate(() => dayFromDate(calFocus) === dayFromDate(new Date(window.__serverHits[0].start))), true, "the calendar goes to it");
+  await wait(1200);
+  same([await shown(), await p.$eval(".results-list", l => l.scrollTop), await p.$eval('#cal-results [aria-current="true"] .result-title', e => e.textContent)], [true, before, "Kiln review <late>"], "the list stays, at the same place, with that one marked");
+  // A loaded one opens; Escape closes its dialog, then the results.
+  await p.evaluate(() => closePop());
+  // (The sync gave it back its own title, which the server alone matched.)
+  await p.evaluate(() => { [...document.querySelectorAll("#cal-results .result")].find(e => e.textContent.includes("Single")).click(); }); await wait(400);
+  expect(await p.$("#pop-root .event-editor"), "a loaded event opens");
+  await p.keyboard.press("Escape"); await wait(200);
+  same([await shown(), await p.$eval("#q", q => q.value)], [true, "kiln"], "Escape leaves the results behind an open event");
+  await p.evaluate(() => closePop());
+  await p.keyboard.press("Escape"); await wait(200);
+  same([await shown(), await p.$eval("#q", q => q.value)], [false, ""], "with nothing open it closes them and clears the box");
+  // An account that cannot be searched says so, and can be tried again.
+  await p.evaluate(() => { const was = tauriInvoke; window.__realInvoke = was; tauriInvoke = (cmd, a) => (cmd === "search_events" ? Promise.reject("no network") : was(cmd, a)); });
+  await p.click("#q"); await p.type("#q", "kiln"); await p.keyboard.press("Enter"); await wait(500);
+  expect(await p.$eval("#cal-results .error", e => e.textContent.includes("Could not search")), "a failed search says so");
+  await p.evaluate(() => { tauriInvoke = window.__realInvoke; });
+  await p.click("#results-retry"); await wait(500);
+  same([(await titles()).length, !!(await p.$("#cal-results .error"))], [34, false], "Try again brings them");
+  // Mail has its own search: the results close on the way there.
+  await p.click("#rail-mail"); await wait(300);
+  same([await shown(), await p.$eval("#q", q => q.value)], [false, ""], "going to Mail ends it");
 });
 
 test("calendar: drag an all-day chip to another day; Month moves a timed one, keeping its time (#101)", { fake: true, tz: true, setup: () => { window.__allDay = true; } }, async ({ p, calls, clear }) => {
@@ -6148,7 +6211,7 @@ test("Ctrl+K opens the command bar: commands, folders and events in one box", { 
   expect(!(await p.$("#command-input")), "Escape closes it");
 });
 
-test("in Calendar the search box finds events, and Enter opens the nearest", { fake: false }, async ({ p }) => {
+test("in Calendar the search box finds events, and Enter lists them", { fake: false }, async ({ p }) => {
   await p.click("#rail-cal"); await wait(400);
   await p.type("#q", "review"); await wait(300);
   const found = await p.$$eval("#q-suggest [data-suggest-event] span", els => els.map(e => e.textContent));
@@ -6161,6 +6224,11 @@ test("in Calendar the search box finds events, and Enter opens the nearest", { f
   await p.click("#q"); await p.type("#q", "zzzz"); await wait(300);
   same(await p.$eval("#q-suggest .suggest-none", e => e.textContent.trim()), "No events match.", "nothing found says so");
   expect(await p.$eval("#q-suggest", e => e.textContent.includes("Search mail for")), "and offers to search mail");
+  await p.keyboard.press("Enter"); await wait(200);
+  same(await p.$eval("#cal-results .results-note", e => e.textContent), "No events match “zzzz”.", "Enter says so in the pane too");
+  await p.click("#results-close"); await wait(100);
+  await p.click("#q"); await p.type("#q", "review"); await p.keyboard.press("Enter"); await wait(200);
+  expect(await p.$$eval("#cal-results .result-title", els => els.length >= 1 && els.every(e => /review/i.test(e.textContent))), "and lists the ones that match");
 });
 
 test("an opened message keeps its files when a sync brings it again without them", { fake: true }, async ({ p }) => {

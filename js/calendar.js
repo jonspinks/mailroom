@@ -1155,6 +1155,7 @@ function renderCalendar() {
   document.querySelectorAll("[data-cal-view]").forEach(btn => {
     btn.setAttribute("aria-pressed", btn.dataset.calView === calView ? "true" : "false");
   });
+  paintEventResults();
   const cal = document.getElementById("cal");
   document.querySelector(".calendar").style.setProperty("--cal-days", String(calView === "week" ? 7 : calView === "day" ? 1 : 5));
   const cursor = calendarCursorFor(dates);
@@ -2228,6 +2229,12 @@ function hasWords(text, words) {
   return words.every(word => low.includes(word));
 }
 
+// The words can be in the title, the place, the people or the notes.
+function eventHasWords(ev, words) {
+  const text = (person) => (person && typeof person === "object" ? [person.name, person.email].filter(Boolean).join(" ") : String(person || ""));
+  return hasWords([ev.title, ev.where, text(ev.organizer), ...(ev.attendees || []).map(text), ev.notes].filter(Boolean).join(" "), words);
+}
+
 // Escaped, with the words in <mark>. A single letter is not worth marking.
 function markWords(text, words) {
   const marked = words.filter(word => word.length > 1).sort((a, b) => b.length - a.length).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -2276,7 +2283,12 @@ function serverEventFrom(accountId, item) {
     organizer: item.organizerEmail ? { name: item.organizerName || "", email: item.organizerEmail } : null,
     attendees: Array.isArray(item.attendees) ? item.attendees : [],
     start: String(item.start || ""),
+    end: String(item.end || ""),
     allDay: !!item.allDay,
+    calendar: item.calendarId || "",
+    showAs: item.showAs || "",
+    tentative: item.response === "tentative" || item.showAs === "tentative",
+    seriesMasterId: item.seriesMasterId || "",
     repeats: item.kind === "occurrence" || item.kind === "seriesMaster" || !!item.seriesMasterId
   };
 }
@@ -2352,7 +2364,8 @@ function paintEventSuggest(box, q, fromServer) {
   box.innerHTML = html;
   box.hidden = !html;
   box.querySelectorAll("button").forEach(btn => btn.addEventListener("mousedown", (e) => e.preventDefault()));
-  const done = () => { box.hidden = true; document.getElementById("q").value = ""; queueServerEventSearch(""); };
+  // The results pane, when it is open, keeps its own text in the box.
+  const done = () => { box.hidden = true; document.getElementById("q").value = eventResults.q; queueServerEventSearch(""); };
   box.querySelectorAll("[data-suggest-event]").forEach(btn => {
     btn.onclick = () => { done(); openFoundEvent(btn.dataset.suggestEvent); };
   });
@@ -2368,7 +2381,11 @@ function paintEventSuggest(box, q, fromServer) {
 // range, and the event opens once it is loaded.
 async function openServerEvent(hit) {
   if (!hit) return;
-  const loaded = () => events.concat(allday).find(e => e.account === hit.account && String(e.eventId || "") === hit.eventId);
+  // A series can be found as a whole: its first occurrence on that day opens.
+  const loaded = () => {
+    const mine = events.concat(allday).filter(e => e.account === hit.account);
+    return mine.find(e => String(e.eventId || "") === hit.eventId) || mine.find(e => e.seriesMasterId === hit.eventId);
+  };
   if (accounts[hit.account] && !calendarAccountVisible(hit.account)) {
     calendarBoth = false;
     rememberCalendarBoth();
@@ -2387,3 +2404,221 @@ async function openServerEvent(hit) {
   if (ev) openEventEditor(ev.id, ev.start == null ? "all" : "timed");
   else toast("“" + hit.title + "” could not be opened.");
 }
+
+// ---- The results pane (2.3.3) ----
+// Enter in the search box lists every match beside the calendar, by date, and
+// opening one leaves the list there. The events on this computer show at
+// once and the server's join them. A repeating event is listed once, at its
+// nearest date.
+const eventResults = { q: "", token: 0, asked: "", loading: false, failed: [], items: [], active: "", anchored: null };
+
+function openEventResults(q) {
+  const text = String(q || "").trim();
+  if (searchWords(text).length === 0) return toast("Type at least two letters.");
+  queueServerEventSearch("");
+  const box = document.getElementById("q-suggest");
+  if (box) { box.hidden = true; box.innerHTML = ""; }
+  Object.assign(eventResults, { q: text, asked: "", items: [], failed: [], active: "", anchored: null });
+  document.getElementById("cal-results").innerHTML = "";
+  paintEventResults();
+}
+
+function closeEventResults() {
+  if (!eventResults.q) return;
+  Object.assign(eventResults, { q: "", asked: "", loading: false, items: [], failed: [], active: "", anchored: null });
+  eventResults.token++;
+  document.getElementById("q").value = view === "calendar" ? "" : query;
+  paintEventResults();
+}
+
+async function askForEventResults(ids) {
+  const token = ++eventResults.token;
+  const text = eventResults.q;
+  Object.assign(eventResults, { loading: ids.length > 0, items: [], failed: [] });
+  if (!ids.length) return;
+  const range = serverEventRange();
+  await Promise.all(ids.map(async id => {
+    let found = [];
+    let failed = false;
+    try {
+      found = await tauriInvoke("search_events", { email: accounts[id].email, text, start: range.start, end: range.end, full: true });
+    } catch (err) { failed = true; }
+    if (token !== eventResults.token) return;
+    if (failed) eventResults.failed.push(id);
+    (found || []).forEach(item => { const hit = serverEventFrom(id, item); if (hit) eventResults.items.push(hit); });
+  }));
+  if (token !== eventResults.token) return;
+  eventResults.loading = false;
+  paintEventResults();
+}
+
+// One row for an event, loaded or from the server.
+function eventResultRow(ev, hit) {
+  const base = String(ev.eventId || ev.id).split("@")[0];
+  const day = (iso) => dayFromIso(String(iso).slice(0, 10));
+  const allDay = hit ? hit.allDay : ev.start == null;
+  let from, to;
+  if (allDay) {
+    const first = hit ? day(hit.start) : ev.spanStart ? day(ev.spanStart) : ev.day;
+    const after = hit ? day(hit.end) : ev.spanEnd ? day(ev.spanEnd) : ev.day + 1;
+    if (first == null) return null;
+    from = dateFromDay(first);
+    to = dateFromDay(Math.max(first, (after == null ? first + 1 : after) - 1));
+  } else if (hit || ev.spanStart) {
+    from = new Date(hit ? hit.start : ev.spanStart);
+    to = new Date(hit ? hit.end : ev.spanEnd);
+    if (Number.isNaN(to.getTime())) to = from;
+  } else {
+    from = dateFromDay(ev.day);
+    from.setHours(0, ev.start);
+    to = dateFromDay(ev.day);
+    to.setHours(0, ev.end);
+  }
+  if (Number.isNaN(from.getTime())) return null;
+  const time = (d) => fmt(d.getHours() * 60 + d.getMinutes());
+  const [first, last] = [dayFromDate(from), dayFromDate(to)];
+  // Ending at midnight is the end of that day, not the start of the next.
+  const within = first === last || (!allDay && last === first + 1 && time(to) === "00:00");
+  const when = allDay ? (first === last ? "All day" : "All day, until " + formatDayLong(last))
+    : within ? time(from) + (to > from ? "–" + (first === last ? time(to) : "24:00") : "")
+      : time(from) + " until " + formatDayLong(last) + ", " + time(to);
+  const series = ev.seriesMasterId || (ev.repeats ? base : "");
+  return { ev, hit, from, last, when, repeats: !!series, key: ev.account + "|" + base, series: ev.account + "|" + (series || base) + "|" + ev.title, id: ev.id };
+}
+
+function eventResultRows() {
+  const words = searchWords(eventResults.q);
+  const mine = events.concat(allday).filter(ev => ev && (!ev.account || calendarAccountVisible(ev.account)));
+  // An event the server found is shown as loaded, when it is: the server
+  // also reads what is not kept here, such as the end of long notes.
+  const known = new Map(mine.map(ev => [ev.account + "|" + ev.eventId, ev]));
+  const rows = mine.filter(ev => !ev.hidden && eventHasWords(ev, words)).map(ev => eventResultRow(ev, null))
+    .concat(eventResults.items.filter(hit => calendarAccountVisible(hit.account) && !dismissedLive.has(hit.eventId)).map(hit => {
+      const ev = known.get(hit.account + "|" + hit.eventId);
+      return !ev ? eventResultRow(hit, hit) : ev.hidden ? null : eventResultRow(ev, null);
+    }))
+    .filter(Boolean);
+  const today = dayFromDate(todayDate());
+  const far = (row) => { const d = dayFromDate(row.from) - today; return d >= 0 ? d : 1e6 - d; };
+  const one = new Map();
+  rows.forEach(row => {
+    const had = one.get(row.series);
+    if (!had || far(row) < far(had) || (far(row) === far(had) && row.from < had.from)) one.set(row.series, row);
+  });
+  return [...one.values()].sort((a, b) => a.from - b.from || (a.ev.title || "").localeCompare(b.ev.title || ""));
+}
+
+function eventResultHtml(row, i, newDay, words) {
+  const { ev, from } = row;
+  const host = ev.organizer && (ev.organizer.name || ev.organizer.email) || "";
+  const reason = matchReason(ev, words);
+  const why = reason === "With " + host ? "" : reason;
+  return `<button type="button" class="result" data-result="${i}" data-key="${esc(row.key)}"${row.key === eventResults.active ? ' aria-current="true"' : ""} aria-label="${esc([ev.title || "(No title)", formatDayLong(dayFromDate(from)) + " " + from.getFullYear(), row.when, ev.where].filter(Boolean).join(", "))}">
+    <span class="result-day${isToday(from) ? " today" : ""}">${newDay ? `<b>${from.getDate()}</b><small>${dowLong[from.getDay()].slice(0, 3)}</small>` : ""}</span>
+    <span class="chip result-bar ${eventFace(ev)}" aria-hidden="true"></span>
+    <span class="result-body">
+      <span class="result-title">${markWords(ev.title || "(No title)", words)}</span>
+      <small>${esc(row.when)}${ev.where ? " · " + markWords(ev.where, words) : ""}${row.repeats ? " · repeats" : ""}</small>
+      ${why ? `<small>${markWords(why, words)}</small>` : ""}
+      ${host ? `<span class="result-host"><span class="extra-initials" aria-hidden="true">${esc(contactInitials(host))}</span><small>${markWords(host, words)}</small></span>` : ""}
+    </span>
+  </button>`;
+}
+
+function paintEventResults() {
+  const pane = document.getElementById("cal-results");
+  if (!pane) return;
+  const open = !!eventResults.q && view === "calendar";
+  pane.hidden = !open;
+  document.querySelector(".calendar").classList.toggle("searching", open);
+  if (!open) { pane.innerHTML = ""; return; }
+  // Work or Personal, or an account signed in since: ask again.
+  const ids = inDesktop() ? Object.keys(accounts).filter(id => accounts[id] && accounts[id].signedIn && calendarAccountVisible(id)) : [];
+  if (eventResults.asked !== ids.join("|") + "?") {
+    eventResults.asked = ids.join("|") + "?";
+    askForEventResults(ids);
+  }
+  const words = searchWords(eventResults.q);
+  const rows = eventResultRows();
+  const today = dayFromDate(todayDate());
+  let month = "", day = null, lined = !rows.length, list = "";
+  const line = `<div class="result-today" role="separator" aria-label="Today"><span>Today</span></div>`;
+  rows.forEach((row, i) => {
+    const on = dayFromDate(row.from);
+    if (!lined && on >= today) { list += line; lined = true; }
+    const name = monthNames[row.from.getMonth()] + " " + row.from.getFullYear();
+    if (name !== month) { list += `<h3 class="result-month">${name}</h3>`; month = name; }
+    list += eventResultHtml(row, i, on !== day, words);
+    day = on;
+  });
+  if (!lined) list += line;
+  const failed = eventResults.failed.map(id => accounts[id] && accounts[id].email).filter(Boolean);
+  const note = eventResults.loading ? "Searching the server…" : rows.length === 1 ? "1 event" : rows.length ? rows.length + " events" : "No events match “" + eventResults.q + "”.";
+  const old = pane.querySelector(".results-list");
+  const place = old ? resultsPlace(old) : null;
+  const focused = document.activeElement && pane.contains(document.activeElement) ? document.activeElement.dataset.key || document.activeElement.id : "";
+  pane.innerHTML = `<div class="results-head"><h2>Results</h2><button type="button" class="icon-btn" id="results-close" title="Close search" aria-label="Close search"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+    <p class="results-note" role="status">${esc(note)}</p>
+    ${failed.length ? `<p class="results-note error">Could not search ${esc(failed.join(", "))}. <button type="button" class="link-btn" id="results-retry">Try again</button></p>` : ""}
+    <div class="results-list">${list}${!rows.length && !eventResults.loading ? `<button type="button" class="link-btn results-mail" id="results-mail">Search mail for “${esc(eventResults.q)}”</button>` : ""}</div>`;
+  const box = pane.querySelector(".results-list");
+  // Today sits near the top, with the latest past event showing above it.
+  // Once you scroll or open one, a repaint keeps the rows where they were.
+  if (place && (eventResults.active || eventResults.anchored == null || Math.abs(old.scrollTop - eventResults.anchored) > 2)) {
+    const row = place.key && [...box.querySelectorAll(".result")].find(el => el.dataset.key === place.key);
+    box.scrollTop = row ? row.offsetTop - place.above : place.top;
+    eventResults.anchored = null;
+  } else {
+    const mark = box.querySelector(".result-today");
+    const past = mark && mark.previousElementSibling;
+    box.scrollTop = past ? past.offsetTop - 30 : 0; // 30: the month's name, which stays on top
+    eventResults.anchored = box.scrollTop;
+  }
+  if (focused) {
+    const el = [...pane.querySelectorAll("button")].find(btn => (btn.dataset.key || btn.id) === focused);
+    if (el) el.focus({ preventScroll: true });
+  }
+  pane.querySelector("#results-close").onclick = closeEventResults;
+  const retry = pane.querySelector("#results-retry");
+  if (retry) retry.onclick = () => { eventResults.asked = ""; paintEventResults(); };
+  const mail = pane.querySelector("#results-mail");
+  if (mail) mail.onclick = () => searchMailFor(eventResults.q);
+  pane.querySelectorAll(".result").forEach(btn => {
+    btn.onclick = () => {
+      const row = rows[Number(btn.dataset.result)];
+      eventResults.active = row.key;
+      pane.querySelectorAll(".result").forEach(el => el.toggleAttribute("aria-current", false));
+      btn.setAttribute("aria-current", "true");
+      btn.focus({ preventScroll: true }); // not the search box, where Escape clears the text
+      if (row.hit) openServerEvent(row.hit);
+      else openFoundEvent(row.id);
+    };
+  });
+}
+
+// The first row showing, and how far it is from the top of the list.
+function resultsPlace(list) {
+  const row = [...list.querySelectorAll(".result")].find(el => el.offsetTop + el.offsetHeight > list.scrollTop);
+  return { top: list.scrollTop, key: row ? row.dataset.key : "", above: row ? row.offsetTop - list.scrollTop : 0 };
+}
+
+document.getElementById("cal-results").addEventListener("keydown", (ev) => {
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+  const rows = [...ev.currentTarget.querySelectorAll(".result")];
+  const next = rows[rows.indexOf(document.activeElement) + (ev.key === "ArrowDown" ? 1 : -1)];
+  if (!next || !rows.includes(document.activeElement)) return;
+  ev.preventDefault();
+  next.focus();
+});
+
+// Escape closes the pane, unless something above it is open to close first.
+// Seen on its way down, before a dialog can close itself with the same key.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || !eventResults.q || view !== "calendar") return;
+  const menu = document.getElementById("row-menu");
+  const box = document.getElementById("q-suggest");
+  if (popRoot.firstElementChild || document.getElementById("choose-layer") || (menu && !menu.hidden) || !box.hidden) return;
+  if (ev.target !== document.body && !ev.target.closest(".calendar, #q")) return;
+  ev.preventDefault();
+  closeEventResults();
+}, true);

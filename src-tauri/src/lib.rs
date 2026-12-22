@@ -2628,12 +2628,12 @@ async fn sync_calendar(email: Option<String>, start: String, end: String) -> Res
 /// for the calendar search (2.0, #138). `start` and `end` bound the search
 /// and the occurrence a series opens on.
 #[tauri::command]
-async fn search_events(email: String, text: String, start: String, end: String) -> Result<Vec<LiveEvent>, String> {
+async fn search_events(email: String, text: String, start: String, end: String, full: Option<bool>) -> Result<Vec<LiveEvent>, String> {
     in_background(move || {
         if auth::is_google(email.trim()) {
-            gcal::search_events(email.trim(), &text, start.trim(), end.trim())
+            gcal::search_events(email.trim(), &text, start.trim(), end.trim(), full.unwrap_or(false))
         } else {
-            graph::search_events(email.trim(), &text, start.trim(), end.trim())
+            graph::search_events(email.trim(), &text, start.trim(), end.trim(), full.unwrap_or(false))
         }
     })
     .await

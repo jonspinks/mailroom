@@ -3032,9 +3032,8 @@ function searchEvents(q, limit) {
   if (!words.length) return [];
   const soon = Date.now() - 86400000;
   const seen = new Set();
-  const text = (value) => (value && typeof value === "object" ? [value.name, value.email].filter(Boolean).join(" ") : String(value || ""));
   return events.concat(allday)
-    .filter(ev => ev && !ev.hidden && (!ev.account || accountInProfile(ev.account)) && hasWords([ev.title, ev.where, text(ev.organizer), ...(ev.attendees || []).map(text), ev.notes].filter(Boolean).join(" "), words))
+    .filter(ev => ev && !ev.hidden && (!ev.account || accountInProfile(ev.account)) && eventHasWords(ev, words))
     .map(ev => ({ ev, at: dateFromDay(ev.day).getTime() + (Number(ev.start) || 0) * 60000 }))
     // Coming up first, nearest first; then the past, latest first.
     .sort((a, b) => {
@@ -7099,6 +7098,7 @@ function toastPending(message) {
 
 function setView(next) {
   view = next;
+  if (view !== "calendar") closeEventResults();
   document.body.dataset.view = view;
   document.getElementById("rail-mail").setAttribute("aria-pressed", view === "mail");
   document.getElementById("rail-cal").setAttribute("aria-pressed", view === "calendar");
@@ -7909,7 +7909,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.2";
+const APP_VERSION = "2.3.3";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

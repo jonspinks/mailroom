@@ -2631,6 +2631,13 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
 // next occurrence after now is asked for, so the result opens on a real day.
 
 pub const SEARCH_EVENTS_MAX: usize = 25;
+/// The results pane, opened with Enter, lists far more than the search box.
+pub const SEARCH_EVENTS_FULL: usize = 100;
+
+/// How many matches to ask each calendar for.
+pub fn search_limit(full: bool) -> usize {
+    if full { SEARCH_EVENTS_FULL } else { SEARCH_EVENTS_MAX }
+}
 
 /// The text as an OData string literal's inside: quotes doubled, control
 /// characters dropped, at most 80 characters.
@@ -2638,7 +2645,7 @@ pub fn odata_text(text: &str) -> String {
     text.trim().chars().filter(|c| !c.is_control()).take(80).collect::<String>().replace('\'', "''")
 }
 
-pub fn search_events_url(calendar_id: &str, text: &str) -> Result<String, String> {
+pub fn search_events_url(calendar_id: &str, text: &str, limit: usize) -> Result<String, String> {
     let id = calendar_id.trim();
     if id.is_empty() {
         return Err("Choose a calendar.".into());
@@ -2649,7 +2656,7 @@ pub fn search_events_url(calendar_id: &str, text: &str) -> Result<String, String
     }
     let filter = format!("contains(subject,'{text}')");
     Ok(format!(
-        "https://graph.microsoft.com/v1.0/me/calendars/{}/events?$filter={}&$top={SEARCH_EVENTS_MAX}&$select={EVENT_SELECT}",
+        "https://graph.microsoft.com/v1.0/me/calendars/{}/events?$filter={}&$top={limit}&$select={EVENT_SELECT}",
         path_segment(id),
         path_segment(&filter)
     ))
@@ -2707,10 +2714,15 @@ fn read_events_body(ids: &[String]) -> serde_json::Value {
     serde_json::json!({ "requests": requests })
 }
 
+/// One page of matches, starting after the first `from`.
+fn find_events_body(query: &str, from: usize) -> serde_json::Value {
+    serde_json::json!({ "requests": [{ "entityTypes": ["event"], "query": { "queryString": query }, "from": from, "size": SEARCH_EVENTS_MAX }] })
+}
+
 /// Events of your own calendar with the words anywhere: place, people, notes.
 /// Work and school accounts only. Microsoft refuses this search on a personal
 /// account, which keeps the title search below, so a failure is not an error.
-fn find_events(client: &reqwest::blocking::Client, token: &str, text: &str) -> Vec<serde_json::Value> {
+fn find_events(client: &reqwest::blocking::Client, token: &str, text: &str, limit: usize) -> Vec<serde_json::Value> {
     let mut ids = Vec::new();
     // Microsoft documents * for mail but not for events, so whole words are
     // tried as well when it finds nothing.
@@ -2718,25 +2730,35 @@ fn find_events(client: &reqwest::blocking::Client, token: &str, text: &str) -> V
         if query.is_empty() {
             return Vec::new();
         }
-        let body = serde_json::json!({ "requests": [{ "entityTypes": ["event"], "query": { "queryString": query }, "from": 0, "size": SEARCH_EVENTS_MAX }] });
-        match graph_post(client, token, "https://graph.microsoft.com/v1.0/search/query", &body) {
-            Ok(reply) => ids = event_hits(&reply),
-            Err(_) => return Vec::new(),
+        // Microsoft gives at most 25 events a page. A later page that fails
+        // keeps the ones before it.
+        while ids.len() < limit {
+            let body = find_events_body(&query, ids.len());
+            let Ok(reply) = graph_post(client, token, "https://graph.microsoft.com/v1.0/search/query", &body) else {
+                if ids.is_empty() {
+                    return Vec::new();
+                }
+                break;
+            };
+            let page = event_hits(&reply);
+            let more = page.len() >= SEARCH_EVENTS_MAX;
+            ids.extend(page);
+            if !more {
+                break;
+            }
         }
         if !ids.is_empty() {
             break;
         }
     }
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    let Ok(reply) = graph_post(client, token, "https://graph.microsoft.com/v1.0/$batch", &read_events_body(&ids)) else {
-        return Vec::new();
-    };
-    reply["responses"]
-        .as_array()
-        .map(|list| list.iter().filter(|item| item["status"].as_u64() == Some(200)).map(|item| item["body"].clone()).collect())
-        .unwrap_or_default()
+    // A batch that fails leaves out its own events only.
+    ids.truncate(limit);
+    ids.chunks(20)
+        .filter_map(|some| graph_post(client, token, "https://graph.microsoft.com/v1.0/$batch", &read_events_body(some)).ok())
+        .flat_map(|reply| reply["responses"].as_array().cloned().unwrap_or_default())
+        .filter(|item| item["status"].as_u64() == Some(200))
+        .map(|item| item["body"].clone())
+        .collect()
 }
 
 pub fn next_instance_url(event_id: &str, from: &str, to: &str) -> String {
@@ -2748,7 +2770,8 @@ pub fn next_instance_url(event_id: &str, from: &str, to: &str) -> String {
     )
 }
 
-pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Vec<LiveEvent>, String> {
+pub fn search_events(email: &str, text: &str, from: &str, to: &str, full: bool) -> Result<Vec<LiveEvent>, String> {
+    let limit = search_limit(full);
     let token = auth::access_token_for(email)?;
     let client = http_client()?;
     let listed = graph_pages(
@@ -2760,9 +2783,9 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Ve
     let calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
     let mut read = Vec::new();
     let anywhere = std::thread::scope(|scope| {
-        let anywhere = scope.spawn(|| find_events(&client, &token, text));
+        let anywhere = scope.spawn(|| find_events(&client, &token, text, limit));
         for calendar in calendars.iter().take(24) {
-            let url = search_events_url(&calendar.id, text)?;
+            let url = search_events_url(&calendar.id, text, limit)?;
             read.push((calendar.id.as_str(), graph_pages(&client, &token, &url, 1)));
         }
         Ok::<_, String>(anywhere.join().unwrap_or_default())
@@ -2776,9 +2799,9 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Ve
     let mut masters = 0usize;
     for event in found {
         if event.kind == "seriesMaster" {
-            // At most five series are followed to their next occurrence.
+            // Only so many series are followed to their next occurrence.
             masters += 1;
-            if masters > 5 {
+            if masters > limit / 5 {
                 continue;
             }
             let url = next_instance_url(&event.id, from, to);
@@ -2791,7 +2814,7 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str) -> Result<Ve
         }
         out.push(event);
     }
-    out.truncate(SEARCH_EVENTS_MAX * 3);
+    out.truncate(limit * 3);
     Ok(out)
 }
 
@@ -4779,12 +4802,13 @@ mod tests {
 
     #[test]
     fn search_events_url_escapes_quotes_and_encodes_the_filter() {
-        let url = search_events_url("cal/id", "  O'Brien review ").unwrap();
+        let url = search_events_url("cal/id", "  O'Brien review ", search_limit(false)).unwrap();
         assert!(url.contains("/me/calendars/cal%2Fid/events?$filter="));
         assert!(url.contains(&path_segment("contains(subject,'O''Brien review')")));
         assert!(url.contains("&$top=25&$select="));
-        assert!(search_events_url("cal", "a").is_err());
-        assert!(search_events_url("", "review").is_err());
+        assert!(search_events_url("cal", "review", search_limit(true)).unwrap().contains("&$top=100&"));
+        assert!(search_events_url("cal", "a", 25).is_err());
+        assert!(search_events_url("", "review", 25).is_err());
         assert_eq!(odata_text("a\u{0}b'c"), "ab''c");
         assert_eq!(odata_text(&"x".repeat(200)).len(), 80);
     }
@@ -4838,6 +4862,7 @@ mod tests {
         let body = read_events_body(&ids);
         assert_eq!(body["requests"][0]["id"], "0");
         assert!(body["requests"][0]["url"].as_str().unwrap().starts_with("/me/events/AAMk_a-b%3D?$select=id,subject,"));
+        assert_eq!(find_events_body("board*", 25)["requests"][0], serde_json::json!({ "entityTypes": ["event"], "query": { "queryString": "board*" }, "from": 25, "size": 25 }));
         assert_eq!(read_events_body(&vec!["x".to_string(); 25])["requests"].as_array().unwrap().len(), 20);
     }
 

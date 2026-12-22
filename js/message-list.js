@@ -2178,7 +2178,10 @@ function paintSearchSuggest() {
 document.getElementById("q").addEventListener("input", (e) => {
   searchPick = "";
   const value = e.target.value;
-  if (view === "calendar") return paintSearchSuggest();
+  if (view === "calendar") {
+    if (!value.trim()) closeEventResults();
+    return paintSearchSuggest();
+  }
   if (view === "people" || (!value.trim() && query.trim())) {
     query = value;
     applySearch();
@@ -2198,15 +2201,8 @@ document.getElementById("q").addEventListener("keydown", (e) => {
     return;
   }
   if (view === "calendar") {
-    // Enter opens the nearest match.
-    const first = searchEvents(e.target.value, 1)[0];
-    const onServer = !first && document.querySelector("#q-suggest:not([hidden]) [data-suggest-server]");
-    if (onServer) onServer.click();
-    else if (first) {
-      e.target.value = "";
-      paintSearchSuggest();
-      openFoundEvent(first.id);
-    } else if (e.target.value.trim()) toast("No events match “" + e.target.value.trim() + "”");
+    // Enter lists every match in a pane beside the calendar (2.3.3).
+    if (e.target.value.trim()) openEventResults(e.target.value);
     return;
   }
   searchPick = "";
