@@ -52,7 +52,7 @@ column's width back. Settings > Appearance holds the theme, zoom, density,
 preview lines and folder list. Flagged and Snoozed sit in Favorites and
 reach across every folder and account. Join appears on a meeting ten
 minutes before it starts. Calendar search asks the server too, so an event
-next spring is found. Contact lists from Outlook work in To. Underneath,
+next spring is found, and Enter lists every match beside the calendar. Contact lists from Outlook work in To. Underneath,
 messages open with one call and the cache reads lists without wading
 through bodies.
 

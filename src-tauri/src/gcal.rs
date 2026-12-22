@@ -340,7 +340,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
 /// Search every calendar of a Google account for events whose text matches,
 /// between `start` and `end` (2.0, #138). Google's `q` searches the title,
 /// place, notes and guests; repeats come back as single occurrences.
-pub fn search_url(calendar_id: &str, text: &str, from: &str, to: &str) -> Result<String, String> {
+pub fn search_url(calendar_id: &str, text: &str, from: &str, to: &str, limit: usize) -> Result<String, String> {
     let text: String = text.trim().chars().filter(|c| !c.is_control()).take(80).collect();
     if text.chars().count() < 2 {
         return Err("Type at least two letters.".into());
@@ -348,14 +348,19 @@ pub fn search_url(calendar_id: &str, text: &str, from: &str, to: &str) -> Result
     Ok(format!(
         "{CAL}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults={}&q={}&timeMin={}&timeMax={}",
         seg(calendar_id.trim()),
-        graph::SEARCH_EVENTS_MAX,
+        limit,
         seg(&text),
         seg(from),
         seg(to)
     ))
 }
 
-pub fn search_events(email: &str, text: &str, start: &str, end: &str) -> Result<Vec<LiveEvent>, String> {
+/// Google's own page size, the most the results pane asks each calendar for.
+const SEARCH_FULL: usize = 250;
+
+pub fn search_events(email: &str, text: &str, start: &str, end: &str, full: bool) -> Result<Vec<LiveEvent>, String> {
+    // Google lists every occurrence of a series, so the full list asks for more.
+    let limit = if full { SEARCH_FULL } else { graph::search_limit(false) };
     let (from, to) = (utc(start).ok_or("Choose a date.")?, utc(end).ok_or("Choose a date.")?);
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
@@ -363,11 +368,11 @@ pub fn search_events(email: &str, text: &str, start: &str, end: &str) -> Result<
     let mut events = Vec::new();
     for value in listed.iter().take(24) {
         let Some(calendar) = calendar_from(value) else { continue };
-        let url = search_url(&calendar.id, text, &from, &to)?;
+        let url = search_url(&calendar.id, text, &from, &to, limit)?;
         let Ok(items) = pages(&client, &token, &url, "items", 1) else { continue };
         events.extend(items.iter().filter_map(|item| event_from(item, &calendar.id, default_reminder(value))));
     }
-    events.truncate(graph::SEARCH_EVENTS_MAX * 2);
+    events.truncate(limit * 2);
     Ok(events)
 }
 
@@ -1644,9 +1649,9 @@ mod tests {
 
     #[test]
     fn search_url_bounds_and_encodes_the_text() {
-        let url = search_url("me@x.example", "launch & review", "2025-11-26T00:00:00Z", "2028-11-26T00:00:00Z").unwrap();
+        let url = search_url("me@x.example", "launch & review", "2025-11-26T00:00:00Z", "2028-11-26T00:00:00Z", graph::search_limit(false)).unwrap();
         assert!(url.contains("/calendars/me%40x.example/events?singleEvents=true&orderBy=startTime&maxResults=25&q=launch%20%26%20review&timeMin=2025-11-26T00%3A00%3A00Z"));
-        assert!(search_url("c", " a ", "x", "y").is_err());
+        assert!(search_url("c", " a ", "x", "y", 25).is_err());
     }
 
     use super::*;

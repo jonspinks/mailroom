@@ -93,7 +93,7 @@ compares them with this list, and opens an issue for anything new.
 | Favourites | ✅ Flagged (across every folder and account in view) and Snoozed (with when each comes back) lead while they hold mail; then any folder, category or search folder you pin. With the folders hidden they stay in the slim column as icons with counts |
 | Drag a message onto a category | **M** onto a category in Favorites |
 | Suggested folders in Move to | ✅ a "Suggested" group of the folders you move to most |
-| Search | ✅ mail, people and calendar in one box; dates in plain words; top results first; in Calendar the box lists events by title, place, people or notes, with the match marked, then more from the server (a year back, two ahead; on a personal Microsoft account the server searches titles only), arrow keys move through them, and the last line searches mail |
+| Search | ✅ mail, people and calendar in one box; dates in plain words; top results first; in Calendar the box lists events by title, place, people or notes, with the match marked, then more from the server (a year back, two ahead; on a personal Microsoft account the server searches titles only), arrow keys move through them, and the last line searches mail. Enter lists every match in a pane beside the calendar, by date with a line at today, a repeating event once; it stays open while you open them |
 | Folder list | ✅ Short (Inbox, Drafts, Sent and Outbox always, plus the folder you are in and anything unread) or Full, as in Outlook (Settings > Appearance); hidden or shown per view, and folded by itself in a narrow window |
 | Mail, Calendar and People | ✅ tabs at the top of the folder pane; a slim column when it is hidden |
 | Search folders | **M** |
