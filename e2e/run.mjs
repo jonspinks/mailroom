@@ -972,8 +972,13 @@ test("a long message in the compose window scrolls", { fake: true }, async ({ p 
   await wait(300);
   const fit = await p.$eval(".compose-canvas", c => [c.scrollHeight > c.clientHeight * 3, c.querySelector("#compose-body").scrollHeight <= c.scrollHeight]);
   same(fit, [true, true], "the canvas holds all of it");
-  await p.mouse.move(400, 400); await p.mouse.wheel({ deltaY: 800 }); await wait(400);
-  expect(await p.$eval(".compose-canvas", c => c.scrollTop) > 0, "the wheel scrolls it");
+  // Wheel over the middle of the canvas, then give the scroll up to 3 s to
+  // land: a busy CI runner can take longer than a fixed pause (2026-12-22).
+  const mid = await p.$eval(".compose-canvas", c => { const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await p.mouse.move(mid[0], mid[1]); await p.mouse.wheel({ deltaY: 800 });
+  let scrolled = 0;
+  for (let i = 0; i < 30 && !scrolled; i++) { await wait(100); scrolled = await p.$eval(".compose-canvas", c => c.scrollTop); }
+  expect(scrolled > 0, "the wheel scrolls it");
   await p.$eval(".compose-canvas", c => { c.scrollTop = c.scrollHeight; });
   const last = await p.evaluate(() => {
     const ps = document.querySelectorAll("#compose-body .body-write p"), r = ps[ps.length - 1].getBoundingClientRect();
