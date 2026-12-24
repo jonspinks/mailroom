@@ -18,6 +18,8 @@ function renderContacts() {
   listTitle.textContent = contactAccount === "all" ? "All contacts" : accounts[contactAccount].name + " contacts";
   const summary = document.getElementById("search-summary");
   if (summary) { summary.hidden = true; summary.textContent = ""; }
+  const tabs = document.getElementById("focus-tabs"); // the Inbox's own
+  if (tabs) tabs.hidden = true;
   document.querySelector(".list").setAttribute("aria-label", "Contacts");
   if (!items.length) {
     rows.innerHTML = `<div class="empty">${query.trim() ? "No contacts match." : "No contacts."}</div>`;
