@@ -1255,11 +1255,13 @@
   }
   .who-line, .sub-line { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
   .from-folder { font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line); border-radius: min(4px, var(--r-max)); padding: 0 5px; white-space: nowrap; }
-  .who-line:has(.acct-pill) { align-items: center; }
-  .who-line:has(.acct-pill) .when { margin-left: 0; }
+  /* Message rows by name, not .who-line:has(.acct-pill): that one rule made
+     WebKit check every row again for each row added, seconds in a long list. */
+  .row[data-thread] .who-line { align-items: center; }
+  .row[data-thread] .who-line .when { margin-left: 0; }
   .row > span:last-child { min-width: 0; }
   .who { font-size: var(--text-ui); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .who:has(.acct-pill) {
+  .row[data-thread] .who {
     display: flex;
     flex: 1 1 auto;
     align-items: center;

@@ -3509,18 +3509,21 @@ function currentConversation() {
 }
 
 function stepConversation(dir) {
-  // Threads in a folded group have no line, so the keys step over them (#199).
-  const drawn = new Set(threadLines().map(el => el.dataset.thread));
-  const order = listedThreads().filter(id => drawn.has(id));
+  const order = listedThreads();
   if (!order.length) return;
   const current = messages.find(m => m.id === selected);
   let at = current ? order.indexOf(current.thread) : -1;
   at = at < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + dir));
-  const row = threadLines().find(el => el.dataset.thread === order[at]);
+  const lineOf = () => threadLines().find(el => el.dataset.thread === order[at]);
+  if (!lineOf() && at >= listDrawn) {
+    listDrawn = at + 1;
+    renderList();
+  }
+  const row = lineOf();
   if (!row) return;
   picked.clear();
   selectListedMessage(row.dataset.id);
-  const again = threadLines().find(el => el.dataset.thread === order[at]);
+  const again = lineOf();
   if (again) again.scrollIntoView({ block: "nearest" });
 }
 
@@ -7941,7 +7944,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.6";
+const APP_VERSION = "2.3.7";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

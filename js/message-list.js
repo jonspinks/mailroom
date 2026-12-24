@@ -1282,13 +1282,46 @@ function topResultIds(items) {
     .map(x => x.id);
 }
 
+// Only the conversations near the part in view are drawn. A gap as tall as
+// the rest stands below them, and drawMoreList fills it as it comes near:
+// thousands of rows made every layout slow, whatever had changed.
+const LIST_BATCH = 150;
+const LIST_AHEAD = 1500; // px kept drawn below the part in view
+const LIST_ROW = 62; // contain-intrinsic-size of a conversation, in styles.css
+let listDrawn = LIST_BATCH;
+let listShownKey = "";
+let listOrder = []; // every conversation in list order, drawn or not
+
 function renderList() {
+  withListMemo(paintList);
+  drawMoreList();
+}
+
+// What the list is of. When that changes it starts from the top.
+function listKey() {
+  const sort = listSort();
+  return [activeProfile, account, box, focusApplies() ? focusTab : "", mailFilter, sort.by, sort.reverse,
+    query, searchScope, searchAccount, searchFiles, searchFrom, searchTo].join("\n");
+}
+
+function drawMoreList() {
+  const listEl = document.querySelector(".list");
+  const rest = document.getElementById("list-rest");
+  if (!listEl || !rest || !listEl.clientHeight) return;
+  const near = listEl.getBoundingClientRect().bottom + LIST_AHEAD - rest.getBoundingClientRect().top;
+  if (near <= 0) return;
+  listDrawn += LIST_BATCH + Math.ceil(near / LIST_ROW);
   withListMemo(paintList);
 }
 
 function paintList() {
   const listEl = document.querySelector(".list");
-  const keepScroll = listEl ? listEl.scrollTop : 0;
+  const key = listKey();
+  const sameList = key === listShownKey;
+  if (!sameList) listDrawn = LIST_BATCH;
+  listShownKey = key;
+  const keepScroll = listEl && sameList ? listEl.scrollTop : 0;
+  listOrder = [];
   ensureSearchCache();
   applyQueuedActions();
   maybeFillShortList();
@@ -1447,6 +1480,12 @@ function paintList() {
     if (group && collapsedMailGroups.has(group.id)) setMailGroupFolded(group.id, false);
   }
   listGroupSeen = selected;
+  listOrder = orderedItems.filter(c => !collapsedMailGroups.has(groupOf.get(c.id).id)).map(c => c.id);
+  // The selection is always drawn, with some of what follows it.
+  const thread = selected ? (messages.find(m => m.id === selected) || {}).thread : "";
+  const draw = Math.max(listDrawn, listOrder.indexOf(thread) + 1 + LIST_BATCH / 5);
+  let drawn = 0;
+  let gap = 0;
   orderedItems.forEach(c => {
     const listed = listSummary(c);
     const shown = listed.shown;
@@ -1458,8 +1497,13 @@ function paintList() {
     const folds = hidden ? `<span class="group-count">${groupSize.get(group.id)}</span>` : "";
     const heading = group.id === lastGroup ? "" : `<button class="date-group" type="button" data-mail-group="${esc(group.id)}" aria-expanded="${hidden ? "false" : "true"}" aria-label="${esc((hidden ? "Expand " : "Collapse ") + group.label)}">${sectionChevron()}${esc(group.label)}${folds}</button>`;
     lastGroup = group.id;
+    if (drawn >= draw) {
+      gap += (heading ? LIST_ROW / 2 : 0) + (hidden ? 0 : LIST_ROW);
+      return;
+    }
     if (heading) parts.push({ key: "group\n" + group.id, html: heading });
     if (hidden) return;
+    drawn += 1;
     const twist = many
       ? `<button class="twist" type="button" data-twist="${c.id}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} conversation"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.2L8 6 4.2 9.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
       : `<span class="twist-gap"></span>`;
@@ -1496,13 +1540,14 @@ function paintList() {
       ${kids}
     </div>` });
   });
+  if (gap) parts.push({ key: "rest", html: `<div id="list-rest" aria-hidden="true" style="height:${gap}px"></div>` });
   if (sorted) {
     const count = items.reduce((n, c) => n + listSummary(c).shown.length, 0);
     parts.push({ key: "sort-note", html: `<div class="list-note">${esc(sortLabel(sort))}, from the ${count} ${count === 1 ? "message" : "messages"} on this computer.</div>` });
   }
   if (moreListMail()) parts.push({ key: "older", html: `<button class="list-more" type="button" id="list-older">Older mail</button>` });
   placeListParts(parts);
-  if (listEl && keepScroll) listEl.scrollTop = keepScroll;
+  if (listEl && (keepScroll || !sameList)) listEl.scrollTop = keepScroll;
 }
 
 // Selecting a message, flagging one or a sync landing changes a line or two
@@ -1576,10 +1621,15 @@ function placeListParts(parts) {
     bindListPart(node);
     return node;
   });
-  wanted.forEach((node, at) => {
-    if (rows.children[at] !== node) rows.insertBefore(node, rows.children[at] || null);
+  // What has gone leaves first, so the rows after it need not move. Then one
+  // walk along the list puts each row in its place.
+  const staying = new Set(wanted);
+  [...rows.childNodes].forEach(node => { if (!staying.has(node)) node.remove(); });
+  let next = rows.firstChild;
+  wanted.forEach(node => {
+    if (node === next) next = next.nextSibling;
+    else rows.insertBefore(node, next);
   });
-  while (rows.children.length > wanted.length) rows.lastElementChild.remove();
 }
 
 function bindListPart(part) {
@@ -1732,8 +1782,10 @@ function threadLines() {
   return [...rows.querySelectorAll(".row[data-thread]:not(.child), .conv-title[data-thread]")];
 }
 
+// All of them, drawn or not. Threads in a folded group are left out, so
+// the keys and a range step over them (#199).
 function listedThreads() {
-  return threadLines().map(el => el.dataset.thread);
+  return listOrder.slice();
 }
 
 function prunePicked() {
