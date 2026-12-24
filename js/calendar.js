@@ -2410,7 +2410,7 @@ async function openServerEvent(hit) {
 // opening one leaves the list there. The events on this computer show at
 // once and the server's join them. A repeating event is listed once, at its
 // nearest date.
-const eventResults = { q: "", token: 0, asked: "", loading: false, failed: [], items: [], active: "", anchored: null };
+const eventResults = { q: "", token: 0, asked: "", loading: false, failed: [], items: [], active: "", anchored: null, before: 0, after: 0 };
 
 function openEventResults(q) {
   const text = String(q || "").trim();
@@ -2418,7 +2418,7 @@ function openEventResults(q) {
   queueServerEventSearch("");
   const box = document.getElementById("q-suggest");
   if (box) { box.hidden = true; box.innerHTML = ""; }
-  Object.assign(eventResults, { q: text, asked: "", items: [], failed: [], active: "", anchored: null });
+  Object.assign(eventResults, { q: text, asked: "", items: [], failed: [], active: "", anchored: null, before: RESULTS_BATCH, after: RESULTS_BATCH });
   document.getElementById("cal-results").innerHTML = "";
   paintEventResults();
 }
@@ -2525,6 +2525,52 @@ function eventResultHtml(row, i, newDay, words) {
   </button>`;
 }
 
+// A search can match thousands. Those around today are drawn first, and more
+// as either end of them comes near.
+const RESULTS_BATCH = 150;
+
+function eventResultsList(rows, words) {
+  const today = dayFromDate(todayDate());
+  const days = rows.map(row => dayFromDate(row.from));
+  const later = days.findIndex(day => day >= today);
+  const mid = later < 0 ? rows.length : later;
+  const active = rows.findIndex(row => row.key === eventResults.active);
+  const from = Math.max(0, Math.min(mid - eventResults.before, active < 0 ? mid : active));
+  const to = Math.min(rows.length, Math.max(mid + eventResults.after, active + 1));
+  const line = `<div class="result-today" role="separator" aria-label="Today"><span>Today</span></div>`;
+  let month = "", day = null, html = "";
+  for (let i = from; i < to; i++) {
+    if (i === mid) html += line;
+    const start = rows[i].from;
+    const name = monthNames[start.getMonth()] + " " + start.getFullYear();
+    if (name !== month) { html += `<h3 class="result-month">${name}</h3>`; month = name; }
+    html += eventResultHtml(rows[i], i, days[i] !== day, words);
+    day = days[i];
+  }
+  if (rows.length && mid === rows.length) html += line;
+  return { html, earlier: from > 0, more: to < rows.length };
+}
+
+function drawMoreResults(list, rows, words, drawn) {
+  const room = 800; // px kept drawn past the part in view
+  const up = drawn.earlier && list.scrollTop < room;
+  const down = drawn.more && list.scrollTop + list.clientHeight > list.scrollHeight - room;
+  if (!up && !down) return drawn;
+  if (up) eventResults.before += RESULTS_BATCH;
+  if (down) eventResults.after += RESULTS_BATCH;
+  const place = resultsPlace(list);
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+  const next = eventResultsList(rows, words);
+  eventResults.anchored = null;
+  list.innerHTML = next.html;
+  const byKey = key => [...list.querySelectorAll(".result")].find(el => el.dataset.key === key);
+  const row = place.key && byKey(place.key);
+  if (row) list.scrollTop = row.offsetTop - place.above;
+  const el = focused && byKey(focused);
+  if (el) el.focus({ preventScroll: true });
+  return next;
+}
+
 function paintEventResults() {
   const pane = document.getElementById("cal-results");
   if (!pane) return;
@@ -2540,18 +2586,7 @@ function paintEventResults() {
   }
   const words = searchWords(eventResults.q);
   const rows = eventResultRows();
-  const today = dayFromDate(todayDate());
-  let month = "", day = null, lined = !rows.length, list = "";
-  const line = `<div class="result-today" role="separator" aria-label="Today"><span>Today</span></div>`;
-  rows.forEach((row, i) => {
-    const on = dayFromDate(row.from);
-    if (!lined && on >= today) { list += line; lined = true; }
-    const name = monthNames[row.from.getMonth()] + " " + row.from.getFullYear();
-    if (name !== month) { list += `<h3 class="result-month">${name}</h3>`; month = name; }
-    list += eventResultHtml(row, i, on !== day, words);
-    day = on;
-  });
-  if (!lined) list += line;
+  let drawn = eventResultsList(rows, words);
   const failed = eventResults.failed.map(id => accounts[id] && accounts[id].email).filter(Boolean);
   const note = eventResults.loading ? "Searching the server…" : rows.length === 1 ? "1 event" : rows.length ? rows.length + " events" : "No events match “" + eventResults.q + "”.";
   const old = pane.querySelector(".results-list");
@@ -2560,7 +2595,7 @@ function paintEventResults() {
   pane.innerHTML = `<div class="results-head"><h2>Results</h2><button type="button" class="icon-btn" id="results-close" title="Close search" aria-label="Close search"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
     <p class="results-note" role="status">${esc(note)}</p>
     ${failed.length ? `<p class="results-note error">Could not search ${esc(failed.join(", "))}. <button type="button" class="link-btn" id="results-retry">Try again</button></p>` : ""}
-    <div class="results-list">${list}${!rows.length && !eventResults.loading ? `<button type="button" class="link-btn results-mail" id="results-mail">Search mail for “${esc(eventResults.q)}”</button>` : ""}</div>`;
+    <div class="results-list">${drawn.html}${!rows.length && !eventResults.loading ? `<button type="button" class="link-btn results-mail" id="results-mail">Search mail for “${esc(eventResults.q)}”</button>` : ""}</div>`;
   const box = pane.querySelector(".results-list");
   // Today sits near the top, with the latest past event showing above it.
   // Once you scroll or open one, a repaint keeps the rows where they were.
@@ -2583,16 +2618,17 @@ function paintEventResults() {
   if (retry) retry.onclick = () => { eventResults.asked = ""; paintEventResults(); };
   const mail = pane.querySelector("#results-mail");
   if (mail) mail.onclick = () => searchMailFor(eventResults.q);
-  pane.querySelectorAll(".result").forEach(btn => {
-    btn.onclick = () => {
-      const row = rows[Number(btn.dataset.result)];
-      eventResults.active = row.key;
-      pane.querySelectorAll(".result").forEach(el => el.toggleAttribute("aria-current", false));
-      btn.setAttribute("aria-current", "true");
-      btn.focus({ preventScroll: true }); // not the search box, where Escape clears the text
-      if (row.hit) openServerEvent(row.hit);
-      else openFoundEvent(row.id);
-    };
+  box.addEventListener("scroll", () => { drawn = drawMoreResults(box, rows, words, drawn); });
+  box.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".result");
+    if (!btn) return;
+    const row = rows[Number(btn.dataset.result)];
+    eventResults.active = row.key;
+    box.querySelectorAll(".result").forEach(el => el.toggleAttribute("aria-current", false));
+    btn.setAttribute("aria-current", "true");
+    btn.focus({ preventScroll: true }); // not the search box, where Escape clears the text
+    if (row.hit) openServerEvent(row.hit);
+    else openFoundEvent(row.id);
   });
 }
 

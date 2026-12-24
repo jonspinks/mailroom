@@ -6401,6 +6401,42 @@ const LONG_LIST = `(() => {
   render();
 })()`;
 
+test("calendar search: thousands of matches open around today, and more come as you scroll", { fake: false, tz: true }, async ({ p }) => {
+  await p.evaluate(() => {
+    const today = dayFromDate(todayDate());
+    for (let i = 0; i < 1200; i++) events.push(Object.assign({}, events[0], { id: "many" + i, eventId: "many" + i, seriesMasterId: "", day: today - 300 + (i >> 1), start: 540 + (i % 2) * 60, end: 570 + (i % 2) * 60, title: "Kiln check " + i }));
+    setView("calendar");
+    openEventResults("kiln check");
+  });
+  await wait(300);
+  const list = () => p.evaluate(() => {
+    const el = document.querySelector(".results-list"), rows = [...el.querySelectorAll(".result")], top = el.getBoundingClientRect().top;
+    const mark = el.querySelector(".result-today").getBoundingClientRect().top - top;
+    const n = rows.map(r => Number(r.dataset.result));
+    return { n: rows.length, today: mark > 0 && mark < el.clientHeight / 2, inOrder: n.every((x, i) => !i || x === n[i - 1] + 1), first: rows[0].querySelector(".result-title").textContent, last: rows[rows.length - 1].querySelector(".result-title").textContent, months: el.querySelectorAll(".result-month").length, marks: el.querySelectorAll(".result-today").length };
+  });
+  const open = await list();
+  same([open.n, open.today, open.inOrder, open.marks], [300, true, true, 1], "150 either side of today");
+  same(await p.$eval(".results-note", n => n.textContent), "1200 events", "all of them are counted");
+  // What is in view stays where it was while more is drawn above it.
+  const held = await p.evaluate(async () => {
+    const el = document.querySelector(".results-list");
+    el.scrollTop = 500;
+    const seen = resultsPlace(el);
+    await new Promise(r => setTimeout(r, 200));
+    const now = resultsPlace(el);
+    return [now.key === seen.key, Math.abs(now.above - seen.above) <= 1, el.querySelectorAll(".result").length > 300];
+  });
+  same(held, [true, true, true], "earlier ones come in above without a jump");
+  for (const end of [0, 1]) {
+    for (let i = 0; i < 6; i++) { await p.evaluate(end => { const el = document.querySelector(".results-list"); el.scrollTop = end * el.scrollHeight; }, end); await wait(80); }
+  }
+  const all = await list();
+  same([all.n, all.inOrder, all.marks, all.first, all.last], [1200, true, 1, "Kiln check 0", "Kiln check 1199"], "both ends are reached");
+  await p.click(".results-list > .result:last-child"); await wait(300);
+  same(await p.evaluate(() => [document.querySelectorAll(".result").length, document.querySelector('.result[aria-current="true"] .result-title').textContent]), [1200, "Kiln check 1199"], "and the last one opens");
+});
+
 test("a long list draws the rows near you, and more as you scroll", { fake: false }, async ({ p }) => {
   await p.evaluate(LONG_LIST); await wait(300);
   const at = () => p.evaluate(() => {
