@@ -6391,6 +6391,74 @@ test("closing an open event: Escape takes one layer at a time, and changes are a
   same([await open(), await asked()], [false, false], "an untouched new event closes");
 });
 
+// A long list draws the rows near the part in view, and leaves a gap as tall
+// as the rest. Nothing a person does may notice.
+const LONG_LIST = `(() => {
+  const base = messages.find(m => m.id === document.querySelector(".list .row").dataset.id);
+  for (let i = 0; i < 900; i++) messages.push(Object.assign({}, base, { id: "long" + i, thread: "long" + i, seq: 5000 - i, box: "inbox", subject: "Long " + i, unread: false }));
+  for (let i = 0; i < 300; i++) messages.push(Object.assign({}, base, { id: "sent" + i, thread: "sent" + i, seq: 5000 - i, box: "sent", subject: "Out " + i, unread: false }));
+  selected = null;
+  render();
+})()`;
+
+test("a long list draws the rows near you, and more as you scroll", { fake: false }, async ({ p }) => {
+  await p.evaluate(LONG_LIST); await wait(300);
+  const at = () => p.evaluate(() => {
+    const l = document.querySelector(".list"), box = l.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + 120, box.bottom - 30);
+    return { drawn: rows.querySelectorAll(".conv").length, height: l.scrollHeight, top: Math.round(l.scrollTop), low: !!(hit && hit.closest(".conv, .date-group, .list-more")) };
+  });
+  const first = await at();
+  expect(first.drawn < 250, "only part of it is drawn", first);
+  expect(first.height > 900 * 50, "the scroll bar stands for all of it", first);
+  // Down in jumps, as with a dragged scroll bar: there is always mail in view.
+  for (const part of [0.1, 0.35, 0.7]) {
+    await p.evaluate(part => { const l = document.querySelector(".list"); l.scrollTop = l.scrollHeight * part; }, part); await wait(150);
+    const now = await at();
+    expect(now.low, "mail in view at " + part, now);
+  }
+  const before = await at();
+  await p.evaluate(() => render()); await wait(100);
+  same((await at()).top, before.top, "a repaint leaves the list where it was");
+  for (let i = 0; i < 3; i++) { await p.evaluate(() => { const l = document.querySelector(".list"); l.scrollTop = l.scrollHeight; }); await wait(150); }
+  same(await p.evaluate(() => [!!rows.querySelector('.row[data-id="long899"]'), !!document.getElementById("list-rest")]), [true, false], "the last one is there, and no gap");
+  // Another folder starts from the top, with a short drawing again.
+  await p.evaluate(() => { box = "sent"; render(); }); await wait(150);
+  const sent = await at();
+  expect(sent.top === 0 && sent.drawn < 250, "another folder opens at the top", sent);
+});
+
+test("a long list: the keys, a range and Select all reach rows not drawn yet", { fake: false }, async ({ p }) => {
+  await p.evaluate(LONG_LIST); await wait(300);
+  await p.click('.row[data-id="long0"]'); await wait(100);
+  await p.evaluate(() => { for (let i = 0; i < 400; i++) stepConversation(1); }); await wait(200);
+  same(await p.evaluate(() => {
+    const row = rows.querySelector('.row[aria-current="true"]'), a = row.getBoundingClientRect(), b = document.querySelector(".list").getBoundingClientRect();
+    return [selected, row.dataset.id, a.top >= b.top - 1 && a.bottom <= b.bottom + 1];
+  }), ["long400", "long400", true], "400 steps down, and in view");
+  await p.evaluate(() => { selected = "long2"; render(); document.querySelector(".list").scrollTop = 0; });
+  same(await p.evaluate(() => { pickAnchor = "long2"; pickRange("long800"); return picked.size; }), 799, "a range across the gap");
+  await p.keyboard.press("Escape"); await wait(100);
+  same(await p.evaluate(() => { picked.clear(); pickAll(); return [picked.size, conversations().length]; }).then(([a, b]) => a === b && a >= 900), true, "Select all takes every one");
+  // A message opened from a link or a notification, far down the list.
+  same(await p.evaluate(() => { picked.clear(); selected = null; box = "sent"; render(); box = "inbox"; selected = "long700"; render(); return !!rows.querySelector('.row[data-id="long700"]'); }), true, "the selected one is always drawn");
+});
+
+// One :has() rule on the list's rows took WebKit seconds with a few thousand
+// of them: for each row added it checked all the others again.
+test("no style rule asks each list row about its insides for the parts beside them", { fake: true }, async ({ p }) => {
+  const found = await p.evaluate(() => {
+    const out = [];
+    const walk = host => [...host.cssRules].forEach(r => {
+      if (r.selectorText) r.selectorText.split(/,(?![^(]*\))/).forEach(sel => { if (/\.(who-line|row|conv|conv-line):has\([^)]*\)\s+[^{]*\.(when|who|subject|preview)/.test(sel)) out.push(sel.trim()); });
+      else if (r.cssRules) walk(r);
+    });
+    [...document.styleSheets].forEach(sheet => { try { walk(sheet); } catch (e) {} });
+    return out;
+  });
+  same(found, [], "such rules");
+});
+
 test("People: the initials stand beside the name, and the Inbox's tabs stay in the Inbox", { fake: false }, async ({ p }) => {
   const tabs = () => p.$eval("#focus-tabs", t => getComputedStyle(t).display !== "none");
   same(await tabs(), true, "the Inbox has its tabs");

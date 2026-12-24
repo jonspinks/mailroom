@@ -268,6 +268,7 @@ function bindMailPaging() {
   if (!list || list.dataset.mailPage) return;
   list.dataset.mailPage = "1";
   list.addEventListener("scroll", () => {
+    if (view === "mail") drawMoreList();
     if (list.scrollTop + list.clientHeight < list.scrollHeight - 80) return;
     if (searchActive()) loadOlderSearch();
     else loadOlderPages();
