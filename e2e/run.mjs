@@ -6300,10 +6300,31 @@ test("closing an open event: Escape takes one layer at a time, and changes are a
     await p.click('#choose-layer [data-choose="discard"]'); await wait(150);
     same(await open(), false, "Discard closes it");
   }
+  // Reply and Forward leave it as well.
+  for (const id of ["event-reply", "event-forward"]) {
+    await chip();
+    await p.click("#event-form [name=title]"); await p.keyboard.type("x");
+    await p.click("#" + id); await wait(150);
+    same([await open(), await asked()], [true, true], id + " asks about a changed one");
+    await press("Escape");
+    same([await open(), await p.$eval("#event-form [name=title]", t => t.value.endsWith("x"))], [true, true], "and Escape keeps the changes");
+    await press("Escape"); await p.click('#choose-layer [data-choose="discard"]'); await wait(150);
+  }
   // A new event, still empty, closes at once.
   await p.evaluate(() => openEventForm({})); await wait(150);
   await press("Escape");
   same([await open(), await asked()], [false, false], "an untouched new event closes");
+});
+
+test("People: the initials stand beside the name, and the Inbox's tabs stay in the Inbox", { fake: false }, async ({ p }) => {
+  const tabs = () => p.$eval("#focus-tabs", t => getComputedStyle(t).display !== "none");
+  same(await tabs(), true, "the Inbox has its tabs");
+  await p.click("#rail-people"); await wait(300);
+  same(await tabs(), false, "People does not");
+  const gaps = await p.$$eval(".row[data-contact]", rows => rows.map(r => r.querySelector(".who").getBoundingClientRect().left - r.querySelector(".avatar").getBoundingClientRect().right));
+  expect(gaps.length > 1 && gaps.every(g => g >= 6), "no name is under its initials", gaps);
+  await p.click("#rail-mail"); await wait(300);
+  same(await tabs(), true, "and they are back in the Inbox");
 });
 
 test("moving to another folder, or between Work and Personal, ends the search", { fake: true }, async ({ p }) => {

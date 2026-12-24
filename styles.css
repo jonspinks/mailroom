@@ -1127,6 +1127,8 @@
     gap: 10px;
   }
   .row:hover { background: var(--hover); }
+  /* A person has their initials where a message has its unread dot. */
+  .row[data-contact] { grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center; }
   .row-clip { display: none; color: var(--muted); margin-left: 4px; }
   .more-folders { color: var(--muted); }
   .more-folders svg { transition: transform 120ms; transform: rotate(0deg); }

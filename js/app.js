@@ -7546,16 +7546,14 @@ function openEventForm(seed) {
   document.getElementById("backdrop").onclick = leaveEventForm;
   popRoot.querySelector("#cancel").onclick = leaveEventForm;
   const storedMeeting = () => events.find(item => item.id === seed.id) || allday.find(item => item.id === seed.id);
-  const mailMode = (mode) => {
+  // Reply and Forward leave the event too, so changes are asked about first.
+  const mailMode = async (mode) => {
     const ev = storedMeeting();
-    if (!ev) return;
+    if (!ev || !(await leaveEventForm())) return;
     const kind = ev.start == null ? "all" : "timed";
     // Forward sends the meeting itself, as from the event's menu (2.2.4);
     // this button still opened an email about it (2026-12-14).
-    if (mode === "forward") {
-      closePop();
-      return forwardEvent(ev, kind);
-    }
+    if (mode === "forward") return forwardEvent(ev, kind);
     openMeetingMail(ev, kind, mode);
   };
   const replyBtn = document.getElementById("event-reply");
@@ -7876,16 +7874,18 @@ function openEventForm(seed) {
   };
 }
 
-// The close button, a click outside and Escape all leave an open event this
-// way (2.3.4): changes are not thrown away without asking.
+// The close button, a click outside, Escape, Reply and Forward all leave an
+// open event this way (2.3.4): changes are not thrown away without asking.
+// Resolves to whether it closed.
 async function leaveEventForm() {
   const form = document.getElementById("event-form");
-  if (!form || !form.changed()) return closePop();
+  if (!form || !form.changed()) { closePop(); return true; }
   const at = document.activeElement;
   const choice = await chooseDialog("Discard your changes?", "This event has changes that are not saved.", [{ value: "discard", label: "Discard changes", danger: true }]);
-  if (!form.isConnected) return;
-  if (choice === "discard") closePop();
-  else if (at && at.isConnected) at.focus();
+  if (!form.isConnected) return false;
+  if (choice === "discard") { closePop(); return true; }
+  if (at && at.isConnected) at.focus();
+  return false;
 }
 
 // Escape closes an open event, wherever the focus is: one opened from
@@ -7941,7 +7941,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.4";
+const APP_VERSION = "2.3.5";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
