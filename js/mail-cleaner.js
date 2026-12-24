@@ -63,16 +63,38 @@ function withoutIsValue(el) {
   return fresh;
 }
 
+// A style block is kept as plain CSS and nothing else: no attributes but the
+// media it is for, and no "<", so its text can never be read as markup. The
+// comment marks old mail wraps its CSS in go first, or they would spoil the
+// first rule.
+function cleanStyleBlock(el) {
+  const css = el.textContent;
+  if (!safeMailStyle(css)) return null;
+  const fresh = el.ownerDocument.createElement("style");
+  if (el.hasAttribute("media")) fresh.setAttribute("media", el.getAttribute("media"));
+  fresh.textContent = css.replace(/<!--/g, "").replace(/-->/g, "").replace(/</g, "\\3c ");
+  return fresh;
+}
+
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
 function cleanMailNode(node, keepStyle) {
   [...node.children].forEach(found => {
     const tag = found.localName;
-    if (MAIL_DROP_TAGS.has(tag) || (tag === "style" && !keepStyle)) {
+    // svg and math go with all they hold, but in very deep markup the parser
+    // puts their contents beside them, where they would be read again as HTML.
+    if (MAIL_DROP_TAGS.has(tag) || found.namespaceURI !== HTML_NS || (tag === "style" && !keepStyle)) {
       found.remove();
+      return;
+    }
+    if (tag === "style") {
+      const block = cleanStyleBlock(found);
+      if (block) found.replaceWith(block);
+      else found.remove();
       return;
     }
     const child = withoutIsValue(found);
     cleanMailNode(child, keepStyle);
-    if (tag === "style") return;
     [...child.attributes].forEach(attr => {
       const name = attr.name.toLowerCase();
       if (name === "id" && QUOTE_MARKER_IDS.test(attr.value)) child.setAttribute("data-quote-start", "");
@@ -115,8 +137,9 @@ function sanitizeMailHtml(html, keepStyle) {
   if (!keepStyle) return doc.body.innerHTML;
   // A style block before the body lands in <head>. Keep it with the body.
   const styles = [...doc.head.querySelectorAll("style")]
-    .filter(node => safeMailStyle(node.textContent))
-    .map(node => "<style>" + node.textContent.replace(/</g, "\\3c ") + "</style>")
+    .map(cleanStyleBlock)
+    .filter(Boolean)
+    .map(block => block.outerHTML)
     .join("");
   return styles + doc.body.innerHTML;
 }

@@ -5238,10 +5238,78 @@ test("hostile mail: no markup out of its CSS, no hidden pixels, nothing raw sent
 // sanitizer, is run over what sanitizeMailHtml kept. Anything DOMPurify
 // would still take out is a gap in Mailroom's cleaner, unless it is one of
 // the differences listed (and explained) in ACCEPTED.
+// Mail written to be read one way when it is cleaned and another when it is
+// shown: markup hidden in an attribute behind a tag whose contents are text
+// in one place and markup in another (#213). BAD is what must never run.
+const BAD = `<img src=x onerror="window.__ran=1">`;
+const MUTATING = [
+  `<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=x onerror=window.__ran=1&gt;">`,
+  `<form><math><mtext></form><form><mglyph><style></math>${BAD}`,
+  `<svg><style><a title='</style>${BAD}'>`, `<svg></p><style><a id='</style>${BAD}'>`, `<math></p><style><!--</style><a title='-->${BAD}'>`,
+  `<noscript><p title='</noscript>${BAD}'>`, `<noscript><style></noscript>${BAD}</style>`,
+  `<template><style></template>${BAD}</style></template>`, `<template><template>${BAD}</template>${BAD}</template>`,
+  `<noembed><img title='</noembed>${BAD}'></noembed>`, `<noframes><img title='</noframes>${BAD}'></noframes>`, `<iframe><img title='</iframe>${BAD}'></iframe>`,
+  `<xmp><p title='</xmp>${BAD}'></xmp>`, `<plaintext><p title='</plaintext>${BAD}'>`, `<textarea><p title='</textarea>${BAD}'></textarea>`,
+  `<title><p title='</title>${BAD}'></title>`, `<listing>\n<img title='</listing>${BAD}'></listing>`, `<pre>\n\n<p title='</pre>${BAD}'>`,
+  `<svg><title><style><img title='</style>${BAD}'>`, `<svg><foreignObject><math><mi><style><img title='</style>${BAD}'>`,
+  `<math><annotation-xml encoding="text/html"><style><img title='</style>${BAD}'></annotation-xml></math>`,
+  `<select><style></select>${BAD}</style>`, `<select><hr><style></select>${BAD}`, `<table><form><table><form><style></table>${BAD}</style>`,
+  `<!--><img title='-->${BAD}'>`, `<!-- --!>${BAD}<!-- -->`, `<svg><![CDATA[><image xlink:href=']]>${BAD}'>`, `<?xml-stylesheet ><img title='?>${BAD}'>`,
+  `<style>a{content:'</style>${BAD}'}</style>`, `<a title='</style></title></textarea>${BAD}'>x</a>`,
+  "<div>".repeat(600) + `<math><mtext><style><!--</style>${BAD}`, "<form><div>".repeat(60) + `</form><math><mtext></form><form><mglyph><style></math>${BAD}`,
+  // Past 512 levels the parser puts what was inside svg or math beside it.
+  "<div>".repeat(600) + `<svg><desc><style></desc>${BAD}</style>`, "<div>".repeat(600) + `<svg><style><a title='</style>${BAD}'>`,
+  "<div>".repeat(600) + `<math><mi><b title='</mi>${BAD}'>`, "<div>".repeat(600) + `<svg><g><noscript><a title='</noscript>${BAD}'>`,
+  `<p>a</p><style onload="window.__ran=1" class="x">p{color:red}</style>`, `<style onload="window.__ran=1">p{color:red}</style><p>a</p>`,
+  `<sty\0le></sty\0le><im\0g src=x onerror=window.__ran=1>`, "<img alt=\"``onerror=window.__ran=1 src=x\">"
+];
+
+test("hostile mail: what the cleaner keeps means the same however often it is read again (#213)", { fake: true }, async ({ p }) => {
+  const found = await p.evaluate(async (cases) => {
+    const out = [];
+    const never = /^(script|math|svg|iframe|frame|template|noscript|noembed|noframes|object|embed|form|base|meta|link|textarea|title|xmp|plaintext|listing)$/i;
+    // The first newline in a pre is lost each time it is read: harmless.
+    const flat = (html) => html.replace(/\n/g, "");
+    for (const html of cases) {
+      for (const keep of [false, true]) {
+        const clean = sanitizeMailHtml(html, keep);
+        const say = (what) => out.push([html.slice(0, 60), keep, what, clean.slice(0, 160)]);
+        let next = clean;
+        for (let i = 0; i < 4; i++) {
+          const box = document.createElement("div");
+          document.body.append(box); // in the page, where a handler would run
+          box.innerHTML = next;
+          [...box.querySelectorAll("*")].forEach(el => {
+            if (never.test(el.localName) || (el.localName === "style" && !keep)) say("kept <" + el.localName + ">");
+            [...el.attributes].forEach(attr => { if (/^on/i.test(attr.name)) say("kept " + attr.name); });
+          });
+          if (flat(box.innerHTML) !== flat(clean)) say("reads differently, time " + (i + 1));
+          next = box.innerHTML;
+          box.remove();
+        }
+        if (flat(sanitizeMailHtml(clean, keep)) !== flat(clean)) say("cleans differently");
+      }
+    }
+    await new Promise(r => setTimeout(r, 300));
+    if (window.__ran) out.push("a handler ran");
+    return out;
+  }, MUTATING);
+  same(found, [], "nothing came back");
+});
+
+test("a style block kept with a signature is plain CSS: its media stays, comment marks go", { fake: true }, async ({ p }) => {
+  const kept = await p.evaluate(() => [
+    `<style><!-- p.a{color:red} --></style><p>x</p>`, `<p>x</p><style media="print" onload="x()" class="y">a>b{color:red}</style>`,
+    `<p>x</p><style>p{width:expression(alert(1))}</style>`, `<p>x</p><style>a{content:"<b>"}</style>`
+  ].map(html => sanitizeMailHtml(html, true)));
+  same(kept, [`<style> p.a{color:red} </style><p>x</p>`, `<p>x</p><style media="print">a>b{color:red}</style>`, `<p>x</p>`, `<p>x</p><style>a{content:"\\3c b>"}</style>`], "style blocks");
+});
+
 test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner keeps", { fake: true }, async ({ p }) => {
   await p.evaluate(PURIFY);
-  const found = await p.evaluate(() => {
+  const found = await p.evaluate((mutating) => {
     const corpus = [
+      ...mutating,
       `<img src=x onerror=alert(1)>`, `<svg><script>alert(1)</script></svg>`, `<svg onload=alert(1)>`,
       `<a href="javascript:alert(1)">x</a>`, `<a href="  jav&#x09;ascript:alert(1)">x</a>`, `<a href="vbscript:msgbox(1)">x</a>`,
       `<a href="data:text/html,<script>alert(1)</script>">x</a>`,
@@ -5266,7 +5334,8 @@ test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner k
     // - markup inside a title: an attribute value, inert, and Mailroom drops
     //   noscript, the one place where it could be read as markup again.
     // - isindex: no longer special in any browser; an empty unknown element.
-    const ACCEPTED = [r => r.attr === "target", r => r.attr === "title", r => r.tag === "isindex"];
+    // - a tag name with a null character in it: likewise unknown, so inert.
+    const ACCEPTED = [r => r.attr === "target", r => r.attr === "title", r => r.tag === "isindex", r => /\ufffd/.test(r.tag)];
     const out = [];
     corpus.forEach(html => {
       for (const keep of [false, true]) {
@@ -5281,7 +5350,7 @@ test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner k
       }
     });
     return out;
-  });
+  }, MUTATING);
   same(found, [], "DOMPurify removed nothing else from the cleaner's output");
 });
 
