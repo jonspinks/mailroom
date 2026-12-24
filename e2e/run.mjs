@@ -5297,12 +5297,18 @@ test("hostile mail: what the cleaner keeps means the same however often it is re
   same(found, [], "nothing came back");
 });
 
-test("a style block kept with a signature is plain CSS: its media stays, comment marks go", { fake: true }, async ({ p }) => {
+test("a style block kept with a signature is plain CSS: its media stays, and comment marks don't spoil the first rule", { fake: true }, async ({ p }) => {
   const kept = await p.evaluate(() => [
     `<style><!-- p.a{color:red} --></style><p>x</p>`, `<p>x</p><style media="print" onload="x()" class="y">a>b{color:red}</style>`,
-    `<p>x</p><style>p{width:expression(alert(1))}</style>`, `<p>x</p><style>a{content:"<b>"}</style>`
+    `<p>x</p><style>p{width:expression(alert(1))}</style>`, `<p>x</p><style>p{width:expre<!--ssion(alert(1))}</style>`, `<p>x</p><style>a{content:"<b>"}</style>`
   ].map(html => sanitizeMailHtml(html, true)));
-  same(kept, [`<style> p.a{color:red} </style><p>x</p>`, `<p>x</p><style media="print">a>b{color:red}</style>`, `<p>x</p>`, `<p>x</p><style>a{content:"\\3c b>"}</style>`], "style blocks");
+  const colours = await p.evaluate(() => {
+    const root = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+    root.innerHTML = sanitizeMailHtml(`<style><!-- .a{color:red} .b{color:blue} --></style><style><!-- .c{color:lime} --></style><p class="a">a</p><p class="b">b</p><p class="c">c</p>`, true);
+    return [...root.querySelectorAll("p")].map(el => getComputedStyle(el).color);
+  });
+  same(colours, ["rgb(255, 0, 0)", "rgb(0, 0, 255)", "rgb(0, 255, 0)"], "every rule applies");
+  same(kept, [`<style> p.a{color:red} --></style><p>x</p>`, `<p>x</p><style media="print">a>b{color:red}</style>`, `<p>x</p>`, `<p>x</p>`, `<p>x</p><style>a{content:"\\3c b>"}</style>`], "style blocks");
 });
 
 test("hostile mail: DOMPurify finds nothing left to remove in what the cleaner keeps", { fake: true }, async ({ p }) => {

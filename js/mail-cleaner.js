@@ -64,15 +64,15 @@ function withoutIsValue(el) {
 }
 
 // A style block is kept as plain CSS and nothing else: no attributes but the
-// media it is for, and no "<", so its text can never be read as markup. The
-// comment marks old mail wraps its CSS in go first, or they would spoil the
-// first rule.
+// media it is for, and no "<", so its text can never be read as markup. Old
+// mail wraps its CSS in comment marks. The opening one, once escaped, would
+// spoil the first rule, so it goes; CSS itself skips the closing one.
 function cleanStyleBlock(el) {
-  const css = el.textContent;
+  const css = el.textContent.replace(/</g, "\\3c ").replaceAll("\\3c !--", "");
   if (!safeMailStyle(css)) return null;
   const fresh = el.ownerDocument.createElement("style");
   if (el.hasAttribute("media")) fresh.setAttribute("media", el.getAttribute("media"));
-  fresh.textContent = css.replace(/<!--/g, "").replace(/-->/g, "").replace(/</g, "\\3c ");
+  fresh.textContent = css;
   return fresh;
 }
 
