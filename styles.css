@@ -4318,6 +4318,10 @@ html body[data-read="window"] .read-subject { padding-top: 4px; }
 .avail-count { color: var(--muted); font-size: var(--text-label); margin-right: 8px; white-space: nowrap; }
 .work-hours { display: flex; flex-direction: column; gap: 4px; }
 .work-hours-pick { display: flex; align-items: center; gap: 6px; }
+.quiet-hours { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 0 24px; }
+.quiet-hours[hidden] { display: none; }
+.quiet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--ink); }
+.quiet-row .check-row { margin: 0; }
 
 /* A change made offline, waiting for the server (#67). */
 .pending-mark { display: inline-flex; align-items: center; color: var(--muted); margin-right: 4px; }

@@ -2996,7 +2996,8 @@ async function answeredOnServer(item) {
 
 let checkingFollowUps = false;
 async function checkFollowUps() {
-  if (checkingFollowUps || !inDesktop() || sideWindow) return;
+  // Nobody needs chasing at night: they are said when quiet hours end.
+  if (checkingFollowUps || !inDesktop() || sideWindow || quietNow()) return;
   checkingFollowUps = true;
   try {
     const now = Date.now();
@@ -7944,7 +7945,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.10";
+const APP_VERSION = "2.3.11";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

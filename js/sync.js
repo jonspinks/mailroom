@@ -1414,6 +1414,119 @@ function alertFromSender(id) {
   toast("Mail from " + email + " will always alert you", { label: "Undo", run: () => saveAlertList(alertList().filter(e => e.id !== made.id)) });
 }
 
+// ---- Quiet hours (2.5) ----
+// New mail says nothing between two times each night, or all day on chosen
+// days. The alert list above and meeting reminders still come through. What
+// was held back is one notification afterwards, less the mail read meanwhile.
+const QUIET_KEY = "mailroom-quiet";
+const QUIET_HELD_KEY = "mailroom-quiet-held";
+const QUIET_TIMES = Array.from({ length: 48 }, (_, i) => i * 30);
+
+function quietHours() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(QUIET_KEY) || "null"); } catch (e) {}
+  const s = saved && typeof saved === "object" ? saved : {};
+  const time = (value, fallback) => (QUIET_TIMES.includes(value) ? value : fallback);
+  return {
+    on: s.on === true,
+    start: time(s.start, 1200),
+    end: time(s.end, 420),
+    days: Array.isArray(s.days) ? s.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) : [0, 6]
+  };
+}
+
+function saveQuietHours(next) {
+  try { localStorage.setItem(QUIET_KEY, JSON.stringify(next)); } catch (e) {}
+}
+
+function quietNow(at) {
+  const quiet = quietHours();
+  if (!quiet.on) return false;
+  const now = at || new Date();
+  if (quiet.days.includes(now.getDay())) return true;
+  const minute = now.getHours() * 60 + now.getMinutes();
+  // The same time twice is no night at all, only the chosen days.
+  if (quiet.start <= quiet.end) return minute >= quiet.start && minute < quiet.end;
+  return minute >= quiet.start || minute < quiet.end;
+}
+
+function quietHeld() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(QUIET_HELD_KEY) || "[]");
+    return Array.isArray(ids) ? ids.filter(id => typeof id === "string") : [];
+  } catch (e) { return []; }
+}
+
+function holdQuietMail(list) {
+  const ids = new Set(quietHeld());
+  list.forEach(m => ids.add(m.id));
+  try { localStorage.setItem(QUIET_HELD_KEY, JSON.stringify([...ids].slice(-500))); } catch (e) {}
+}
+
+// Quiet hours are over: say once what came in.
+function releaseQuietMail() {
+  if (quietNow()) return;
+  const held = new Set(quietHeld());
+  if (!held.size) return;
+  try { localStorage.removeItem(QUIET_HELD_KEY); } catch (e) {}
+  if (!notifyNewMail || (!document.hidden && document.hasFocus())) return;
+  const waiting = messages
+    .filter(m => held.has(m.id) && m.unread && messageBox(m) === "inbox" && accountInProfile(m.account))
+    .sort((a, b) => (a.received < b.received ? 1 : -1));
+  if (!waiting.length) return;
+  const one = waiting.length === 1 ? waiting[0] : null;
+  const call = tauriInvoke("notify_mail", one
+    ? { title: one.from || one.email || "New mail", body: one.subject + (one.preview ? " — " + one.preview : ""), messageId: one.id }
+    : { title: waiting.length + " new messages during quiet hours", body: burstSenders(waiting), messageId: "inbox:" + waiting[0].account });
+  if (call && call.catch) call.catch(() => {});
+}
+
+// Asks the server first, so mail already read on a phone is not counted.
+function checkQuietEnd() {
+  if (quietNow() || mailPolling || !quietHeld().length) return;
+  if (pollMinutes) pollMail().catch(() => {});
+  else releaseQuietMail();
+}
+
+function quietDayChoices() {
+  // Monday first; 4 January 2026 is a Sunday.
+  return [1, 2, 3, 4, 5, 6, 0].map(day => [day, new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: "short" })]);
+}
+
+function quietSettingHtml() {
+  const quiet = quietHours();
+  const times = picked => QUIET_TIMES.map(m => `<option value="${m}"${m === picked ? " selected" : ""}>${esc(clockLabel(m))}</option>`).join("");
+  return `<label class="check-row"><input type="checkbox" id="quiet-on"${quiet.on ? " checked" : ""}> Quiet hours</label>
+      <div class="quiet-hours" id="quiet-hours"${quiet.on ? "" : " hidden"}>
+        <span class="quiet-row">Every night from
+          <select id="quiet-start" aria-label="Quiet hours start">${times(quiet.start)}</select>
+          to
+          <select id="quiet-end" aria-label="Quiet hours end">${times(quiet.end)}</select>
+        </span>
+        <span class="quiet-row" role="group" aria-label="Quiet all day on">All day on
+          ${quietDayChoices().map(([day, name]) => `<label class="check-row"><input type="checkbox" data-quiet-day="${day}"${quiet.days.includes(day) ? " checked" : ""}> ${esc(name)}</label>`).join("")}
+        </span>
+        <span class="field-hint">New mail arrives without a notification. When quiet hours end, one tells you what is still unread. Meeting reminders, and anyone you always want alerts for, still come through.</span>
+      </div>`;
+}
+
+function bindQuietSetting(body) {
+  const on = body.querySelector("#quiet-on");
+  const box = body.querySelector("#quiet-hours");
+  if (!on || !box) return;
+  const save = () => {
+    saveQuietHours({
+      on: on.checked,
+      start: Number(box.querySelector("#quiet-start").value),
+      end: Number(box.querySelector("#quiet-end").value),
+      days: [...box.querySelectorAll("[data-quiet-day]:checked")].map(el => Number(el.dataset.quietDay))
+    });
+    box.hidden = !on.checked;
+  };
+  on.onchange = () => { save(); toast(on.checked ? "Quiet hours on" : "Quiet hours off"); };
+  box.querySelectorAll("select, input").forEach(el => { el.onchange = save; });
+}
+
 function noteNewMail(accountId) {
   const own = ownAddresses();
   const inbox = messages.filter(m => m.live && m.account === accountId && messageBox(m) === "inbox" && m.received);
@@ -1438,6 +1551,7 @@ function noteNewMail(accountId) {
   });
   const fresh = arrived.filter(m => !alerted.has(m) && (!focusedInbox || focusOf(m) === "focused"));
   if (!fresh.length || !notifyNewMail || (!document.hidden && document.hasFocus())) return;
+  if (quietNow()) return holdQuietMail(fresh);
   const shown = fresh.length > 3 ? [] : fresh;
   shown.forEach(m => {
     const call = tauriInvoke("notify_mail", { title: m.from || m.email || "New mail", body: m.subject + (m.preview ? " — " + m.preview : ""), messageId: m.id });
@@ -1543,6 +1657,7 @@ async function pollMail() {
     renderFolders();
     reportUnread(false);
     if (view === "mail") renderList();
+    releaseQuietMail();
   } finally {
     mailPolling = false;
   }
@@ -1577,6 +1692,7 @@ function startMailPolling() {
   setInterval(checkSnoozes, 60 * 1000);
   checkSnoozes();
   setInterval(checkReminders, 30 * 1000);
+  setInterval(checkQuietEnd, 60 * 1000);
   setInterval(refreshJoinable, 30 * 1000);
   setTimeout(checkReminders, 5000);
   setInterval(checkFollowUps, 60 * 1000);
