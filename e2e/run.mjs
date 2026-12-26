@@ -3108,6 +3108,8 @@ test("calendar: drag an all-day chip to another day; Month moves a timed one, ke
   const single = await p.evaluate(() => events.find(e => e.title === "Single" && e.live).id);
   const day = await p.$eval(`.chip[data-event="${single}"]`, c => Number(c.closest("[data-day]").dataset.day));
   const next = await p.evaluate(d => document.querySelector(`.month-day[data-day="${d + 1}"]`) ? d + 1 : d - 1, day);
+  // Late in a month the next day can be in a row below the window (2026-12-26).
+  await p.$eval(`.month-day[data-day="${next}"]`, el => el.scrollIntoView({ block: "end" })); await wait(100);
   await clear();
   await dragTo(`.chip[data-event="${single}"]`, `.month-day[data-day="${next}"]`);
   same((await calls("save_event")).map(a => [a.fields.start, a.fields.end]), [[await p.evaluate(d => isoFromDay(d) + "T09:00:00", next), await p.evaluate(d => isoFromDay(d) + "T10:00:00", next)]], "same hour, the next day");
@@ -5062,6 +5064,28 @@ test("software: What's new lists this copy's latest changes, each linked to its 
   await p.evaluate(() => { window.__news = Array.from({ length: 12 }, (_, i) => ({ date: "2026-11-0" + (1 + (i % 9)), title: "Change " + i, version: "", pr: 0 })); showSettings("software"); }); await wait(600);
   same(await p.$$eval("#software-news > #software-history li", l => l.length), 8, "eight shown");
   same(await p.$$eval(".software-earlier li", l => l.length), 4, "four under Earlier changes");
+});
+
+// Closed while an update was being built, Mailroom said it had the latest
+// version, though the old one was still running (2026-12-26).
+test("software: an update that didn't finish is offered again, and one being built says so", { fake: true }, async ({ p }) => {
+  const base = { current: "2.3.4", latest: "2.3.8", behind: 4, changes: ["Mail stays fast"], localChanges: false, unfinished: true, building: false, repo: "/home/jon/x" };
+  const show = async (status) => {
+    await p.evaluate(s => { window.__update = s; settingsPage = "software"; setView("settings"); }, status); await wait(400);
+    return p.evaluate(() => [document.getElementById("software-status").textContent.replace(/\s+/g, " ").trim(), !document.getElementById("software-update").hidden]);
+  };
+  const half = await show(base);
+  expect(half[0].startsWith("The update to Mailroom 2.3.8 didn't finish, so 2.3.4 is still running. Update again to finish it."), "it says what happened", half[0]);
+  same(half[1], true, "and can be finished");
+  same(await show({ ...base, building: true }), ["An update is being built now. Mailroom restarts by itself when it is done.", false], "being built, there is no button");
+  // Said once more in the background, though 2.3.8 was announced before.
+  const said = await p.evaluate(async (s) => {
+    const seen = []; const real = toast; toast = (text) => { seen.push(text); };
+    localStorage.setItem("mailroom-update-told", "2.3.8");
+    window.__update = s; await checkForUpdate(true); await checkForUpdate(true);
+    toast = real; return seen;
+  }, base);
+  same(said, ["The update to Mailroom 2.3.8 didn't finish · Settings → Software"], "one notice");
 });
 
 test("software: shows an update, updates and restarts", { fake: true }, async ({ p, calls, clear }) => {

@@ -56,6 +56,12 @@ pub struct UpdateStatus {
     pub changes: Vec<String>,
     /// Edits in the clone would stop a clean update.
     pub local_changes: bool,
+    /// The clone already holds `latest`, but it was never built: the update
+    /// was interrupted, or its build failed.
+    pub unfinished: bool,
+    /// An update is being built now, perhaps started before Mailroom was
+    /// closed and opened again.
+    pub building: bool,
     pub repo: String,
 }
 
@@ -86,16 +92,66 @@ fn release_line(text: &str) -> Option<(String, String)> {
     (parts.next().is_none() && tag.strip_prefix('v') == Some(version) && is_version(version)).then(|| (tag.to_string(), version.to_string()))
 }
 
+/// 2.10.0 is newer than 2.9.1. False when either is not a version.
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    match (parts(a), parts(b)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+/// The version the clone was moved to, when that is a release newer than the
+/// one running. The updater moves the clone first and builds second, so a
+/// build that was interrupted or failed leaves it there, with nothing on
+/// GitHub newer than it. A clone between releases, being worked on, is not
+/// an update.
+fn unbuilt_release(repo: &Path, current: &str) -> Option<String> {
+    let conf = git(repo, &["show", "HEAD:src-tauri/tauri.conf.json"]).ok()?;
+    let conf: serde_json::Value = serde_json::from_str(&conf).ok()?;
+    let version = conf.get("version")?.as_str().filter(|v| is_version(v))?;
+    let tagged = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/tags/v{version}^{{commit}}")]).ok()?;
+    let head = git(repo, &["rev-parse", "HEAD"]).ok()?;
+    (tagged == head && newer(version, current)).then(|| version.to_string())
+}
+
+/// Whether some copy's update script holds the lock (scripts/mailroom-update).
+fn building() -> bool {
+    let lock = log_path().with_file_name("update.lock");
+    lock.exists()
+        && Command::new("flock")
+            .args(["-n", "-E", "75"])
+            .arg(&lock)
+            .arg("true")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.code() == Some(75))
+}
+
 pub fn check(current: &str) -> Result<UpdateStatus, String> {
     let repo = repo_dir().ok_or_else(not_a_clone)?;
     let release = signed_release(&repo)?;
+    let mut status = status_of(&repo, current, release)?;
+    status.building = building();
+    Ok(status)
+}
+
+fn status_of(repo: &Path, current: &str, release: Option<(String, String)>) -> Result<UpdateStatus, String> {
+    let unbuilt = unbuilt_release(repo, current);
     let upstream = match &release {
         Some((tag, _)) => format!("{tag}^{{commit}}"),
         None => "HEAD".to_string(),
     };
-    let behind: usize = git(&repo, &["rev-list", "--count", &format!("HEAD..{upstream}")])?.parse().unwrap_or(0);
+    // Counted from the release that is running, when the clone is past it.
+    let running = format!("refs/tags/v{current}^{{commit}}");
+    let base = if unbuilt.is_some() && git(repo, &["rev-parse", "--verify", "--quiet", &running]).is_ok() { running } else { "HEAD".to_string() };
+    let mut behind: usize = git(repo, &["rev-list", "--count", &format!("{base}..{upstream}")])?.parse().unwrap_or(0);
+    if unbuilt.is_some() {
+        behind = behind.max(1);
+    }
     let changes = if behind > 0 {
-        git(&repo, &["log", "--format=%s", "-n", "15", &format!("HEAD..{upstream}")])?
+        git(repo, &["log", "--format=%s", "-n", "15", &format!("{base}..{upstream}")])?
             .lines()
             .filter(|l| !l.starts_with("Mark version"))
             .map(String::from)
@@ -103,16 +159,19 @@ pub fn check(current: &str) -> Result<UpdateStatus, String> {
     } else {
         Vec::new()
     };
-    let latest = release.map(|(_, version)| version).unwrap_or_default();
+    let unfinished = release.is_none() && unbuilt.is_some();
+    let latest = release.map(|(_, version)| version).or(unbuilt).unwrap_or_default();
     // The build rewrites Tauri's generated schemas, and the updater puts
     // them back first, so they are not edits that would stop it.
-    let local_changes = !git(&repo, &["status", "--porcelain", "--untracked-files=no", "--", ".", ":!src-tauri/gen/schemas"])?.is_empty();
+    let local_changes = !git(repo, &["status", "--porcelain", "--untracked-files=no", "--", ".", ":!src-tauri/gen/schemas"])?.is_empty();
     Ok(UpdateStatus {
         current: current.to_string(),
         latest: if latest.is_empty() { current.to_string() } else { latest },
         behind,
         changes,
         local_changes,
+        unfinished,
+        building: false,
         repo: repo.display().to_string(),
     })
 }
@@ -182,6 +241,9 @@ pub fn update() -> Result<(), String> {
         if matches!(child.try_wait(), Ok(None)) {
             return Err("An update is already running.".into());
         }
+    }
+    if building() {
+        return Err("An update is already being built. Mailroom restarts when it is done.".into());
     }
     let out = std::fs::File::create(&log).map_err(|_| "The update log could not be written.".to_string())?;
     let err = out.try_clone().map_err(|_| "The update log could not be written.".to_string())?;
@@ -288,6 +350,60 @@ mod tests {
         assert_eq!(change_from("2026-11-08\tDependencies: tauri (Linux) (#14)"), Some(c("2026-11-08", "Dependencies: tauri (Linux)", "", 14)));
         assert_eq!(change_from("2026-11-08\tMerge branch 'x'"), None);
         assert_eq!(change_from("no tab here"), None);
+    }
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(super::newer("2.10.0", "2.9.1"));
+        assert!(super::newer("2.3.8", "2.3.4"));
+        assert!(!super::newer("2.3.8", "2.3.8"));
+        assert!(!super::newer("2.3.4", "2.3.8"));
+        assert!(!super::newer("", "2.3.8"));
+    }
+
+    // The updater moves the clone, then builds. Closed in between, Mailroom
+    // kept running 2.3.4 and said it was the latest (2026-12-26).
+    #[test]
+    fn an_update_that_was_never_built_is_still_offered() {
+        let repo = std::env::temp_dir().join(format!("mailroom-unbuilt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("src-tauri")).unwrap();
+        let git = |args: &[&str]| {
+            let same = ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"];
+            super::git(&repo, &[&same[..], args].concat()).unwrap()
+        };
+        git(&["init", "-q"]);
+        let commit = |version: &str, title: &str| {
+            std::fs::write(repo.join("src-tauri/tauri.conf.json"), format!("{{ \"version\": \"{version}\", \"n\": \"{title}\" }}")).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", title]);
+        };
+        commit("1.0.0", "First (1.0.0) (#1)");
+        git(&["tag", "v1.0.0"]);
+        let status = super::status_of(&repo, "1.0.0", None).unwrap();
+        assert_eq!((status.behind, status.unfinished, status.latest.as_str()), (0, false, "1.0.0"));
+
+        commit("1.0.1", "Second (1.0.1) (#2)");
+        commit("1.0.2", "Third (1.0.2) (#3)");
+        // Being worked on, with no release here: nothing to offer.
+        let status = super::status_of(&repo, "1.0.0", None).unwrap();
+        assert_eq!((status.behind, status.unfinished), (0, false));
+
+        git(&["tag", "v1.0.2"]);
+        let status = super::status_of(&repo, "1.0.0", None).unwrap();
+        assert_eq!((status.behind, status.unfinished, status.latest.as_str()), (2, true, "1.0.2"));
+        assert_eq!(status.changes, vec!["Third (1.0.2) (#3)", "Second (1.0.1) (#2)"]);
+        // Built and running, it is up to date.
+        let status = super::status_of(&repo, "1.0.2", None).unwrap();
+        assert_eq!((status.behind, status.unfinished), (0, false));
+
+        // A newer release has come since: that one is offered, with all of it.
+        commit("1.0.3", "Fourth (1.0.3) (#4)");
+        git(&["tag", "v1.0.3"]);
+        git(&["checkout", "-q", "v1.0.2"]);
+        let status = super::status_of(&repo, "1.0.0", Some(("v1.0.3".into(), "1.0.3".into()))).unwrap();
+        assert_eq!((status.behind, status.unfinished, status.latest.as_str()), (3, false, "1.0.3"));
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

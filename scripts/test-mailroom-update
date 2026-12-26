@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Tests for scripts/mailroom-update, on a throwaway repository, key and home,
+# with stand-ins for cargo and for Mailroom itself.
+#   scripts/test-mailroom-update
+set -uo pipefail
+scripts="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+work="$(mktemp -d)"
+bin="$work/install/src-tauri/target/release/mailroom"
+copies() { local p; for p in /proc/[0-9]*; do [[ "$(readlink "$p/exe" 2>/dev/null)" == "$bin"* ]] && echo "${p#/proc/}"; done; }
+stop_copies() { local p; for p in $(copies); do kill "$p" 2>/dev/null; done; }
+trap 'touch "$work/go"; stop_copies; rm -rf "$work"' EXIT
+cd "$work"
+export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1 HOME="$work/home" WORK="$work"
+mkdir -p home stand-ins
+git config --global user.name Test; git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+ssh-keygen -q -t ed25519 -N "" -C a -f key
+fails=0
+check() { if [ "$3" = "$2" ]; then echo "ok    $1"; else echo "FAIL  $1: want [$2] got [$3]"; fails=$((fails+1)); fi; }
+wait_for() { local _; for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+
+# "cargo build": fails, waits for a file, or puts a program in place. The
+# program is a copy of yes(1), which runs until it is stopped.
+cat > stand-ins/cargo <<'C'
+#!/usr/bin/env bash
+case "$(cat "$WORK/mode")" in
+  fail) echo "error: stopped"; exit 1 ;;
+  wait) touch "$WORK/building"; while [ ! -e "$WORK/go" ]; do sleep 0.1; done ;;
+esac
+mkdir -p src-tauri/target/release
+cp "$(command -v yes)" src-tauri/target/release/new && mv -f src-tauri/target/release/new src-tauri/target/release/mailroom
+C
+chmod +x stand-ins/cargo; export PATH="$work/stand-ins:$PATH"
+
+git init -q --bare origin.git; git clone -q origin.git dev 2>/dev/null; cd dev
+mkdir -p src-tauri scripts; cp "$scripts/mailroom-release" "$scripts/mailroom-update" scripts/
+echo target > .gitignore
+echo "mailroom-release namespaces=\"git\" $(cut -d' ' -f1,2 "$work/key.pub")" > release-signers
+release() {
+  printf '{\n  "version": "%s"\n}\n' "$1" > src-tauri/tauri.conf.json; git add -A; git commit -qm "Mailroom $1"
+  git -c gpg.format=ssh -c user.signingkey="$work/key.pub" tag -s "v$1" -m "Mailroom $1"; git push -q origin main "v$1"
+}
+release 1.0.0; git clone -q "$work/origin.git" "$work/install"; release 1.0.1
+cd "$work/install"
+update() { scripts/mailroom-update 2>&1; }
+
+echo fail > "$work/mode"; update > "$work/log"; status=$?
+check "a build that fails says so" 1 "$status"
+check "and starts nothing" "" "$(copies)"
+echo ok > "$work/mode"; update > "$work/log"
+check "updating again finishes it" "Mailroom 1.0.1 was already up to date; rebuilt and restarted." "$(tail -n1 "$work/log")"
+wait_for '[ -n "$(copies)" ]'
+check "and Mailroom runs" 1 "$(copies | wc -l)"
+check "without holding the update's lock" 0 "$(flock -n "$HOME/.local/state/mailroom/update.lock" true; echo $?)"
+
+# Closed during the build and opened again: MAILROOM_PID has gone, and
+# another copy of the old program is running when the build is done.
+first="$(copies)"; echo wait > "$work/mode"; rm -f "$work/building" "$work/go"
+MAILROOM_PID="$first" scripts/mailroom-update > "$work/log" 2>&1 & updating=$!
+wait_for '[ -e "$work/building" ]'
+kill "$first"; wait_for '[ -z "$(copies)" ]'
+setsid "$bin" >/dev/null 2>&1 < /dev/null & wait_for '[ -n "$(copies)" ]'
+again="$(copies)"
+check "a second update is refused while one builds" "An update is already being built." "$(timeout 5 scripts/mailroom-update 2>&1 | tail -n1)"
+touch "$work/go"; wait "$updating"
+wait_for '[ "$(copies | wc -l)" = 1 ] && [ "$(copies)" != "$again" ]'
+check "the copy opened during the build is replaced too" "one, and a new one" "$([ "$(copies | wc -l)" = 1 ] && [ "$(copies)" != "$again" ] && echo "one, and a new one")"
+
+echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
