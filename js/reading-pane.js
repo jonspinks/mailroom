@@ -72,7 +72,7 @@ const TOOLBAR_CHOICES = [
   ["archive", "Archive"], ["delete", "Delete"], ["snooze", "Snooze"],
   ["reply-invite", "Reply with invite"], ["mark-read", "Mark as read"], ["mark-unread", "Mark as unread"],
   ["flag", "Flag"], ["move-to", "Move to…"], ["categorize", "Categorize"], ["sweep", "Sweep…"],
-  ["report-junk", "Report junk"], ["report-phish", "Report phishing"], ["print", "Print"]
+  ["report-junk", "Report junk"], ["report-phish", "Report phishing"], ["translate", "Translate"], ["print", "Print"]
 ];
 
 function toolbarChoice() {
@@ -89,7 +89,7 @@ function showToolbarChoice() {
     <form class="dialog toolbar-choice" id="toolbar-choice" role="dialog" aria-modal="true" aria-label="Customise toolbar">
       <h2>Customise toolbar</h2>
       <p class="field-hint">Ticked commands show on the reading pane's toolbar. The rest are under More. Reply is always there.</p>
-      <div class="toolbar-choices">${TOOLBAR_CHOICES.map(([id, label]) => `<label class="check-row"><input type="checkbox" name="tool" value="${id}"${now.has(id) ? " checked" : ""}> ${esc(label)}</label>`).join("")}</div>
+      <div class="toolbar-choices">${TOOLBAR_CHOICES.filter(([id]) => id !== "translate" || aiConfigured()).map(([id, label]) => `<label class="check-row"><input type="checkbox" name="tool" value="${id}"${now.has(id) ? " checked" : ""}> ${esc(label)}</label>`).join("")}</div>
       <div class="dialog-actions">
         <button class="ghost" type="button" id="toolbar-reset">Reset to default</button>
         <span class="compose-spacer"></span>
@@ -472,6 +472,7 @@ function messageBlock(m, open, many, isLatest) {
     ${messageFileRow(m)}
     ${invite}
     ${remoteBar(m)}
+    ${translationHtml(m)}
     <div class="letter${m.bodyHtml ? " mail-fit" : ""}${lightView.has(m.id) ? " light-view" : ""}">${m.bodyHtml ? `<div class="letter-fit">${letterHtml(m)}</div>` : letterHtml(m)}</div>
   </article>`;
 }
@@ -698,6 +699,7 @@ function messagePaintStamp(m, open) {
     trustedByFrom(m) ? "1" : "0",
     senderState(m),
     lightView.has(m.id) ? "1" : "0",
+    translationStamp(m),
     images && images.list ? String(images.list.length) : "0",
     unsubscribeFor.get(m.id) ? "1" : "0",
     meeting ? [meeting.title || "", meeting.when || "", meeting.where || ""].join(":") : "",
@@ -725,7 +727,8 @@ function readingThreadKey(conv, ordered, openMessage, where, held, showReply, sh
     replyView || "",
     (showReply || showDraftCard || folderDraft) ? composeDraftStamp(replyDraft) : "",
     // The commands chosen for the toolbar (#202).
-    [...toolbarChoice()].join(",")
+    [...toolbarChoice()].join(","),
+    aiConfigured() ? "ai" : ""
   ];
   (folderDraft ? conv.messages : ordered).forEach(m => lines.push(messagePaintStamp(m, folderDraft ? true : openMessage(m))));
   return lines.join("\n");
@@ -859,6 +862,7 @@ function renderReading() {
   const junkIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 14.4l8.8-8.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
   const inboxIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11.2h14l-1.8 4.6H4.8L3 11.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 3.2v7M7.4 7.6L10 10.2l2.6-2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const printIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 7.2V3.2h8v4M6 13.6H4a1 1 0 0 1-1-1V8.2a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v4.4a1 1 0 0 1-1 1h-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 11.2h8v5.6H6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+  const translateIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.800 5h8.400M7 3.200V5M9.400 5c-.6 3-2.800 5.400-6 6.800M4.800 7.400c1 1.800 2.600 3.200 4.600 4M9.800 16.800l3.500-8.400 3.500 8.400M11 14h4.600" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const clipIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 6.2 7.9 11.9a1.6 1.6 0 0 0 2.3 2.3l5.9-5.9a3 3 0 0 0-4.3-4.3l-6 6a4.4 4.4 0 0 0 6.2 6.2l5.2-5.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   // While you write a reply the paperclip would read as yours; it lists
   // the thread's files, so it waits until you are reading again.
@@ -887,6 +891,7 @@ function renderReading() {
         ${tool("reply-all", "Reply all", replyAllIcon)}
         ${tool("forward", "Forward", forwardIcon)}
         ${fileBtn}
+        ${aiConfigured() ? icon("translate", "Translate", translateIcon) : ""}
         ${icon("print", "Print (Ctrl+P)", printIcon)}`
     : (folderDraft || held)
     ? tool("delete", "Delete", deleteIcon)
@@ -915,6 +920,7 @@ function renderReading() {
           { id: "sweep", label: "Sweep…", icon: sweepIcon, when: !!sweepSource(conv.messages.filter(m => messageBox(m) === where)) },
           { id: "report-junk", label: "Report junk", icon: junkIcon, when: conv.messages.some(canReportJunk) },
           { id: "report-phish", label: "Report phishing", icon: phishIcon, when: conv.messages.some(canReportPhish) },
+          { id: "translate", label: "Translate", icon: translateIcon, when: aiConfigured() },
           { id: "print", label: "Print (Ctrl+P)", text: "Print", icon: printIcon, when: true }
         ].filter(c => c.when).map(c => Object.assign(c, { bar: c.bar === undefined ? onBar.has(c.id) : c.bar }));
         const barred = group => cmds.filter(c => c.bar && (c.group || "act") === group).map(c => tool(c.id, c.label, c.icon, c.text)).join("");
@@ -991,6 +997,9 @@ function renderReading() {
   if (forward) forward.onclick = () => startForward(replyTarget);
   const print = document.getElementById("print");
   if (print) print.onclick = () => printMessage(replyTarget);
+  const translate = document.getElementById("translate");
+  if (translate) translate.onclick = () => translateMessage(replyTarget);
+  bindTranslations();
   reading.querySelectorAll("[data-party]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();

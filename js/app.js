@@ -5602,7 +5602,7 @@ function commandChoices() {
   const press = (id) => () => { const btn = document.getElementById(id); if (btn) btn.click(); };
   if (view === "mail" && currentConversation() && !readWindow) {
     [["reply", "Reply", "R"], ["reply-all", "Reply all", "Shift+R"], ["forward", "Forward", "F"], ["archive", "Archive", "E"], ["delete", "Delete", "Delete"],
-      ["snooze", "Snooze", ""], ["flag", "Flag or unflag", ""], ["mark-unread", "Mark as unread", ""], ["move-to", "Move to a folder", "V"], ["print", "Print", "Ctrl+P"]]
+      ["snooze", "Snooze", ""], ["flag", "Flag or unflag", ""], ["mark-unread", "Mark as unread", ""], ["move-to", "Move to a folder", "V"], ["translate", "Translate", ""], ["print", "Print", "Ctrl+P"]]
       .forEach(([id, label, keys]) => { if (document.getElementById(id)) add(label + " this conversation", keys, press(id), "message mail"); });
   }
   add("New mail", "Ctrl+N", () => { if (view !== "mail") setView("mail"); openCompose(); }, "compose write message email");
@@ -7945,7 +7945,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.14";
+const APP_VERSION = "2.3.15";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

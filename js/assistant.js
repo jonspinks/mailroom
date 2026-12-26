@@ -7,6 +7,7 @@ let aiKeys = { grok: false, claude: false, grokAdded: "", claudeAdded: "" };
 
 function applyAiStatus(status) {
   if (!status) return;
+  const had = aiConfigured();
   aiKeys = {
     grok: !!status.grok,
     claude: !!status.claude,
@@ -16,6 +17,8 @@ function applyAiStatus(status) {
   // With only one assistant set up, that is the one to use.
   if (!aiKeys[aiProvider] && aiKeys[aiProvider === "claude" ? "grok" : "claude"]) aiProvider = aiProvider === "claude" ? "grok" : "claude";
   paintAssistantButtons();
+  // Translate is on the message's toolbar only with a key.
+  if (had !== aiConfigured() && view === "mail" && !assistWindow && currentConversation()) renderReading();
 }
 
 // The assistant's buttons — the main window's top bar, the compose
@@ -266,6 +269,85 @@ async function readAskPdfs(rows, serial) {
     });
   }
   return { read, unreadable };
+}
+
+// ---- Translate a message (2.5) ----
+// The open message in your language, above the original, by the assistant
+// that has a key. Kept until Mailroom closes, never saved. The answer was
+// shaped by whoever wrote the mail, so it is only ever shown as text.
+const TRANSLATE_KEY = "mailroom-translate-to";
+const TRANSLATE_LANGUAGES = ["ar", "zh-Hans", "zh-Hant", "cs", "da", "nl", "en", "fi", "fr", "de", "el", "he", "hi", "hu", "id", "it", "ja", "ko", "no", "pl", "pt", "ro", "ru", "es", "sv", "th", "tr", "uk", "vi"];
+const translations = new Map();
+
+function languageName(code) {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || ""; } catch (e) { return ""; }
+}
+
+function translateLanguage() {
+  let saved = "";
+  try { saved = localStorage.getItem(TRANSLATE_KEY) || ""; } catch (e) {}
+  return languageName(TRANSLATE_LANGUAGES.includes(saved) ? saved : navigator.language || "en") || "English";
+}
+
+function translateSettingHtml() {
+  let saved = "";
+  try { saved = localStorage.getItem(TRANSLATE_KEY) || ""; } catch (e) {}
+  const system = languageName(navigator.language || "en") || "English";
+  return `<label class="field">Translate into
+      <select id="translate-to"><option value="">This computer's language (${esc(system)})</option>${TRANSLATE_LANGUAGES.map(code => [code, languageName(code)]).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => `<option value="${code}"${code === saved ? " selected" : ""}>${esc(name)}</option>`).join("")}</select>
+      <span class="field-hint">For Translate, under More on an open message.</span>
+    </label>`;
+}
+
+function translationStamp(m) {
+  const t = translations.get(m.id);
+  return t ? [t.state, t.language, stampText(t.text)].join(":") : "";
+}
+
+function translationHtml(m) {
+  const t = translations.get(m.id);
+  if (!t) return "";
+  const who = assistantName(t.provider);
+  const hide = `<button type="button" class="linkish" data-translation-hide="${esc(m.id)}">${t.state === "busy" ? "Cancel" : "Hide"}</button>`;
+  if (t.state === "busy") return `<section class="translation" aria-label="Translation"><p class="translation-head"><span role="status">${esc(who)} is translating this into ${esc(t.language)}…</span>${hide}</p></section>`;
+  if (t.state === "failed") return `<section class="translation" aria-label="Translation"><p class="translation-head"><span class="form-error">${esc(t.text)}</span><button type="button" class="linkish" data-translate="${esc(m.id)}">Try again</button>${hide}</p></section>`;
+  return `<section class="translation" aria-label="Translation">
+      <p class="translation-head"><span>Translated into ${esc(t.language)} by ${esc(who)}</span>${hide}</p>
+      <div class="translation-text" dir="auto">${esc(t.text)}</div>
+      ${t.cut ? `<p class="translation-cut">This message is long, so only the first part was translated.</p>` : ""}
+    </section>`;
+}
+
+// The words as the reading pane shows them, so nothing hidden is sent.
+function translatableText(m) {
+  const card = reading.querySelector(`.thread-card[data-pick="${CSS.escape(m.id)}"]`);
+  const letter = card && card.querySelector(".letter");
+  return String((letter && letter.innerText) || plainMail(m, 20000)).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+async function translateMessage(m) {
+  if (!m || !aiConfigured()) return;
+  const before = translations.get(m.id);
+  const language = translateLanguage();
+  if (before && (before.state === "busy" || (before.state === "done" && before.language === language))) return;
+  const text = translatableText(m);
+  if (!text) { toast("There is no text to translate."); return; }
+  const job = { state: "busy", language, provider: aiProvider, text: "", cut: false };
+  translations.set(m.id, job);
+  renderReading();
+  try {
+    const answer = await tauriInvoke("translate_mail", { provider: job.provider, language, text });
+    Object.assign(job, { state: "done", text: String(answer && answer.text || ""), cut: !!(answer && answer.cut) });
+  } catch (err) {
+    Object.assign(job, { state: "failed", text: String(err && (err.message || err) || "That could not be translated.") });
+  }
+  // Hidden while it was on its way: nothing to show.
+  if (translations.get(m.id) === job && view === "mail") renderReading();
+}
+
+function bindTranslations() {
+  reading.querySelectorAll("[data-translation-hide]").forEach(btn => { btn.onclick = () => { translations.delete(btn.dataset.translationHide); renderReading(); }; });
+  reading.querySelectorAll("[data-translate]").forEach(btn => { btn.onclick = () => translateMessage(messages.find(m => m.id === btn.dataset.translate)); });
 }
 
 async function refreshAiKeys() {
@@ -787,14 +869,16 @@ function bindAssistantKey(provider, label) {
 function renderAssistants(body) {
   const pick = provider => `<button class="assistant-pick" type="button" data-ai="${provider}" aria-pressed="${aiProvider === provider}" aria-label="${assistantName(provider)}">${assistantLogo(provider, 18)}<span>${assistantName(provider)}</span></button>`;
   body.innerHTML = `
-    <p class="field-hint">Help me write fills in a message for you to edit. Ask answers questions about mail already on this computer. Both send what they need to the provider you choose, xAI for Grok or Anthropic for Claude: your question or draft, and short excerpts of the messages involved. Nothing is sent until you use one. A key stays on this computer and is not shown again.</p>
+    <p class="field-hint">Help me write fills in a message for you to edit. Ask answers questions about mail already on this computer. Translate puts an open message into your language. Each sends what it needs to the provider you choose, xAI for Grok or Anthropic for Claude: your question or draft and short excerpts of the messages involved, or the text of the message to translate. Nothing is sent until you use one. A key stays on this computer and is not shown again.</p>
     <div class="assistant-picks" role="radiogroup" aria-label="Assistant">
       ${pick("grok")}
       ${pick("claude")}
     </div>
     ${assistantField("grok", "Grok", "Paste a key from the xAI console. Uses grok-4.7.")}
     ${assistantField("claude", "Claude", "Paste a key from the Claude console. Uses claude-opus-5-5.")}
+    ${translateSettingHtml()}
   `;
+  body.querySelector("#translate-to").onchange = (ev) => { try { localStorage.setItem(TRANSLATE_KEY, ev.target.value); } catch (e) {} };
   body.querySelectorAll("[data-ai]").forEach(btn => {
     btn.onclick = () => {
       rememberAiProvider(btn.dataset.ai);
