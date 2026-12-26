@@ -304,6 +304,147 @@ function partBefore(before) {
   return begun.length === 1 ? { part: begun[0], length: word.length } : null;
 }
 
+// ---- @mentions (2.5): @ and a few letters, then a person. The name goes in
+// as a link to the address, and the person goes on To if they are not on the
+// message yet.
+function mentionTyped(before) {
+  const hit = before.replace(/\u00a0/g, " ").match(/(?:^|[\s(\["'“‘/-])@((?:[^\s@][^@\n]{0,40})?)$/);
+  // A name is three words at most; more than that is a sentence.
+  return hit && hit[1].trim().split(/\s+/).length <= 3 ? hit[1] : null;
+}
+
+function addMentionedPerson(form, person) {
+  const inputs = RECIPIENT_INPUTS.map(sel => form.querySelector(sel)).filter(Boolean);
+  const to = inputs[0];
+  const key = person.email.toLowerCase();
+  if (!to || inputs.some(input => parseAddresses(input.value).some(email => email.toLowerCase() === key))) return false;
+  if (to._recips) {
+    addRecipientChip(to, person.email);
+    paintRecipientChips(to);
+  } else {
+    to.value = [to.value, person.email].filter(v => v.trim()).join("; ");
+  }
+  to.dispatchEvent(new Event("input", { bubbles: true }));
+  const suggest = form.querySelector("#to-suggest");
+  if (suggest) suggest.hidden = true;
+  // An inline reply shows who it goes to as a line until that is edited.
+  const line = form.querySelector(".compose-who .who-line-row .recip-chips");
+  if (line) {
+    line.querySelectorAll(".empty").forEach(el => el.remove());
+    line.insertAdjacentHTML("beforeend", recipientChip(person.email));
+  }
+  return true;
+}
+
+function bindMentions(form, body, changed) {
+  let menu = null, people = [], at = 0, searchTimer = 0;
+  // Where Escape closed the list: it stays closed for that @.
+  let refused = null;
+  const spot = () => {
+    const sel = window.getSelection();
+    const node = sel && sel.isCollapsed && sel.anchorNode;
+    const write = body.querySelector(".body-write") || body;
+    if (!node || node.nodeType !== 3 || !write.contains(node)) return null;
+    if (node.parentElement.closest("a, [data-sig]")) return null;
+    const typed = mentionTyped(node.data.slice(0, sel.anchorOffset));
+    return typed === null ? null : { node, typed, start: sel.anchorOffset - typed.length - 1, end: sel.anchorOffset };
+  };
+  const close = () => {
+    clearTimeout(searchTimer);
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+    body.removeAttribute("aria-controls");
+    body.removeAttribute("aria-activedescendant");
+    document.removeEventListener("mousedown", outside, true);
+    document.removeEventListener("scroll", close, true);
+    window.removeEventListener("resize", close);
+  };
+  function outside(ev) { if (menu && !menu.contains(ev.target)) close(); }
+  const show = (index) => {
+    at = (index + people.length) % people.length;
+    [...menu.children].forEach((row, i) => { row.classList.toggle("on", i === at); row.setAttribute("aria-selected", String(i === at)); });
+    body.setAttribute("aria-activedescendant", "mention-" + at);
+  };
+  const matches = (typed) => {
+    const own = ownAddresses();
+    // Just the @: the people already on the message.
+    // Letters begin a name, any part of it, or the address: not its middle.
+    const start = typed.trim().toLowerCase();
+    const begins = p => (" " + p.name.toLowerCase()).includes(" " + start) || p.email.toLowerCase().startsWith(start);
+    const found = start ? peopleMatches(start, 500).filter(begins)
+      : [...new Set(RECIPIENT_INPUTS.flatMap(sel => { const f = form.querySelector(sel); return f ? parseAddresses(f.value) : []; }))]
+        .filter(email => ADDRESS_SHAPE.test(email)).map(email => knownPeople().find(p => p.email.toLowerCase() === email.toLowerCase()) || { name: recipientLabel(email) || email, email, directory: false, mail: true });
+    return found.filter(p => !own.has(p.email.toLowerCase())).slice(0, 6);
+  };
+  const paint = (fromSearch) => {
+    const here = spot();
+    if (!here) { refused = null; return close(); }
+    if (refused && refused.node === here.node && refused.start === here.start) return close();
+    refused = null;
+    const typed = here.typed.trim().toLowerCase();
+    if (!fromSearch && typed.length >= 2) {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        searchDirectory(typed).then(found => { const now = spot(); if (found && now && now.typed.trim().toLowerCase() === typed) paint(true); });
+      }, 250);
+    }
+    people = matches(here.typed);
+    if (!people.length) { const timer = searchTimer; searchTimer = 0; close(); searchTimer = timer; return; }
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "mention-menu";
+      menu.className = "suggest mention-menu";
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", "People to mention");
+      menu.addEventListener("mousedown", ev => ev.preventDefault());
+      menu.addEventListener("click", ev => { const row = ev.target.closest("button"); if (row) choose(people[[...menu.children].indexOf(row)]); });
+      document.body.appendChild(menu);
+      body.setAttribute("aria-controls", "mention-menu");
+      document.addEventListener("mousedown", outside, true);
+      document.addEventListener("scroll", close, true);
+      window.addEventListener("resize", close);
+    }
+    menu.innerHTML = personSuggestHtml(people);
+    [...menu.children].forEach((row, i) => { row.id = "mention-" + i; row.tabIndex = -1; row.setAttribute("role", "option"); });
+    show(0);
+    const range = document.createRange();
+    range.setStart(here.node, here.start);
+    range.setEnd(here.node, here.start + 1);
+    const box = range.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8)) + "px";
+    const below = box.bottom + 4;
+    menu.style.top = (below + menu.offsetHeight + 8 <= innerHeight ? below : Math.max(8, box.top - menu.offsetHeight - 4)) + "px";
+  };
+  const choose = (person) => {
+    const here = spot();
+    close();
+    if (!person || !here) return;
+    const name = String(person.name || person.email).trim();
+    const range = document.createRange();
+    range.setStart(here.node, here.start);
+    range.setEnd(here.node, here.end);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand("insertHTML", false, `<a href="mailto:${esc(person.email)}">@${esc(name)}</a>&nbsp;`);
+    if (addMentionedPerson(form, person)) toast(name + " added to To");
+    changed();
+  };
+  body.addEventListener("input", () => paint(false));
+  body.addEventListener("blur", close);
+  body.addEventListener("keyup", (e) => { if (menu && ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)) paint(true); });
+  // Before the message's own keys, so Enter picks and Escape only closes.
+  body.addEventListener("keydown", (e) => {
+    if (!menu || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const step = { ArrowDown: () => show(at + 1), ArrowUp: () => show(at - 1), Enter: () => choose(people[at]), Tab: () => choose(people[at]), Escape: () => { refused = spot(); close(); } }[e.key];
+    if (!step || e.shiftKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    step();
+  }, true);
+}
+
 // The picker, under its button in the format bar. The keyboard stays in the
 // search box: Up and Down move, Enter picks, Escape closes.
 function openPartPicker(anchor, { pick, save, manage, closed }) {
@@ -3057,6 +3198,7 @@ function bindCompose(root, ctx) {
       closed: () => caretInMessage(range)
     });
   }
+  bindMentions(form, body, () => afterFormat(body.querySelector(".body-write") || body));
   // F3 swaps the name before the caret for its Quick Part.
   body.addEventListener("keydown", (e) => {
     if (e.key !== "F3" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
