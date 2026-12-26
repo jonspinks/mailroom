@@ -4096,6 +4096,7 @@
 .update-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--blue); vertical-align: middle; }
 
   /* Importance: a red ! for high, a blue arrow for low, as in Outlook. */
+  .mention-mark { color: var(--blue-ink); font-weight: var(--weight-bold); font-size: var(--text-ui); line-height: 1; padding: 0 2px; }
   .imp-high { color: #c50f1f; font-weight: var(--weight-bold); font-size: var(--text-ui); line-height: 1; padding: 0 2px; }
   .imp-low { color: var(--blue); font-weight: var(--weight-bold); font-size: var(--text-label); line-height: 1; padding: 0 2px; }
   .importance-note { margin: 0 16px 8px; padding: 6px 10px; border-radius: min(4px, var(--r-max)); background: var(--hover); font-size: var(--text-label); color: var(--muted); }

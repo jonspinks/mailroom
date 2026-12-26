@@ -104,6 +104,11 @@ function isInviteMessage(m) {
   return !!(m && (m.invite || m.liveInvite || m.meeting));
 }
 
+// An @ on mail that mentions you: a conversation has it when any of it does.
+function mentionMark(list) {
+  return list.some(mentionsMe) ? `<span class="mention-mark" title="Mentions you" aria-label="Mentions you">@</span>` : "";
+}
+
 function importanceMark(m) {
   if (m.importance === "high") return `<span class="imp-high" title="High importance" aria-label="High importance">!</span>`;
   if (m.importance === "low") return `<span class="imp-low" title="Low importance" aria-label="Low importance">↓</span>`;
@@ -409,6 +414,7 @@ function filtered() {
     if (mailFilter === "read" && m.unread) return false;
     if (mailFilter === "flagged" && !m.flagged) return false;
     if (mailFilter === "events" && !isInviteMessage(m)) return false;
+    if (mailFilter === "mentions" && !mentionsMe(m)) return false;
     if (hit) return true;
     if (!q) return true;
     return messageMatchesText(m, parts);
@@ -1355,7 +1361,7 @@ function paintList() {
       archive: "Nothing archived.",
       trash: "Trash is empty."
     };
-    const filterEmpty = { unread: "No unread messages.", read: "No read messages.", flagged: "No flagged messages.", events: "No meeting invites." };
+    const filterEmpty = { unread: "No unread messages.", read: "No read messages.", flagged: "No flagged messages.", events: "No meeting invites.", mentions: "No mail mentions you. Only Microsoft accounts can tell." };
     if (!Object.keys(accounts).length && inDesktop()) {
       rows.innerHTML = `<div class="empty"><button class="auth-link" type="button" id="sign-in-empty">Sign in to see your mail.</button></div>`;
       document.getElementById("sign-in-empty").onclick = () => openAddAccountPopup();
@@ -1427,7 +1433,7 @@ function paintList() {
       <button class="row${opts.child ? " child" : ""}${opts.unread ? " unread" : ""}${!opts.child && picked.has(opts.thread) ? " picked" : ""}" type="button" data-thread="${opts.thread}" data-id="${m.id}" aria-current="${opts.current ? "true" : "false"}"${!opts.child && picked.size ? ` aria-selected="${picked.has(opts.thread)}"` : ""}>
         <span class="unread-dot" aria-hidden="true"></span>
         <span>
-          <span class="who-line"><span class="who">${acctDot(m)}<span class="who-name">${esc(who)}</span><span class="pill acct-pill ${accounts[m.account].cls}">${esc(accounts[m.account].name)}</span></span>${externalPill(m)}${folderPill}${importanceMark(m)}${categoryDots(m)}${flag}${opts.shortcut ? `<span class="row-clip" title="Has attachments" aria-label="Has attachments">${rowClipIcon}</span>` : ""}${m.pendingAction ? `<span class="pending-mark" title="Waiting to reach the server" aria-label="Waiting to reach the server"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>` : ""}<span class="when${when === "Draft" ? " draft-when" : ""}">${esc(when)}</span></span>
+          <span class="who-line"><span class="who">${acctDot(m)}<span class="who-name">${esc(who)}</span><span class="pill acct-pill ${accounts[m.account].cls}">${esc(accounts[m.account].name)}</span></span>${externalPill(m)}${folderPill}${mentionMark(opts.child ? [m] : opts.shownAll || [m])}${importanceMark(m)}${categoryDots(m)}${flag}${opts.shortcut ? `<span class="row-clip" title="Has attachments" aria-label="Has attachments">${rowClipIcon}</span>` : ""}${m.pendingAction ? `<span class="pending-mark" title="Waiting to reach the server" aria-label="Waiting to reach the server"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>` : ""}<span class="when${when === "Draft" ? " draft-when" : ""}">${esc(when)}</span></span>
           ${subjectLine}
           <span class="preview">${box === "task:flagged" && m.flagNote ? `<span class="flag-note">${esc(m.flagNote)}</span> · ` : ""}${esc(m.preview)}</span>
         </span>
