@@ -78,6 +78,8 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Signed releases
         run: scripts/test-mailroom-release scripts/mailroom-release
+      - name: Updating
+        run: scripts/test-mailroom-update
 
   browser:
     runs-on: ubuntu-24.04

@@ -12,6 +12,16 @@ echo "$(date '+%Y-%m-%d %H:%M') mailroom-update"
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 dir="${MAILROOM_DIR:-$here}"
 cd "$dir"
+state="$HOME/.local/state/mailroom"
+mkdir -p "$state"
+# One update at a time: Mailroom can be closed and opened again while this
+# builds. The lock goes when this script and its build have gone, however
+# they ended. software.rs looks at the same file.
+exec 9>"$state/update.lock"
+if command -v flock >/dev/null && ! flock -n 9; then
+  echo "An update is already being built." >&2
+  exit 1
+fi
 
 echo "Fetching the new version…"
 before="$(git rev-parse --short HEAD)"
@@ -33,13 +43,13 @@ echo "Building Mailroom ${version} (release)…"
 # names, and stop rather than quietly pick newer ones if it is out of date.
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 # How long this took, so the next update's progress bar can estimate.
-state="$HOME/.local/state/mailroom"
-mkdir -p "$state" && echo "$SECONDS" > "$state/update-seconds"
+echo "$SECONDS" > "$state/update-seconds"
 
 bin="$dir/src-tauri/target/release/mailroom"
 # Stop only this clone's Mailroom, found by its program file, never by a
 # pattern over command lines (which any other process can imitate). The app
-# passes its own pid; run by hand, look for this user's copies of the binary.
+# passes its own pid; run by hand, or when that copy was closed during the
+# build and perhaps opened again, look for this user's copies of the binary.
 # The app was called nowtlook up to 0.35; a copy still running as that counts.
 is_ours() {
   local exe
@@ -48,8 +58,8 @@ is_ours() {
   [ "$exe" = "$bin" ] || [ "$exe" = "$dir/src-tauri/target/release/nowtlook" ]
 }
 pids=()
-if [ -n "${MAILROOM_PID:-}" ]; then
-  is_ours "$MAILROOM_PID" && pids+=("$MAILROOM_PID")
+if [ -n "${MAILROOM_PID:-}" ] && is_ours "$MAILROOM_PID"; then
+  pids+=("$MAILROOM_PID")
 else
   for proc in /proc/[0-9]*; do
     pid="${proc#/proc/}"
@@ -66,7 +76,7 @@ if [ "${#pids[@]}" -gt 0 ]; then
     sleep 0.25
   done
 fi
-setsid "$bin" >/dev/null 2>&1 < /dev/null &
+setsid "$bin" >/dev/null 2>&1 < /dev/null 9>&- &
 
 if [ "$before" = "$after" ]; then
   echo "Mailroom ${version} was already up to date; rebuilt and restarted."

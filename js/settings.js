@@ -369,12 +369,15 @@ async function checkForUpdate(quiet) {
     return null;
   }
   updateWaiting = status && status.behind > 0 ? status : null;
-  if (updateWaiting && quiet) {
+  if (updateWaiting && quiet && !status.building) {
+    // An update that stopped half way is said once more: its first notice
+    // has been and gone.
+    const mark = status.latest + (status.unfinished ? " unfinished" : "");
     let told = "";
     try { told = localStorage.getItem("mailroom-update-told") || ""; } catch (e) {}
-    if (told !== status.latest) {
-      toast("Mailroom " + status.latest + " is available · Settings → Software", { label: "Open", run: () => showSettings("software") });
-      try { localStorage.setItem("mailroom-update-told", status.latest); } catch (e) {}
+    if (told !== mark) {
+      toast(status.unfinished ? "The update to Mailroom " + status.latest + " didn't finish · Settings → Software" : "Mailroom " + status.latest + " is available · Settings → Software", { label: "Open", run: () => showSettings("software") });
+      try { localStorage.setItem("mailroom-update-told", mark); } catch (e) {}
     }
   }
   if (view === "settings") renderFolders();
@@ -451,13 +454,19 @@ function renderSoftware(body) {
   const paint = (status) => {
     body.querySelector("#software-repo").textContent = status ? "Installed from " + status.repo.replace(/^\/home\/[^/]+/, "~") : "";
     if (!status) return;
-    updateBtn.hidden = !status.behind;
+    updateBtn.hidden = !status.behind || status.building;
+    if (status.building) {
+      statusBox.innerHTML = `<p class="software-new">An update is being built now. Mailroom restarts by itself when it is done.</p>`;
+      return;
+    }
     if (!status.behind) {
       statusBox.innerHTML = `<p class="software-ok">You have the latest version.</p>`;
       return;
     }
     statusBox.innerHTML = `
-      <p class="software-new">Mailroom ${esc(status.latest)} is available${status.behind === 1 ? "" : " (" + status.behind + " changes)"}.</p>
+      <p class="software-new">${status.unfinished
+        ? `The update to Mailroom ${esc(status.latest)} didn't finish, so ${esc(status.current)} is still running. Update again to finish it.`
+        : `Mailroom ${esc(status.latest)} is available${status.behind === 1 ? "" : " (" + status.behind + " changes)"}.`}</p>
       ${status.changes.length ? `<ul class="software-changes">${status.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
       ${status.localChanges ? `<p class="form-error">The copy in ${esc(status.repo)} has changes of its own, so the update may stop. The log below will say.</p>` : ""}
       <p class="field-hint">Updating builds the new version, which takes about a minute, then restarts Mailroom. If the build fails, this version keeps running.</p>`;
