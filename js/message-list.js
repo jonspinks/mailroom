@@ -1846,6 +1846,7 @@ function bulkPanelHtml() {
       ${list.some(inJunk) ? btn("not-junk", "Not junk") : list.some(canReportJunk) ? btn("report-junk", "Report junk") : ""}
       ${!list.some(inJunk) && list.some(canReportPhish) ? btn("report-phish", "Report phishing") : ""}
     </div>
+    ${(steps => steps.length ? `<div class="bulk-actions bulk-steps" role="group" aria-label="Quick Steps">${steps.map(step => `<button type="button" class="ghost" data-bulk-step="${esc(step.id)}" title="${esc(stepSummary(step))}">${esc(step.name)}</button>`).join("")}</div>` : "")(stepsFor(list))}
     <button type="button" class="linkish" data-bulk="clear">Clear selection</button>
   </div>`;
 }
@@ -1853,6 +1854,9 @@ function bulkPanelHtml() {
 function bindBulkPanel() {
   reading.querySelectorAll("[data-bulk]").forEach(btn => {
     btn.onclick = () => bulkAction(btn.dataset.bulk);
+  });
+  reading.querySelectorAll("[data-bulk-step]").forEach(btn => {
+    btn.onclick = () => runQuickStep(loadSteps().find(step => step.id === btn.dataset.bulkStep), pickedMessages());
   });
 }
 

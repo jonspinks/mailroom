@@ -57,7 +57,7 @@ messages open with one call and the cache reads lists without wading
 through bodies.
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
-in Settings > Assistants and Mailroom gains two helpers:
+in Settings > Assistants and Mailroom gains three helpers:
 
 - **Help me write.** A panel beside the message you're writing (or its own
   window). Ask for a first draft, a rewrite or a shorter reply. It reads the
@@ -68,10 +68,13 @@ in Settings > Assistants and Mailroom gains two helpers:
   with Northgate this year?". It reads up to a hundred matching messages,
   plus the text of their PDF attachments, answers from what it found, and
   says what it left out.
+- **Translate.** Puts an open message into your language, above the
+  original. It's under More.
 
 Your key, your provider. Keys are kept in the system keyring. Requests go
 straight from your machine to Anthropic or xAI, carrying only the
-conversation you're working on or the results you asked about. The
+conversation you're working on, the results you asked about or the message
+you're translating. The
 assistant has no tools, so it can't send, move or delete anything, and its
 answers are shown as plain text, never run as markup.
 

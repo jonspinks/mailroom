@@ -2675,6 +2675,7 @@ function renderFolders() {
       <button class="nav-item" type="button" id="settings-assistants" aria-current="${settingsPage === "assistants"}">Assistants</button>
       <button class="nav-item" type="button" id="settings-signatures" aria-current="${settingsPage === "signatures" || settingsPage === "signature"}">Signatures</button>
       <button class="nav-item" type="button" id="settings-templates" aria-current="${settingsPage === "templates"}">Templates</button>
+      <button class="nav-item" type="button" id="settings-quick-steps" aria-current="${settingsPage === "quick-steps"}">Quick Steps</button>
       <button class="nav-item" type="button" id="settings-safe-senders" aria-current="${settingsPage === "safe-senders"}">Safe senders</button>
       <button class="nav-item" type="button" id="settings-auto-reply" aria-current="${settingsPage === "auto-reply"}">Automatic replies</button>
       <button class="nav-item" type="button" id="settings-rules" aria-current="${settingsPage === "rules"}">Rules</button>
@@ -2692,6 +2693,7 @@ function renderFolders() {
     folders.querySelector("#settings-calendar").onclick = () => { settingsPage = "calendar"; render(); };
     folders.querySelector("#settings-assistants").onclick = () => { settingsPage = "assistants"; render(); };
     folders.querySelector("#settings-templates").onclick = () => { settingsPage = "templates"; render(); };
+    folders.querySelector("#settings-quick-steps").onclick = () => { settingsPage = "quick-steps"; editingStep = null; render(); };
     folders.querySelector("#settings-signatures").onclick = () => { settingsPage = "signatures"; render(); };
     folders.querySelector("#settings-safe-senders").onclick = () => { settingsPage = "safe-senders"; render(); };
     return;
@@ -3519,7 +3521,7 @@ const SHORTCUTS = [
   ["Ctrl+P", "Print the message"],
   ["Ctrl+Enter", "Send, while writing"], ["Ctrl+Shift+> / Ctrl+Shift+<", "Larger or smaller text, while writing"], ["Ctrl+Shift+V", "Paste as text only, while writing"],
   ["Delete", "Delete"], ["E", "Archive"], ["V", "Move to a folder"], ["Ctrl+Y", "Go to a folder"], ["Ctrl+K", "Search or run a command"],
-  ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
+  ["Ctrl+Shift+1 to 9", "Run a Quick Step"], ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
   ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last move"],
   ["Ctrl+= / Ctrl+-", "Make everything larger or smaller"], ["Ctrl+0", "Back to normal size"],
@@ -3702,6 +3704,13 @@ document.addEventListener("keydown", (ev) => {
   if (key === "Escape" && onePaneReading()) { ev.preventDefault(); backToList(); return; }
   if (key === "ArrowDown" || (!ctrl && lower === "j")) { ev.preventDefault(); stepConversation(1); return; }
   if (key === "ArrowUp" || (!ctrl && lower === "k")) { ev.preventDefault(); stepConversation(-1); return; }
+  // Ctrl+Shift+1 to 9, as Outlook. Shift changes the key, not the code.
+  const digit = ctrl && ev.shiftKey && /^Digit[1-9]$/.exec(ev.code || "");
+  if (digit) {
+    const step = loadSteps()[Number(ev.code.slice(5)) - 1];
+    if (step) { ev.preventDefault(); runQuickStep(step, stepTargets()); }
+    return;
+  }
   if (several) {
     const bulk = { Delete: "delete", e: "archive", v: "move" }[key === "Delete" ? "Delete" : lower];
     if (bulk && !ctrl) { ev.preventDefault(); bulkAction(bulk); }
@@ -5639,6 +5648,7 @@ function commandChoices() {
       ["snooze", "Snooze", ""], ["flag", "Flag or unflag", ""], ["mark-unread", "Mark as unread", ""], ["move-to", "Move to a folder", "V"], ["translate", "Translate", ""], ["print", "Print", "Ctrl+P"]]
       .forEach(([id, label, keys]) => { if (document.getElementById(id)) add(label + " this conversation", keys, press(id), "message mail"); });
   }
+  if (view === "mail" && !readWindow) stepsFor(stepTargets()).forEach(step => add(step.name, stepKeys(step), () => runQuickStep(step, stepTargets()), "quick step " + stepSummary(step)));
   add("New mail", "Ctrl+N", () => { if (view !== "mail") setView("mail"); openCompose(); }, "compose write message email");
   add("New event", "", () => { if (view !== "calendar") setView("calendar"); openEventForm(); }, "meeting appointment calendar");
   add("Go to Mail", "", () => setView("mail"), "inbox");
@@ -5939,7 +5949,7 @@ function queueMailAction(kind, batch, destination, prior) {
     email: batch.email,
     account,
     source: batch.source || "",
-    destination: destination ? { id: destination.id || "", key: destination.key || "" } : null,
+    destination: destination ? { id: destination.id || "", key: destination.key || "", categories: destination.categories } : null,
     messageIds: batch.messageIds.slice(),
     prior
   });
@@ -5971,6 +5981,7 @@ function applyQueuedActions() {
       else if (entry.kind === "unread") m.unread = true;
       else if (entry.kind === "flag") m.flagged = true;
       else if (entry.kind === "unflag") m.flagged = false;
+      else if (entry.kind === "categorize") m.categories = ((entry.destination || {}).categories || []).slice();
       else if (dest && messageBox(m) !== dest) {
         if (dest === "trash") m.previousBox = messageBox(m);
         m.box = dest;
@@ -5983,10 +5994,16 @@ function applyQueuedActions() {
   messages.forEach(m => { if (m.pendingAction && !waiting.has(m)) m.pendingAction = false; });
 }
 
+// Categories have a command of their own; everything else is apply_mail.
+function sendMailAction(kind, { email, source, messageIds }, destination) {
+  if (kind === "categorize") return tauriInvoke("set_categories", { email, messageIds, categories: (destination && destination.categories) || [] });
+  return tauriInvoke("apply_mail", { kind, messageIds, email, destination: destination ? destination.id || null : null, source: source || null });
+}
+
 async function sendQueuedAction(entry) {
-  const args = { kind: entry.kind, email: entry.email, destination: entry.destination ? entry.destination.id || null : null, source: entry.source || null };
+  const send = messageIds => sendMailAction(entry.kind, { email: entry.email, source: entry.source, messageIds }, entry.destination);
   try {
-    followMovedIds(await tauriInvoke("apply_mail", Object.assign({ messageIds: entry.messageIds }, args)));
+    followMovedIds(await send(entry.messageIds));
     return "done";
   } catch (err) {
     if (couldNotReach(err)) return "offline";
@@ -5995,7 +6012,7 @@ async function sendQueuedAction(entry) {
   // Some of them are gone from the server: send the rest one at a time.
   for (const id of entry.messageIds) {
     try {
-      followMovedIds(await tauriInvoke("apply_mail", Object.assign({ messageIds: [id] }, args)));
+      followMovedIds(await send([id]));
     } catch (err) {
       if (couldNotReach(err)) return "offline";
       if (!mailItemGone(err)) return "failed";
@@ -6042,6 +6059,8 @@ async function replayQueuedActions() {
   }
 }
 
+// Answers false when the server refused; a change that waits for the
+// connection counts as made.
 async function pushMailAction(targets, kind, revert, prior, destination) {
   if (readWindow) return;
   const live = (targets || []).filter(serverMessage);
@@ -6073,7 +6092,7 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     for (let i = 0; i < batches.length; i++) {
       const { email, source, messageIds } = batches[i];
       try {
-        const moved = await tauriInvoke("apply_mail", { kind, messageIds, email, destination: destination ? destination.id : null, source: source || null });
+        const moved = await sendMailAction(kind, { email, source, messageIds }, destination);
         followMovedIds(moved);
         sentSome = true;
       } catch (err) {
@@ -6101,7 +6120,7 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
       toast(live.length === 1 ? "That message was moved or deleted elsewhere" : "Some of those messages were moved or deleted elsewhere");
       render();
       pollMail();
-      return;
+      return false;
     }
     if (revert) revert();
     // Part of it reached the server before the rest failed: what is shown
@@ -6110,12 +6129,13 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     if (mailServerBusy(text)) {
       toast("The mail server is busy · try again in a moment");
       render();
-      return;
+      return false;
     }
     authProblem = text;
     refreshAuthBanner();
     toast("Could not update the server");
     render();
+    return false;
   }
 }
 
@@ -6731,7 +6751,10 @@ function showRowMenu(x, y, id, child) {
     <button type="button" role="menuitem" data-act="move">Move to…</button>
     ${google ? "" : `<button type="button" role="menuitem" data-act="categorize">Categorize…</button>`}
     <button type="button" role="menuitem" data-act="flag-menu">Flag…</button>
-    <button type="button" role="menuitem" data-act="snooze">Snooze…</button>${sweepSource(targets) ? `
+    <button type="button" role="menuitem" data-act="snooze">Snooze…</button>${(steps => steps.length ? `
+    <div class="menu-rule"></div>${steps.map(step => `
+    <button type="button" role="menuitem" data-act="quick-step" data-step="${esc(step.id)}" title="${esc(stepSummary(step))}">${esc(step.name)}</button>`).join("")}
+    <div class="menu-rule"></div>` : "")(targets.some(m => m.draft || m.pendingSend) ? [] : stepsFor(targets))}${sweepSource(targets) ? `
     <button type="button" role="menuitem" data-act="sweep">Sweep…</button>` : ""}
     ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messages.find(x => x.id === id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
     <button type="button" role="menuitem" data-act="alert-sender">Always alert me for mail from ${esc(m.from || email)}</button>` : ""; })()}${focusedInbox && !google && rowTargets(id, child).some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
@@ -6900,6 +6923,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   else if (btn.dataset.act === "report-phish") reportPhish(rowTargets(id, child));
   else if (btn.dataset.act === "not-junk") notJunk(rowTargets(id, child));
   else if (btn.dataset.act === "move") showMoveDialog(rowTargets(id, child));
+  else if (btn.dataset.act === "quick-step") runQuickStep(loadSteps().find(step => step.id === btn.dataset.step), rowTargets(id, child));
   else if (btn.dataset.act === "snooze") snoozeMessages(rowTargets(id, child));
   else if (btn.dataset.act === "flag-menu") { const x = Number(menu.dataset.x) || 0, y = Number(menu.dataset.y) || 0, list = rowTargets(id, child); setTimeout(() => showFlagMenu(x, y, list), 0); }
   else if (btn.dataset.act === "sweep") sweep(sweepSource(rowTargets(id, child)));
@@ -7080,11 +7104,14 @@ async function undoLastMove() {
   // A server move must finish first: it gives the message a new id.
   try { await move.pending; } catch (e) {}
   const byBox = new Map();
+  const backs = [];
+  const states = [];
   move.items.forEach((item) => {
     const from = item.box;
     // Opening another folder reads its messages afresh, so the one that
     // moved may be a new object by now. Its id still finds it.
     const message = messages.includes(item.message) ? item.message : messages.find(m => m.id === (item.id || item.message.id) && m.account === item.message.account);
+    if (message && item.state) states.push(Object.assign({ m: message }, item.state));
     if (!message || messageBox(message) === from) return;
     if (!byBox.has(from)) byBox.set(from, []);
     byBox.get(from).push(message);
@@ -7095,19 +7122,25 @@ async function undoLastMove() {
       const byAccount = new Map();
       list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
       byAccount.forEach(group => {
-        if (move.serverKind === "junk" && from === "inbox") return moveConversation({ messages: group }, from, "notjunk");
+        if (move.serverKind === "junk" && from === "inbox") return backs.push(moveConversation({ messages: group }, from, "notjunk"));
         if (move.serverKind === "junk") pushMailAction(group, "unblock");
-        if (move.serverKind === "notjunk") return moveConversation({ messages: group }, from, "junk");
+        if (move.serverKind === "notjunk") return backs.push(moveConversation({ messages: group }, from, "junk"));
         // Gmail archives by taking the Inbox label off, so undoing it puts
         // that back. A move "back" to a view such as Starred or Important,
         // which isn't a label mail can be moved to, was refused ("Mail can't
         // be moved there", 2026-11-22). Labels of your own still move back.
-        if (move.serverKind === "archive" && isGoogleAccount(group[0].account) && !String(from).startsWith("Label_")) return moveConversation({ messages: group }, from, "inbox");
-        moveConversation({ messages: group }, from);
+        if (move.serverKind === "archive" && isGoogleAccount(group[0].account) && !String(from).startsWith("Label_")) return backs.push(moveConversation({ messages: group }, from, "inbox"));
+        backs.push(moveConversation({ messages: group }, from));
       });
     });
   } finally {
     undoing = false;
+  }
+  // A Quick Step did more than move: its marks go back once the mail has,
+  // under the ids the move back gave it.
+  if (states.length) {
+    await Promise.all(backs);
+    if (await applyMailState(states.map(c => Object.assign(c, { m: messageNow(c.m) }))) === false) return;
   }
   toast("Undone");
 }
@@ -7979,7 +8012,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.16";
+const APP_VERSION = "2.5.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

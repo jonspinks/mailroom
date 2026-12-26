@@ -5244,6 +5244,75 @@ test("Add calendar makes it on the Microsoft account, keeps it through the next 
   same(await p.$eval("#add-cal-pane .add-cal-note", e => e.textContent), "Mailroom can make calendars on Microsoft accounts. For Gmail, make it at calendar.google.com and it shows here after the next sync.", "Gmail: where to make one");
 });
 
+test("Quick Steps: several things at once, in order, and one Undo puts all of it back", { fake: true }, async ({ p, calls, clear }) => {
+  const sent = async () => (await p.evaluate(() => window.__calls.filter(([c]) => c === "apply_mail" || c === "set_categories").map(([c, a]) => c === "apply_mail" ? [a.kind, a.messageIds.join(), a.destination || ""] : ["categories", a.messageIds.join(), a.categories.join()])));
+  const mail = id => p.evaluate(id => { const m = messages.find(x => x.id === id); return [messageBox(m), m.unread, m.flagged, (m.categories || []).join()]; }, id);
+  // The meeting reminder's own toast can come over a step's.
+  await p.evaluate(() => { window.__said = ""; const show = window.toast; window.toast = (text, action) => { if (!/ · In \d+ min/.test(text)) window.__said = text; return show(text, action); }; });
+  const toastText = () => p.evaluate(() => window.__said);
+  const digit = async n => { await p.keyboard.down("Control"); await p.keyboard.down("Shift"); await p.keyboard.press("Digit" + n); await p.keyboard.up("Shift"); await p.keyboard.up("Control"); };
+  // Made in Settings.
+  await p.evaluate(() => { settingsPage = "quick-steps"; setView("settings"); }); await wait(250);
+  await p.click("#step-new"); await wait(100);
+  await p.click('#step-form [type="submit"]');
+  same(await p.$eval("#step-error", e => e.textContent), "Give the step a name.", "a name is needed");
+  await p.type("#step-form [name=name]", "File job"); await p.click('#step-form [type="submit"]');
+  same(await p.$eval("#step-error", e => e.textContent), "Choose at least one thing for it to do.", "and something to do");
+  const pick = (name, value) => p.$eval(`#step-form [name=${name}]`, (e, v) => { e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); if (e.value !== v) throw new Error("no " + v); }, value);
+  same(await p.$("#step-form [name=category]"), null, "no category or folder until an account is chosen");
+  const acct = await p.evaluate(() => Object.keys(accounts).find(id => accounts[id].email === "jon@example.com"));
+  await pick("account", acct); await wait(250);
+  same(await p.$eval("#step-form [name=name]", e => e.value), "File job", "choosing the account keeps what was typed");
+  await pick("category", "Jobs"); await pick("read", "read"); await p.click("#step-form [name=flag]"); await pick("to", "folder:f-kiln");
+  await p.click('#step-form [type="submit"]'); await wait(150);
+  expect((await p.$eval("#step-list", e => e.textContent)).includes("Ctrl+Shift+1 · Add Jobs, flag, mark as read, move to Kiln project"), "listed with its keys", await p.$eval("#step-list", e => e.textContent));
+  // Run with the keyboard.
+  await p.evaluate(() => { setView("mail"); }); await wait(200);
+  await p.evaluate(() => { selected = "m1"; render(); }); await wait(200);
+  await p.evaluate(() => setUnread([messages.find(m => m.id === "m1")], true)); await wait(150);
+  const before = await mail("m1"); same(before, ["inbox", true, false, ""], "as it came");
+  await clear(); await digit(1); await wait(400);
+  same(await sent(), [["categories", "m1", "Jobs"], ["flag", "m1", ""], ["read", "m1", ""], ["move", "m1", "f-kiln"]], "each in turn, the move last");
+  same(await mail("m1"), ["f-kiln", false, true, "Jobs"], "all of it shows");
+  expect((await toastText()).startsWith("File job"), "says which step", await toastText());
+  await clear(); await p.evaluate(() => undoLastMove()); await wait(500);
+  same(await mail("m1"), before, "one Undo puts all of it back");
+  same((await sent()).map(x => x[0] + (x[2] ? ":" + x[2] : "")), ["inbox", "categories", "unflag", "unread"], "on the server too, moved first");
+  // The row menu and More have it; another account's step isn't offered.
+  await p.evaluate(() => { saveSteps(loadSteps().concat({ id: "x1", name: "Elsewhere", account: "other", to: "folder", folder: "f", folderName: "F" }, { id: "x2", name: "Done", read: "unread", to: "archive" })); render(); }); await wait(150);
+  same(await p.evaluate(() => { showRowMenu(200, 200, "m2", false); return [...document.querySelectorAll("#row-menu [data-act=quick-step]")].map(b => b.textContent); }), ["File job", "Done"], "in the right-click menu");
+  await clear(); await p.evaluate(() => [...document.querySelectorAll("#row-menu [data-act=quick-step]")].find(b => b.textContent === "Done").click()); await wait(350);
+  same(await mail("m2"), ["archive", true, false, ""], "archived and left unread");
+  expect(await p.$("#more-menu [id^=step-]"), "under More");
+  // A folder that has gone: it says so and touches nothing.
+  await p.evaluate(() => { const rows = loadSteps(); rows[0].folder = "f-gone"; rows[0].folderName = "Old jobs"; saveSteps(rows); selected = "m3"; render(); }); await wait(150);
+  const m3 = await mail("m3"); await clear(); await digit(1); await wait(300);
+  same([await sent(), await mail("m3")], [[], m3], "nothing done by halves");
+  expect((await toastText()).includes("Old jobs isn't there any more"), "says why", await toastText());
+  // Refused part way: what was done goes back.
+  await p.evaluate(() => { const rows = loadSteps(); rows[0].folder = "f-kiln"; saveSteps(rows); window.__fail = { apply_mail: "Graph refused the request (400). no" }; }); await clear();
+  await digit(1); await wait(400);
+  same(await mail("m3"), m3, "refused: back as it was");
+  same((await sent()).filter(x => x[0] === "categories").map(x => x[2]), ["Jobs", ""], "the category comes off again");
+});
+
+test("Quick Steps: offline each part waits and goes in order, categories too; several conversations share one Undo", { fake: true }, async ({ p, clear }) => {
+  const mail = id => p.evaluate(id => { const m = messages.find(x => x.id === id); return [messageBox(m), m.unread, (m.categories || []).join()]; }, id);
+  await p.evaluate(() => { const account = Object.keys(accounts).find(id => accounts[id].email === "jon@example.com"); saveSteps([{ id: "a1", name: "Job", account, category: "Jobs", read: "read", to: "folder", folder: "f-kiln", folderName: "Kiln project" }]); selected = "m1"; render(); }); await wait(150);
+  await p.evaluate(() => { setUnread([messages.find(m => m.id === "m1")], true); window.__fail = { apply_mail: "Could not reach Microsoft Graph: offline", set_categories: "Could not reach Microsoft Graph: offline" }; }); await wait(100);
+  await p.evaluate(() => runQuickStep(loadSteps()[0], stepTargets())); await wait(400);
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-action-queue")).map(e => [e.kind, (e.destination || {}).key || "", ((e.destination || {}).categories || []).join()])), [["categorize", "", "Jobs"], ["read", "", ""], ["move", "f-kiln", ""]], "waiting, in order");
+  same(await mail("m1"), ["f-kiln", false, "Jobs"], "and shown");
+  await p.evaluate(() => { window.__fail = {}; window.__calls.length = 0; return replayQueuedActions(); }); await wait(200);
+  same(await p.evaluate(() => window.__calls.filter(([c]) => c === "apply_mail" || c === "set_categories").map(([c, a]) => c === "apply_mail" ? a.kind : a.categories.join())), ["Jobs", "read", "move"], "sent in that order when back");
+  await p.evaluate(() => { ["m2", "m3"].forEach(id => picked.add(messages.find(m => m.id === id).thread)); render(); }); await wait(200);
+  const was = [await mail("m2"), await mail("m3")];
+  await p.click("[data-bulk-step]"); await wait(400);
+  same([(await mail("m2"))[0], (await mail("m3"))[0], await p.evaluate(() => picked.size)], ["f-kiln", "f-kiln", 0], "both moved");
+  await p.evaluate(() => undoLastMove()); await wait(500);
+  same([await mail("m2"), await mail("m3")], was, "one Undo for both");
+});
+
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
   await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
   await p.click("#compose"); await wait(300);
