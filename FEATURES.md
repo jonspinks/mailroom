@@ -141,6 +141,7 @@ compares them with this list, and opens an issue for anything new.
 | Outlook | Mailroom |
 |---|---|
 | Notifications | ✅ once per message, Focused only; a burst of 4 or more is one summary that opens the Inbox |
+| Quiet hours | ✅ between two times each night, and all day on chosen days (Settings > Mail); one notification afterwards says what is still unread. "Always alert me for" and meeting reminders still come through |
 | Always alert me for | ✅ chosen senders (address or @domain) and subject words always get their own notification, optional sound: in any folder (even one a rule moved it to), from Other, with general alerts off; right-click a message to add its sender |
 | Works offline | ✅ local cache; Outbox survives a restart; read, flag, archive, delete and move made offline wait (with a clock on the row) and reach the server in order when it can be reached, for up to seven days |
 | Keyboard shortcuts | ✅ Outlook's (Ctrl+R, Ctrl+Shift+R, Insert, Ctrl+Q…) |

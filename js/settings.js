@@ -1650,6 +1650,7 @@ function renderMailSettings(body) {
       </label>
       <label class="check-row"><input type="checkbox" id="notify-new-mail"${notifyNewMail ? " checked" : ""}> Show a desktop notification for new mail in the Inbox</label>
       <p class="field-hint">Notifications appear only when the window is not in front.</p>
+      ${quietSettingHtml()}
     </section>
     <section class="notify-setting" id="alert-setting">
       <h2>Always alert me for</h2>
@@ -1717,6 +1718,7 @@ function renderMailSettings(body) {
     toast(pollLabel(pollMinutes));
   };
   bindAlertSetting(body);
+  bindQuietSetting(body);
   const notifyBox = body.querySelector("#notify-new-mail");
   notifyBox.onchange = () => {
     notifyNewMail = notifyBox.checked;

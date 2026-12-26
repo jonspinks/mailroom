@@ -2309,6 +2309,56 @@ test("a burst of new mail is one notification naming the account; a click opens 
   same(await p.evaluate(() => [view, account, box]), ["mail", acct, "inbox"], "a click opens that Inbox");
 });
 
+test("quiet hours: new mail waits for one notification, less what was read; the alert list still comes through", { fake: true }, async ({ p, calls, clear }) => {
+  await clear();
+  const arrive = (id, name) => p.evaluate(([id, name]) => { window.__inbox.push({ id, thread: "conv-" + id, subject: "Note from " + name, fromName: name, fromEmail: name.toLowerCase() + "@example.org", received: new Date().toISOString(), preview: "Hi", bodyHtml: "<p>x</p>", unread: true, flagged: false, to: "", cc: "" }); }, [id, name]);
+  await p.evaluate(() => {
+    document.hasFocus = () => false;
+    saveQuietHours({ on: true, start: 1200, end: 420, days: [0, 1, 2, 3, 4, 5, 6] });
+    addAlert({ kind: "sender", value: "gus@example.org" });
+  });
+  await arrive("q1", "Eve"); await arrive("q2", "Finn"); await arrive("q3", "Gus");
+  await p.evaluate(() => pollMail()); await wait(300);
+  await arrive("q4", "Hal");
+  await p.evaluate(() => pollMail()); await wait(300);
+  same((await calls("notify_mail")).map(a => a.title), ["Gus"], "only the sender on the alert list");
+  await p.evaluate(() => checkQuietEnd()); await wait(200);
+  same((await calls("notify_mail")).length, 1, "nothing while it is still quiet");
+  // Read on a phone, then the night ends.
+  await clear();
+  await p.evaluate(() => { window.__inbox.find(m => m.id === "q2").unread = false; saveQuietHours({ on: true, start: 0, end: 0, days: [] }); checkQuietEnd(); }); await wait(400);
+  const said = await calls("notify_mail");
+  same(said.map(a => [a.title, a.body]), [["2 new messages during quiet hours", "Hal and Eve"]], "one notification, without the message that was read");
+  expect(said[0].messageId.startsWith("inbox:"), "a click opens the Inbox", said[0].messageId);
+  await p.evaluate(() => { checkQuietEnd(); return pollMail(); }); await wait(300);
+  same((await calls("notify_mail")).length, 1, "said once");
+  // "No reply yet" waits too.
+  await clear();
+  await p.evaluate(() => {
+    saveFollowUps([{ id: "f1", account: messages.find(m => m.id === "q1").account, to: ["nobody@example.org"], subject: "Quote for the roof", sentAt: Date.now() - 9e8, due: Date.now() - 1000, thread: "none" }]);
+    saveQuietHours({ on: true, start: 0, end: 0, days: [0, 1, 2, 3, 4, 5, 6] });
+    return checkFollowUps();
+  });
+  same((await calls("notify_mail")).length, 0, "no chasing during quiet hours");
+  await p.evaluate(() => { saveQuietHours({ on: false, start: 0, end: 0, days: [] }); return checkFollowUps(); });
+  same((await calls("notify_mail")).map(a => a.title), ["No reply yet · Quote for the roof"], "said when they end");
+});
+
+test("quiet hours: over midnight, on chosen days, and set in Settings", { fake: true }, async ({ p }) => {
+  const at = (setting, times) => p.evaluate(([s, t]) => { saveQuietHours(s); return t.map(([d, h, m]) => quietNow(new Date(2026, 0, d, h, m))); }, [setting, times]);
+  // 5 January 2026 is a Monday.
+  same(await at({ on: true, start: 1200, end: 420, days: [6] }, [[5, 19, 59], [5, 20, 0], [6, 6, 59], [6, 7, 0], [10, 12, 0], [11, 12, 0]]), [false, true, true, false, true, false], "20:00 to 7:00, and Saturday");
+  same(await at({ on: true, start: 540, end: 600, days: [] }, [[5, 8, 59], [5, 9, 0], [5, 10, 0]]), [false, true, false], "within a day");
+  same(await at({ on: true, start: 600, end: 600, days: [] }, [[5, 10, 0], [5, 3, 0]]), [false, false], "the same time twice is no night");
+  same(await at({ on: false, start: 0, end: 1410, days: [0, 1, 2, 3, 4, 5, 6] }, [[5, 10, 0]]), [false], "off");
+  await p.evaluate(() => { localStorage.removeItem("mailroom-quiet"); settingsPage = "mail"; setView("settings"); }); await wait(300);
+  same(await p.$eval("#quiet-hours", e => e.hidden), true, "off to begin with");
+  await p.click("#quiet-on"); await wait(100);
+  same(await p.$eval("#quiet-hours", e => e.hidden), false, "its times show");
+  await p.$eval("#quiet-start", e => { e.value = "1290"; e.dispatchEvent(new Event("change")); }); await p.click('[data-quiet-day="5"]'); await wait(100);
+  same(await p.evaluate(() => quietHours()), { on: true, start: 1290, end: 420, days: [5, 6, 0] }, "saved as set");
+});
+
 test("Always alert me: a listed sender gets its own alert, inside a burst, from Other, with alerts off (#174)", { fake: true }, async ({ p, calls, clear }) => {
   await clear();
   await p.evaluate(() => {
