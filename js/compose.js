@@ -229,15 +229,165 @@ function upsertTemplate(t) {
   return saveTemplates(list) ? list : null;
 }
 
+// ---- Quick Parts (2.5): pieces of text to put anywhere in a message, from
+// the format bar or by typing the name and pressing F3, as in Outlook. Text,
+// formatting and links; no pictures. On this computer, like templates.
+const PARTS_KEY = "mailroom-parts";
+
+function loadParts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(PARTS_KEY) || "[]");
+    return Array.isArray(list) ? list.filter(t => t && t.id && typeof t.name === "string" && t.name && typeof t.html === "string").slice(0, 200) : [];
+  } catch (e) { return []; }
+}
+function saveParts(list) {
+  try { localStorage.setItem(PARTS_KEY, JSON.stringify(list.slice(0, 200))); return true; }
+  catch (e) { toast("Quick Parts couldn't be saved on this computer."); return false; }
+}
+// A name finds one part, whatever its capitals, so saving under a name in
+// use replaces that part.
+function partNamed(name, exceptId) {
+  const wanted = String(name || "").trim().toLowerCase();
+  return loadParts().find(t => t.id !== exceptId && t.name.toLowerCase() === wanted) || null;
+}
+function upsertPart(t) {
+  const name = String(t.name || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const same = partNamed(name, t.id);
+  const list = loadParts().filter(x => x.id !== t.id && (!same || x.id !== same.id));
+  list.push({ id: t.id || "part-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, html: partHtml(t.html) });
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  return saveParts(list) ? name : "";
+}
+function partHtml(html) {
+  const holder = document.createElement("template");
+  holder.innerHTML = htmlFor(String(html || ""));
+  holder.content.querySelectorAll("img, [data-sig]").forEach(el => el.remove());
+  return holder.innerHTML.trim();
+}
+// What is selected, with the bold or link it sits inside.
+function selectedPartHtml(range, write) {
+  let inside = range.cloneContents();
+  for (let el = range.commonAncestorContainer; el && el !== write; el = el.parentNode) {
+    if (el.nodeType !== 1 || !/^(B|STRONG|I|EM|U|S|STRIKE|A|SPAN|FONT|SUB|SUP)$/.test(el.tagName)) continue;
+    const wrap = el.cloneNode(false);
+    wrap.appendChild(inside);
+    inside = document.createDocumentFragment();
+    inside.appendChild(wrap);
+  }
+  const holder = document.createElement("div");
+  holder.appendChild(inside);
+  return partHtml(holder.innerHTML);
+}
+function findParts(text) {
+  const words = String(text || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return loadParts().filter(t => {
+    const hay = (t.name + " " + plainFromHtml(t.html)).toLowerCase();
+    return words.every(w => hay.includes(w));
+  }).sort((a, b) => {
+    // By name before by content.
+    const named = t => (words.every(w => t.name.toLowerCase().includes(w)) ? 0 : 1);
+    return named(a) - named(b);
+  });
+}
+// The part named just before the caret, and how many characters its name
+// takes there: the whole name, or the start of only one.
+function partBefore(before) {
+  const text = before.replace(/\u00a0/g, " ").toLowerCase();
+  const starts = at => at === 0 || /[\s(\["'“‘,.;:!?\/-]/.test(text[at - 1]);
+  const whole = loadParts()
+    .filter(t => text.endsWith(t.name.toLowerCase()) && starts(text.length - t.name.length))
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  if (whole) return { part: whole, length: whole.name.length };
+  const word = (text.match(/[^\s]+$/) || [""])[0].replace(/^[(\["'“‘]+/, "");
+  if (word.length < 2) return null;
+  const begun = loadParts().filter(t => t.name.toLowerCase().startsWith(word));
+  return begun.length === 1 ? { part: begun[0], length: word.length } : null;
+}
+
+// The picker, under its button in the format bar. The keyboard stays in the
+// search box: Up and Down move, Enter picks, Escape closes.
+function openPartPicker(anchor, { pick, save, manage, closed }) {
+  const old = document.getElementById("part-menu");
+  if (old) { old.close(); closed(); return; }
+  const menu = document.createElement("div");
+  menu.id = "part-menu";
+  menu.className = "symbol-menu part-menu";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "Quick Parts");
+  menu.innerHTML = `<input type="search" id="part-find" placeholder="Find a Quick Part" aria-label="Find a Quick Part" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="part-list"><div id="part-list" role="listbox" aria-label="Quick Parts"></div>
+    <div class="menu-rule"></div>
+    ${save ? `<button type="button" class="part-action" data-part-save>Save the selected text…</button>` : `<p class="part-note">Select text in the message to save it here.</p>`}
+    <button type="button" class="part-action" data-part-manage>Manage Quick Parts</button>`;
+  document.body.appendChild(menu);
+  const find = menu.querySelector("#part-find");
+  const list = menu.querySelector("#part-list");
+  let at = 0;
+  const rows = () => [...list.querySelectorAll("[data-part]")];
+  const show = (index) => {
+    const all = rows();
+    at = Math.max(0, Math.min(all.length - 1, index));
+    all.forEach((row, i) => row.setAttribute("aria-selected", String(i === at)));
+    if (all[at]) { find.setAttribute("aria-activedescendant", all[at].id); all[at].scrollIntoView({ block: "nearest" }); }
+    else find.removeAttribute("aria-activedescendant");
+  };
+  const paint = () => {
+    const found = findParts(find.value);
+    list.innerHTML = found.length
+      ? found.map((t, i) => `<button type="button" tabindex="-1" role="option" id="part-${i}" data-part="${esc(t.id)}"><strong>${esc(t.name)}</strong><span>${esc(plainFromHtml(t.html).replace(/\s+/g, " ").trim().slice(0, 90))}</span></button>`).join("")
+      : `<p>${loadParts().length ? "No Quick Part with those words." : "No Quick Parts yet."}</p>`;
+    show(0);
+  };
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("resize", close);
+  };
+  function outside(ev) { if (!menu.contains(ev.target) && !anchor.contains(ev.target)) close(); }
+  const choose = (row) => {
+    const part = row && loadParts().find(t => t.id === row.dataset.part);
+    if (!part) return;
+    close();
+    pick(part);
+  };
+  menu.close = close;
+  document.addEventListener("mousedown", outside, true);
+  window.addEventListener("resize", close);
+  menu.addEventListener("mousedown", ev => { if (ev.target !== find) ev.preventDefault(); });
+  list.addEventListener("mousemove", ev => { const row = ev.target.closest("[data-part]"); if (row) { const i = rows().indexOf(row); if (i !== at) show(i); } });
+  menu.addEventListener("click", ev => {
+    if (ev.target.closest("[data-part-save]")) { close(); save(); }
+    else if (ev.target.closest("[data-part-manage]")) { close(); manage(); }
+    else choose(ev.target.closest("[data-part]"));
+  });
+  find.addEventListener("input", paint);
+  menu.addEventListener("keydown", ev => {
+    ev.stopPropagation();
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (ev.key === "Escape") { ev.preventDefault(); close(); closed(); return; }
+    // Tab goes on to Save and Manage below the list, as in any dialog.
+    if (ev.target !== find) return;
+    const step = { ArrowDown: () => show(at + 1), ArrowUp: () => show(at - 1), Enter: () => choose(rows()[at]) }[ev.key];
+    if (!step) return;
+    ev.preventDefault();
+    step();
+  });
+  paint();
+  const spot = anchor.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(spot.left - 30, innerWidth - menu.offsetWidth - 8)) + "px";
+  const below = spot.bottom + 4;
+  menu.style.top = (below + menu.offsetHeight + 8 <= innerHeight ? below : Math.max(8, spot.top - menu.offsetHeight - 4)) + "px";
+  find.focus();
+}
+
 let editingTemplate = null;
 function renderTemplates(body) {
   const list = loadTemplates();
   const edit = editingTemplate;
   if (edit) {
     body.innerHTML = `<form id="template-form" class="template-form">
-      <label class="field">Name<input name="name" value="${esc(edit.name || "")}" maxlength="80" autocomplete="off" placeholder="Site visit follow-up"></label>
-      <label class="field">Subject <span class="field-hint">(used when the message has none yet)</span><input name="subject" value="${esc(edit.subject || "")}" maxlength="200" autocomplete="off"></label>
-      <div class="field">Message<div class="html-body template-body" id="template-body" contenteditable="true" role="textbox" aria-multiline="true">${htmlFor(edit.html || "<p><br></p>")}</div></div>
+      <label class="field">Name${edit.part ? ` <span class="field-hint">(what you type before F3)</span>` : ""}<input name="name" value="${esc(edit.name || "")}" maxlength="80" autocomplete="off" placeholder="${edit.part ? "address" : "Site visit follow-up"}"></label>
+      ${edit.part ? "" : `<label class="field">Subject <span class="field-hint">(used when the message has none yet)</span><input name="subject" value="${esc(edit.subject || "")}" maxlength="200" autocomplete="off"></label>`}
+      <div class="field">${edit.part ? "Text" : "Message"}<div class="html-body template-body" id="template-body" contenteditable="true" role="textbox" aria-multiline="true">${htmlFor(edit.html || "<p><br></p>")}</div></div>
       <div class="dialog-actions"><button class="ghost" type="button" id="template-cancel">Cancel</button><button class="primary" type="submit">Save</button></div>
     </form>`;
     body.querySelector("#template-cancel").onclick = () => { editingTemplate = null; render(); };
@@ -245,7 +395,15 @@ function renderTemplates(body) {
       e.preventDefault();
       const data = new FormData(e.target);
       const name = String(data.get("name") || "").trim();
-      if (!name) return toast("Give the template a name.");
+      if (!name) return toast(edit.part ? "Give the Quick Part a name." : "Give the template a name.");
+      if (edit.part) {
+        const html = body.querySelector("#template-body").innerHTML;
+        if (!plainFromHtml(html).trim()) return toast("Write the text first.");
+        const same = partNamed(name, edit.id);
+        if (same && !window.confirm("Replace the Quick Part " + same.name + "?")) return;
+        if (upsertPart({ id: edit.id, name, html })) { editingTemplate = null; toast("Saved — " + name); render(); }
+        return;
+      }
       if (upsertTemplate({ id: edit.id, name, subject: data.get("subject"), html: body.querySelector("#template-body").innerHTML })) {
         editingTemplate = null;
         toast("Saved — " + name);
@@ -255,9 +413,26 @@ function renderTemplates(body) {
     body.querySelector("[name=name]").focus();
     return;
   }
+  const parts = loadParts();
   body.innerHTML = `<p class="field-hint">Saved messages you can drop into any email from the Templates button when writing. They stay on this computer.</p>
     <div class="template-list">${list.length ? list.map(t => `<div class="template-item"><div><strong>${esc(t.name)}</strong><span class="field-hint">${esc(plainFromHtml(t.html).slice(0, 90))}</span></div><button type="button" class="linkish" data-edit-template="${esc(t.id)}">Edit</button><button type="button" class="linkish" data-drop-template="${esc(t.id)}">Delete</button></div>`).join("") : `<p class="field-hint">No templates yet.</p>`}</div>
-    <button type="button" class="ghost" id="template-new">New template</button>`;
+    <button type="button" class="ghost" id="template-new">New template</button>
+    <section class="notify-setting" id="parts-setting">
+      <h2>Quick Parts</h2>
+      <p class="field-hint">Pieces of text to put anywhere in a message: from the Quick Parts button when writing, or type the name and press F3. They stay on this computer.</p>
+      <div class="template-list">${parts.length ? parts.map(t => `<div class="template-item"><div><strong>${esc(t.name)}</strong><span class="field-hint">${esc(plainFromHtml(t.html).replace(/\s+/g, " ").slice(0, 90))}</span></div><button type="button" class="ghost" data-edit-part="${esc(t.id)}" aria-label="Edit ${esc(t.name)}">Edit</button><button type="button" class="ghost" data-drop-part="${esc(t.id)}" aria-label="Delete ${esc(t.name)}">Delete</button></div>`).join("") : `<p class="empty-accounts">No Quick Parts yet.</p>`}</div>
+      <button type="button" class="ghost" id="part-new">New Quick Part</button>
+    </section>`;
+  body.querySelector("#part-new").onclick = () => { editingTemplate = { part: true, id: "", name: "", html: "" }; render(); };
+  body.querySelectorAll("[data-edit-part]").forEach(btn => { btn.onclick = () => { const t = parts.find(x => x.id === btn.dataset.editPart); editingTemplate = t ? { part: true, ...t } : null; render(); }; });
+  body.querySelectorAll("[data-drop-part]").forEach(btn => {
+    btn.onclick = () => {
+      const t = parts.find(x => x.id === btn.dataset.dropPart);
+      if (!t || !window.confirm("Delete the Quick Part " + t.name + "?")) return;
+      saveParts(loadParts().filter(x => x.id !== t.id));
+      render();
+    };
+  });
   body.querySelector("#template-new").onclick = () => { editingTemplate = { id: "", name: "", subject: "", html: "" }; render(); };
   body.querySelectorAll("[data-edit-template]").forEach(btn => { btn.onclick = () => { editingTemplate = list.find(t => t.id === btn.dataset.editTemplate) || null; render(); }; });
   body.querySelectorAll("[data-drop-template]").forEach(btn => {
@@ -806,6 +981,7 @@ function formatBarHtml({ attach = true, assistant = true, hidden = false } = {})
           <input class="file-picker" id="compose-file-picker" type="file" multiple tabindex="-1" aria-hidden="true">` : ""}
           <button type="button" class="format-icon" data-cmd="link"${skip} title="Link" aria-label="Link"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.9 9.1a2.5 2.5 0 003.5 0l2.3-2.3a2.5 2.5 0 00-3.5-3.5l-.9.9M9.1 6.9a2.5 2.5 0 00-3.5 0L3.3 9.2a2.5 2.5 0 003.5 3.5l.9-.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button type="button" class="format-icon symbol-btn" data-cmd="symbol"${skip} title="Symbol" aria-label="Symbol" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 13h3.6v-1.7A4.9 4.9 0 013.2 7a4.8 4.8 0 019.6 0 4.9 4.9 0 01-3 4.3V13h3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="format-icon parts-btn" data-cmd="parts"${skip} title="Quick Parts" aria-label="Quick Parts" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.6 5.8h6.8M4.6 10.4h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M9 8.6h2.6v2.2H9z" fill="currentColor"/></svg></button>
           <button type="button" class="format-icon" data-cmd="availability"${skip} title="Share availability" aria-label="Share availability"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6.4h11.6M5.4 1.8v2.6M10.6 1.8v2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.6 10.2l1.6 1.5 3.2-3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           ${assistant ? assistantButtonHtml() : ""}
         </div>`;
@@ -2783,6 +2959,7 @@ function bindCompose(root, ctx) {
   function runFormat(cmd) {
     if (cmd === "grow" || cmd === "shrink") return stepSize(cmd === "grow" ? 1 : -1);
     if (cmd === "symbol") return insertSymbol();
+    if (cmd === "parts") return choosePart();
     const write = caretInMessage(null);
     if (cmd === "link") {
       editLink(write);
@@ -2849,6 +3026,52 @@ function bindCompose(root, ctx) {
       afterFormat(write);
     }, () => caretInMessage(range));
   }
+  function insertPart(part, range) {
+    const write = caretInMessage(range);
+    document.execCommand("insertHTML", false, partHtml(part.html));
+    afterFormat(write);
+  }
+  function choosePart() {
+    keepFormatRange();
+    const range = formatRange;
+    const write = body.querySelector(".body-write") || body;
+    const own = form.querySelector(".format-bar .parts-btn");
+    const chosen = range && !range.collapsed && write.contains(range.commonAncestorContainer) ? selectedPartHtml(range, write) : "";
+    openPartPicker(own && own.offsetParent ? own : form.querySelector(".format-bar [data-format-more]"), {
+      pick: part => insertPart(part, range),
+      save: chosen && plainFromHtml(chosen).trim() ? () => {
+        const name = window.prompt("Name this Quick Part. Type the name and press F3 to insert it.", "");
+        caretInMessage(range);
+        if (!name || !name.trim()) return;
+        const same = partNamed(name);
+        if (same && !window.confirm("Replace the Quick Part " + same.name + "?")) return;
+        const kept = upsertPart({ name, html: chosen });
+        if (kept) toast("Saved — " + kept);
+      } : null,
+      manage: () => {
+        if (popCompose) return toast("Quick Parts are in Settings > Templates in the main window.");
+        settingsPage = "templates";
+        editingTemplate = null;
+        setView("settings");
+      },
+      closed: () => caretInMessage(range)
+    });
+  }
+  // F3 swaps the name before the caret for its Quick Part.
+  body.addEventListener("keydown", (e) => {
+    if (e.key !== "F3" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const sel = window.getSelection();
+    const write = body.querySelector(".body-write") || body;
+    const node = sel && sel.isCollapsed && sel.anchorNode;
+    if (!node || !write.contains(node)) return;
+    e.preventDefault();
+    const hit = node.nodeType === 3 ? partBefore(node.data.slice(0, sel.anchorOffset)) : null;
+    if (!hit) return toast(loadParts().length ? "No Quick Part by that name" : "No Quick Parts yet: select text, then Quick Parts in the format bar");
+    const range = document.createRange();
+    range.setStart(node, sel.anchorOffset - hit.length);
+    range.setEnd(node, sel.anchorOffset);
+    insertPart(hit.part, range);
+  });
   body.linkFromMenu = () => editLink(body.querySelector(".body-write") || body);
   // Share availability (#120): the free times picked go in at the caret.
   async function insertAvailability(write) {
@@ -3022,7 +3245,7 @@ function bindCompose(root, ctx) {
       const step = form.querySelector(".format-bar .size-step");
       const sizes = step && !step.offsetParent ? `<button type="button" role="menuitem" data-more-cmd="grow"><span></span>Larger text</button><button type="button" role="menuitem" data-more-cmd="shrink"><span></span>Smaller text</button><div class="menu-rule"></div>` : "";
       const signs = form.querySelector(".format-bar .symbol-btn");
-      const symbol = signs && !signs.offsetParent ? `<div class="menu-rule"></div><button type="button" role="menuitem" data-more-cmd="symbol"><span></span>Symbol…</button>` : "";
+      const symbol = signs && !signs.offsetParent ? `<div class="menu-rule"></div><button type="button" role="menuitem" data-more-cmd="symbol"><span></span>Symbol…</button><button type="button" role="menuitem" data-more-cmd="parts"><span></span>Quick Parts…</button>` : "";
       menu.innerHTML = sizes + MORE_FORMATS.map(([cmd, label], i) => (i === 3 || i === 5 || i === 7 ? `<div class="menu-rule"></div>` : "") + `<button type="button" role="menuitem" data-more-cmd="${cmd}"><span></span>${label}</button>`).join("") + symbol;
       document.body.appendChild(menu);
       const at = moreBtn.getBoundingClientRect();

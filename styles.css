@@ -2911,7 +2911,7 @@
   .format-bar select.font-face { width: 128px; }
   .format-bar select.font-size { width: 58px; }
   .format-bar { container-type: inline-size; }
-  @container (max-width: 440px) { .format-bar :is(.size-step, .symbol-btn) { display: none; } }
+  @container (max-width: 440px) { .format-bar :is(.size-step, .symbol-btn, .parts-btn) { display: none; } }
   .format-bar .format-more { font-weight: var(--weight-semibold); letter-spacing: 1px; }
   .format-toggle[aria-pressed="true"] { background: var(--hover); }
   .colour-split { display: inline-flex; }
@@ -2932,6 +2932,16 @@
   .symbol-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
   .symbol-grid button { height: 30px; padding: 0; border: 0; border-radius: min(4px, var(--r-max)); background: transparent; color: var(--ink); font-family: var(--font); font-size: 16px; line-height: 30px; }
   .symbol-grid button[aria-selected="true"] { background: var(--row-on); }
+  .part-menu { width: 320px; }
+  #part-list { max-height: min(300px, 45vh); margin-top: 6px; overflow-y: auto; }
+  #part-list p, .part-note { margin: 6px 8px; font-size: var(--text-label); color: var(--muted); }
+  #part-list button, .part-action { display: block; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: min(4px, var(--r-max)); background: transparent; color: var(--ink); font: inherit; font-size: var(--text-ui); text-align: left; }
+  #part-list button strong, #part-list button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #part-list button strong { font-weight: var(--weight-semibold); }
+  #part-list button span { font-size: var(--text-label); color: var(--muted); }
+  #part-list button[aria-selected="true"] { background: var(--row-on); }
+  .part-action:hover, .part-action:focus-visible { background: var(--hover); }
+  .part-menu .menu-rule { height: 1px; margin: 6px 0; background: var(--line); }
   .symbol-name { height: 18px; margin: 6px 2px 0; font-size: var(--text-label); line-height: 18px; color: var(--muted); }
   .format-bar button {
     min-width: 28px;
