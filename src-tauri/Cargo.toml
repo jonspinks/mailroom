@@ -1,8 +1,12 @@
 [package]
 name = "mailroom"
-version = "2.3.9"
+version = "2.3.10"
 description = "Mailroom: unified mail for Omarchy"
 edition = "2021"
+# Tauri needs 1.92. Resolver 3 keeps `cargo update` to libraries that build with
+# it, because every update is built on each user's computer.
+rust-version = "1.92"
+resolver = "3"
 # src/bin/nowtlook.rs is a launcher for the old name; this is the app.
 default-run = "mailroom"
 
@@ -33,5 +37,5 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service = "4"
-gtk = "0.18"
-webkit2gtk = "2.0"
+gtk = "0.19"
+webkit2gtk = "3.1"

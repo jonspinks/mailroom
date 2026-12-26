@@ -140,7 +140,7 @@ once, and the steps are under [Sign in](#sign-in).
 
 ## Build
 
-Linux only. Install [Rust](https://rustup.rs) and WebKitGTK 4.1. On Arch:
+Linux only. Install [Rust](https://rustup.rs) 1.92 or newer and WebKitGTK 4.1. On Arch:
 
 ```
 sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool hunspell-en_ca
