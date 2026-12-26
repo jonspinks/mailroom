@@ -682,7 +682,9 @@ function applyLiveCalendars(accountId, list) {
   const acct = accounts[accountId];
   if (!acct || !Array.isArray(list) || !list.length) return;
   const serverIds = new Set(list.map(cal => cal.id));
-  const local = (acct.calendars || []).filter(cal => !serverIds.has(cal.id) && /^cal-\d+$/.test(String(cal.id)));
+  const local = (acct.calendars || []).filter(cal => !serverIds.has(cal.id)
+    // One just made may not be in a list that was asked for before it.
+    && (/^cal-\d+$/.test(String(cal.id)) || Date.now() - (cal.madeAt || 0) < 120000));
   acct.calendars = paintCalendarColours(accountId, list).concat(local);
   if (!acct.calendars.some(cal => cal.id === defaultCalendarId)) {
     const preferred = list.find(cal => cal.isDefault) || list[0];

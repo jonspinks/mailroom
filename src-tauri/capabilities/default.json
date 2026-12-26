@@ -51,6 +51,7 @@
     "allow-pop-compose",
     "allow-saved-inbox",
     "allow-sync-calendar",
+    "allow-create-calendar",
     "allow-search-events",
     "allow-sync-contacts",
     "allow-contact-lists",

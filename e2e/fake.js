@@ -215,6 +215,7 @@
         ev("My meeting", { id: "own-1", start: at(16), end: at(17), isOrganizer: true, organizerName: "Jon", organizerEmail: "jon@example.com", attendees: [{ name: "Eve", email: "eve@example.org", status: "accepted" }] })
       ].concat(window.__farEvent && args && args.start <= window.__farEvent.start && window.__farEvent.start < args.end ? [Object.assign(ev(window.__farEvent.title), window.__farEvent)] : []).concat(window.__span ? [ev("Night shift", { id: "span-1", start: at(22), end: (() => { const x = new Date(d); x.setDate(x.getDate() + 1); x.setHours(2, 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); })() })] : []).concat(window.__allDay ? [ev("Halloween", { id: "hol-1", allDay: true, showAs: "free", start: day + "T00:00:00", end: localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) + "T00:00:00" })] : []).concat(window.__sharedCal ? [ev("Maya's 1:1s", { id: "shared-1", calendarId: "AAMkShared", start: at(9), end: at(9, 30), isOrganizer: false })] : []) };
     },
+    create_calendar: (a) => ({ id: "AAMkNew1", name: a.name, color: a.color, isDefault: false, teams: false, canEdit: true, owner: a.email, ownerName: "Jon", isShared: false }),
     event_series: () => ({ id: "ser-1", start: "2026-10-01T15:00:00", end: "2026-10-01T15:30:00", allDay: false, recurrence: { pattern: { type: "weekly", interval: 1, daysOfWeek: ["thursday"] }, range: { type: "noEnd", startDate: "2026-10-01" } } }),
     // With __serverKeeps, a new event and a delete are what the next
     // sync_calendar returns, as on a real server.
