@@ -5244,6 +5244,24 @@ test("Add calendar makes it on the Microsoft account, keeps it through the next 
   same(await p.$eval("#add-cal-pane .add-cal-note", e => e.textContent), "Mailroom can make calendars on Microsoft accounts. For Gmail, make it at calendar.google.com and it shows here after the next sync.", "Gmail: where to make one");
 });
 
+test("Add calendar: Save while one is saving makes one calendar, even after switching tabs", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); }); await wait(500);
+  await p.evaluate(() => { window.__delays = { create_calendar: 1200 }; });
+  await p.click("#add-cal-menu"); await wait(150);
+  await p.type("#add-cal-form [name=name]", "Kiln rota"); await clear();
+  await p.click('#add-cal-form [type="submit"]'); await wait(100);
+  const tabs = await p.$$eval("[data-add-cal-page]", l => l.map(b => b.dataset.addCalPage));
+  expect(tabs.length > 1, "more than one source tab", tabs);
+  await p.click(`[data-add-cal-page="${tabs.find(t => t !== "blank")}"]`); await wait(100);
+  await p.click('[data-add-cal-page="blank"]'); await wait(100);
+  await p.$eval("#add-cal-form [name=name]", e => { e.value = "Kiln rota"; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.click('#add-cal-form [type="submit"]'); await wait(100);
+  await wait(1400);
+  same((await calls("create_calendar")).length, 1, "asked the server once");
+  same(await p.evaluate(() => Object.values(accounts).find(a => a.signedIn).calendars.filter(c => c.name === "Kiln rota").length), 1, "listed once");
+  same(await p.$(".add-cal-dialog"), null, "and the dialog closes");
+});
+
 test("Quick Steps: several things at once, in order, and one Undo puts all of it back", { fake: true }, async ({ p, calls, clear }) => {
   const sent = async () => (await p.evaluate(() => window.__calls.filter(([c]) => c === "apply_mail" || c === "set_categories").map(([c, a]) => c === "apply_mail" ? [a.kind, a.messageIds.join(), a.destination || ""] : ["categories", a.messageIds.join(), a.categories.join()])));
   const mail = id => p.evaluate(id => { const m = messages.find(x => x.id === id); return [messageBox(m), m.unread, m.flagged, (m.categories || []).join()]; }, id);
@@ -5294,6 +5312,22 @@ test("Quick Steps: several things at once, in order, and one Undo puts all of it
   await digit(1); await wait(400);
   same(await mail("m3"), m3, "refused: back as it was");
   same((await sent()).filter(x => x[0] === "categories").map(x => x[2]), ["Jobs", ""], "the category comes off again");
+});
+
+test("Quick Steps: an Undo the server refuses says so, not Undone, and leaves the marks", { fake: true }, async ({ p, clear }) => {
+  const mail = id => p.evaluate(id => { const m = messages.find(x => x.id === id); return [messageBox(m), m.unread, (m.categories || []).join()]; }, id);
+  await p.evaluate(() => { window.__said = []; const show = window.toast; window.toast = (text, action) => { if (!/ · In \d+ min/.test(text)) window.__said.push(text); return show(text, action); }; });
+  await p.evaluate(() => { const account = Object.keys(accounts).find(id => accounts[id].email === "jon@example.com"); saveSteps([{ id: "a1", name: "Job", account, category: "Jobs", read: "read", to: "folder", folder: "f-kiln", folderName: "Kiln project" }]); selected = "m1"; render(); }); await wait(200);
+  await p.evaluate(() => setUnread([messages.find(m => m.id === "m1")], true)); await wait(150);
+  await p.evaluate(() => runQuickStep(loadSteps()[0], stepTargets())); await wait(400);
+  same(await mail("m1"), ["f-kiln", false, "Jobs"], "the step ran");
+  await p.evaluate(() => { window.__said = []; window.__fail = { apply_mail: "Graph refused the request (400). no" }; }); await clear();
+  await p.evaluate(() => undoLastMove()); await wait(500);
+  const said = await p.evaluate(() => window.__said);
+  expect(!said.includes("Undone"), "not called undone", said);
+  expect(said.includes("Could not update the server"), "says it could not", said);
+  same(await mail("m1"), ["f-kiln", false, "Jobs"], "still where the step put it, marks and all");
+  same(await p.evaluate(() => window.__calls.filter(([c]) => c === "set_categories").length), 0, "the category is left on");
 });
 
 test("Quick Steps: offline each part waits and goes in order, categories too; several conversations share one Undo", { fake: true }, async ({ p, clear }) => {

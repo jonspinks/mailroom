@@ -421,6 +421,9 @@ function openAddCalendar() {
   let accountId = defaultCalendarAccountId();
   if (!ids.includes(accountId)) accountId = ids[0];
   let colourTouched = false;
+  // Switching tabs repaints the form with a fresh Save button, so the
+  // guard against saving twice lives here, not on the button.
+  let saving = false;
   let colour = nextCalendarColor(accountId, palette);
   let name = "";
   function closeAddCalendar() {
@@ -504,9 +507,12 @@ function openAddCalendar() {
     form.onsubmit = async (e) => {
       e.preventDefault();
       const save = form.querySelector('[type="submit"]');
-      if (save.disabled) return;
+      if (save.disabled || saving) return;
       const note = form.querySelector("#add-cal-error");
-      const fail = (text) => { note.hidden = false; note.textContent = text; };
+      const fail = (text) => {
+        if (!form.isConnected) return toast(text);
+        note.hidden = false; note.textContent = text;
+      };
       const trimmed = name.trim();
       const acct = accounts[accountId];
       if (!trimmed) return fail("Enter a calendar name.");
@@ -517,6 +523,7 @@ function openAddCalendar() {
         note.hidden = true;
         save.disabled = true;
         save.textContent = "Saving…";
+        saving = true;
         try {
           const made = await tauriInvoke("create_calendar", { email: acct.email, name: trimmed, color: outlookColours[cls] });
           // A sync that ran meanwhile may have brought it already.
@@ -524,12 +531,16 @@ function openAddCalendar() {
           hiddenCal.delete(made.id);
           rememberAccount(accountId);
         } catch (err) {
+          saving = false;
           save.disabled = false;
           save.textContent = "Save";
           return fail(String(err && (err.message || err) || "The calendar could not be made."));
         }
+        saving = false;
         toast("Calendar added");
-        if (form.isConnected) closeAddCalendar();
+        // The form may have been repainted by a tab switch; the dialog is
+        // still this one while it is open.
+        if (popRoot.querySelector(".add-cal-dialog")) closeAddCalendar();
         if (view === "calendar") render();
         return;
       }
@@ -7139,7 +7150,9 @@ async function undoLastMove() {
   // A Quick Step did more than move: its marks go back once the mail has,
   // under the ids the move back gave it.
   if (states.length) {
-    await Promise.all(backs);
+    // A move back that failed has already said why; don't cover that
+    // with "Undone" or put its marks back on mail that didn't move.
+    if ((await Promise.all(backs)).includes(false)) return;
     if (await applyMailState(states.map(c => Object.assign(c, { m: messageNow(c.m) }))) === false) return;
   }
   toast("Undone");
@@ -8012,7 +8025,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.5.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
