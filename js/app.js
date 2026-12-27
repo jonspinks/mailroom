@@ -3575,10 +3575,11 @@ function stepConversation(dir, extend) {
   else if (picked.size) { picked.clear(); pickAnchor = null; }
   selectListedMessage(row.dataset.id);
   const again = lineOf();
-  if (again) {
-    again.focus({ preventScroll: true });
-    again.scrollIntoView({ block: "nearest" });
-  }
+  if (!again) return;
+  // Scroll before focus. Focusing a row that is still skipped for layout
+  // (content-visibility) and then scrolling does not move the list.
+  again.scrollIntoView({ block: "nearest" });
+  again.focus({ preventScroll: true });
 }
 
 function showShortcuts() {
@@ -6296,6 +6297,13 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     if (sentSome) pollMail();
     if (mailServerBusy(text)) {
       toast("The mail server is busy · try again in a moment");
+      render();
+      return false;
+    }
+    // A refused flag says what the server said. Other changes keep the
+    // general line, and a sign-in problem still raises the banner.
+    if (kind === "setflag" || kind === "flag" || kind === "unflag") {
+      toast(text);
       render();
       return false;
     }
