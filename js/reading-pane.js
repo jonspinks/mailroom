@@ -2960,21 +2960,16 @@ function hairlinePaint(el) {
 }
 
 // Dark mode turns a designed (or paper) mail over, as Outlook does: each
-// colour is worked out here with the sum CSS invert(1) hue-rotate(180deg)
-// does, and set on its element, so pictures stay as they are. It was a
-// filter on the whole letter, but WebKitGTK's GPU compositing drops a
-// filtered layer that large: on a tall mail on a high-DPI screen everything
-// but the pictures vanished a moment after opening (2026-10-26, PetSmart).
+// colour the letter declares is worked out here with the sum CSS invert(1)
+// hue-rotate(180deg) does, and set on its element, so pictures stay as they
+// are. It was a filter on the whole letter, but WebKitGTK's GPU compositing
+// drops a filtered layer that large: on a tall mail on a high-DPI screen
+// everything but the pictures vanished a moment after opening (2026-10-26,
+// PetSmart). A node that declares nothing is left alone. Text inherits one
+// colour set on the letter, so this never asks for a computed style.
 const TURN_OVER = [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]];
-const TURN_PROPS = ["color", "background-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"];
+const TURN_EDGES = ["top", "right", "bottom", "left"];
 const TURN_SKIP = new Set(["IMG", "VIDEO", "PICTURE", "SOURCE", "BR", "WBR", "STYLE", "TEMPLATE"]);
-
-function rgbOf(value) {
-  const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)/);
-  if (!match) return null;
-  const alpha = match[4] == null ? 1 : (match[4].endsWith("%") ? parseFloat(match[4]) / 100 : +match[4]);
-  return { r: +match[1], g: +match[2], b: +match[3], a: alpha };
-}
 
 function turnedOver(sample) {
   const c = [1 - sample.r / 255, 1 - sample.g / 255, 1 - sample.b / 255];
@@ -2982,21 +2977,57 @@ function turnedOver(sample) {
   return sample.a < 1 ? `rgba(${out.join(", ")}, ${sample.a})` : `rgb(${out.join(", ")})`;
 }
 
+function styleDecl(style, name) {
+  const found = String(style || "").match(new RegExp("(?:^|;)\\s*" + name + "\\s*:\\s*([^;]+)", "i"));
+  return found ? found[1].replace(/!important/i, "").trim() : "";
+}
+
+// The first real colour in a declared value. A shorthand may carry more
+// than a colour ("1px solid #ccc", "#fff url(...)"), and a word that is not
+// a colour is left out.
+function firstColour(value) {
+  const raw = String(value || "").trim();
+  if (!raw || /^(transparent|none|inherit|initial|unset|currentcolor)$/i.test(raw)) return "";
+  if (colourSample(raw)) return raw;
+  const token = raw.match(/#(?:[0-9a-f]{3,8})\b|rgba?\([^)]+\)|hsla?\([^)]+\)/i);
+  if (token && colourSample(token[0])) return token[0];
+  const words = raw.match(/\b[a-z]{3,20}\b/ig) || [];
+  for (const name of words) {
+    if (/^(solid|dashed|dotted|double|inset|outset|none|hidden|url|repeat|scroll|fixed|local|center|top|bottom|left|right|auto|cover|contain)$/i.test(name)) continue;
+    if (colourSample(name)) return name;
+  }
+  return "";
+}
+
 function turnMailOver(root) {
   turnMailBack(root);
-  // Read every colour first: a parent's new colour would otherwise be
-  // inherited, read, and turned over a second time.
   const plan = [];
-  [root, ...root.querySelectorAll("*")].forEach(node => {
-    if (TURN_SKIP.has(node.tagName) || inMountedSignature(node)) return;
-    const style = getComputedStyle(node);
-    TURN_PROPS.forEach(prop => {
-      if (prop.startsWith("border-") && !(parseFloat(style.getPropertyValue(prop.replace("-color", "-width"))) > 0)) return;
-      const sample = rgbOf(style.getPropertyValue(prop));
-      if (!sample || (prop !== "color" && sample.a === 0)) return;
-      plan.push([node, prop, turnedOver(sample)]);
+  const paint = (node, prop, raw) => {
+    const sample = colourSample(raw);
+    if (!sample || (prop !== "color" && sample.a === 0)) return;
+    plan.push([node, prop, turnedOver(sample)]);
+  };
+  const visit = node => {
+    if (!node || !node.tagName || TURN_SKIP.has(node.tagName) || inMountedSignature(node)) return;
+    const text = node.getAttribute("style") || "";
+    const specified = prop => (node.style && node.style.getPropertyValue(prop).trim()) || styleDecl(text, prop);
+    const ink = specified("color") || (node.tagName === "FONT" ? (node.getAttribute("color") || "") : "");
+    const inkColour = firstColour(ink);
+    if (inkColour) paint(node, "color", inkColour);
+    const fill = specified("background-color") || styleDecl(text, "background") || node.getAttribute("bgcolor") || "";
+    const fillColour = firstColour(fill);
+    if (fillColour) paint(node, "background-color", fillColour);
+    TURN_EDGES.forEach(side => {
+      const edge = firstColour(specified("border-" + side + "-color") || styleDecl(text, "border-" + side) || styleDecl(text, "border-color") || styleDecl(text, "border"));
+      if (edge) paint(node, "border-" + side + "-color", edge);
     });
-  });
+  };
+  visit(root);
+  root.querySelectorAll("[style], [bgcolor], font[color]").forEach(node => { if (node !== root) visit(node); });
+  // #242424 is the letter's own text colour. One write, and the rest inherits.
+  if (!firstColour((root.style && root.style.getPropertyValue("color")) || styleDecl(root.getAttribute("style") || "", "color"))) {
+    plan.push([root, "color", turnedOver({ r: 36, g: 36, b: 36, a: 1 })]);
+  }
   root._turned = plan.map(([node, prop]) => [node, prop, node.style.getPropertyValue(prop), node.style.getPropertyPriority(prop)]);
   plan.forEach(([node, prop, value]) => node.style.setProperty(prop, value, "important"));
 }

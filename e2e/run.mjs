@@ -6177,7 +6177,7 @@ test("dark mode turns a designed mail over colour by colour, with no filter on t
   // A tall designed mail: a filter on a letter this size vanished in
   // WebKitGTK's GPU compositing (2026-10-26, PetSmart).
   const rows = Array.from({ length: 60 }, (_, i) => `<tr><td style="padding:12px">Line ${i}</td></tr>`).join("");
-  const body = `<html><head><style>.hero { background-color: #dc2b34; color: #ffffff; }</style></head><body><table width="600" style="background:#ffffff"><tr><td class="hero" title="hero">Hi Jon</td></tr>${rows}</table><img title="pic" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"></body></html>`;
+  const body = `<html><head><style>.hero { background-color: #dc2b34; color: #ffffff; }</style></head><body><table width="600" style="background:#ffffff"><tr><td class="hero" title="hero">Hi Jon</td></tr><tr><td bgcolor="#003366" title="navy" style="color:#ffffff">Navy</td></tr>${rows}</table><img title="pic" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"></body></html>`;
   window.__inbox.push({ id: "designed", thread: "conv-designed", subject: "Autoship", fromName: "PetSmart", fromEmail: "p@petsmart.example", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "Autoship", bodyHtml: body, unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [], categories: [] });
 } }, async ({ p }) => {
   await p.evaluate(() => setTheme("dark")); await wait(200);
@@ -6194,6 +6194,28 @@ test("dark mode turns a designed mail over colour by colour, with no filter on t
   same(dark.picFilter, "none", "pictures are not filtered either");
   same(dark.bg, "rgb(255, 135, 144)", "the red block is turned over as the old filter did");
   same(dark.ink, "rgb(0, 0, 0)", "and its white text with it");
+  const declared = await p.evaluate(() => {
+    const fit = document.querySelector("#reading .letter-fit");
+    let n = 0;
+    const real = window.getComputedStyle;
+    window.getComputedStyle = function () { n += 1; return real.apply(this, arguments); };
+    try { turnMailBack(fit); turnMailOver(fit); }
+    finally { window.getComputedStyle = real; }
+    const plain = [...fit.querySelectorAll("td")].find(td => (td.textContent || "").startsWith("Line "));
+    const navy = fit.querySelector("[title=navy]");
+    return {
+      n,
+      plainInline: plain.style.getPropertyValue("color"),
+      plainInk: real.call(window, plain).color,
+      fitInk: real.call(window, fit).color,
+      navyBg: real.call(window, navy).backgroundColor,
+      navyInk: real.call(window, navy).color
+    };
+  });
+  same(declared.n, 0, "turning the letter over reads no computed style");
+  same(declared.plainInline, "", "a line that declares no colour is not painted on its own");
+  same(declared.plainInk, declared.fitInk, "it inherits the one colour set on the letter");
+  same([declared.navyBg, declared.navyInk], ["rgb(167, 218, 255)", "rgb(0, 0, 0)"], "a bgcolor and the colour declared on it are turned over");
   await p.click("[data-light-view]"); await wait(400);
   const light = await look();
   same([light.bg, light.ink], ["rgb(220, 43, 52)", "rgb(255, 255, 255)"], "the sun shows the mail's own colours");
