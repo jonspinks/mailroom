@@ -5100,6 +5100,61 @@ test("templates: save one from a message, insert it, edit and delete it in Setti
   same(await p.evaluate(() => loadTemplates()), [], "deleted");
 });
 
+test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
+  await p.click("#compose"); await wait(300);
+  const text = () => p.$eval("#compose-body .body-write", w => w.textContent.replace(/\u00a0/g, " ").trim());
+  const html = () => p.$eval("#compose-body .body-write", w => w.innerHTML);
+  const button = '#compose-form [data-cmd="parts"]';
+  const undo = async () => { await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(80); };
+  await p.click("#compose-body"); await p.keyboard.type("12 Mill Lane");
+  await p.click(button); await wait(80);
+  expect(/No Quick Parts yet/.test(await p.$eval("#part-menu", m => m.textContent)), "it says when there are none");
+  same(await p.$("#part-menu [data-part-save]"), null, "nothing selected, nothing to save");
+  await p.keyboard.press("Escape"); await wait(60);
+  same(await p.evaluate(() => !!document.getElementById("compose-form")), true, "Escape closes the picker, not the message");
+  // Bold, select it all, save it.
+  await p.evaluate(() => { const w = document.querySelector("#compose-body .body-write"), tw = document.createTreeWalker(w, NodeFilter.SHOW_TEXT); let n; while ((n = tw.nextNode())) if (n.data.includes("Mill")) { const r = document.createRange(); r.selectNodeContents(n); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } document.execCommand("styleWithCSS", false, false); document.execCommand("bold"); });
+  await p.click(button); await wait(80);
+  p.once("dialog", d => d.accept("Site address"));
+  await p.click("#part-menu [data-part-save]"); await wait(200);
+  const saved = await p.evaluate(() => loadParts());
+  same(saved.map(t => [t.name, /<b>12 Mill Lane<\/b>/.test(t.html)]), [["Site address", true]], "saved by name, with its bold");
+  // F3 after the name, after the start of it, and after something else.
+  await p.keyboard.press("End"); await p.keyboard.type(". See you at site address"); await p.keyboard.press("F3"); await wait(100);
+  same(await text(), "12 Mill Lane. See you at 12 Mill Lane", "the name is swapped for the text");
+  await p.keyboard.type(" at noon"); await wait(40);
+  same(await text(), "12 Mill Lane. See you at 12 Mill Lane at noon", "and typing carries on after it");
+  await undo();
+  for (let i = 0; i < 6 && !/site address$/.test(await text()); i++) await undo();
+  same(await text(), "12 Mill Lane. See you at site address", "Ctrl+Z brings the name back");
+  await p.keyboard.press("End"); await p.keyboard.type(" or sit"); await p.keyboard.press("F3"); await wait(100);
+  same(await text(), "12 Mill Lane. See you at site address or 12 Mill Lane", "the start of the only match is enough");
+  await p.keyboard.type(" website"); await p.keyboard.press("F3"); await wait(100);
+  same(await text(), "12 Mill Lane. See you at site address or 12 Mill Lane website", "not inside another word");
+  // From the bar, by a word in its text.
+  await p.evaluate(() => { upsertPart({ name: "Hours", html: "<p>Open 9 to 5.</p>" }); }); await p.keyboard.type(" ");
+  await p.click(button); await wait(80); await p.keyboard.type("open"); await wait(40);
+  same(await p.$$eval("#part-menu [data-part] strong", l => l.map(x => x.textContent)), ["Hours"], "found by what it says");
+  await p.keyboard.press("Enter"); await wait(100);
+  expect((await text()).includes("Open 9 to 5."), "Enter puts it in", await text());
+  // Nothing that runs, and no pictures.
+  same(await p.evaluate(() => { upsertPart({ name: "x", html: '<p onclick="a()">Hi<img src="https://e.example/t.gif"><script>1</scr' + 'ipt></p>' }); return partNamed("X").html; }), "<p>Hi</p>", "cleaned when saved");
+  // Settings: rename onto another asks, then delete.
+  await p.evaluate(() => { settingsPage = "templates"; setView("settings"); }); await wait(300);
+  same(await p.$$eval("#parts-setting .template-item strong", l => l.map(x => x.textContent)), ["Hours", "Site address", "x"], "listed by name");
+  await p.click("#parts-setting [data-edit-part]"); await wait(200);
+  same(await p.$("#template-form [name=subject]"), null, "a part has no subject");
+  await p.$eval("[name=name]", e => { e.value = "X"; });
+  p.once("dialog", d => d.accept());
+  await p.click('#template-form button[type="submit"]'); await wait(200);
+  same((await p.evaluate(() => loadParts())).map(t => t.name), ["Site address", "X"], "it takes the other's place");
+  p.once("dialog", d => d.accept());
+  await p.click("#parts-setting [data-drop-part]"); await wait(200);
+  same((await p.evaluate(() => loadParts())).map(t => t.name), ["X"], "deleted");
+  await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
+});
+
 test("software: What's new lists this copy's latest changes, each linked to its PR", { fake: true }, async ({ p, calls, clear }) => {
   await p.evaluate(() => showSettings("software")); await wait(600);
   expect(!(await p.$eval("#software-news", e => e.hidden)), "the section shows");

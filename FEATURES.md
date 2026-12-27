@@ -63,6 +63,7 @@ compares them with this list, and opens an issue for anything new.
 | Check a file before sending | ✅ click an attached file's name: PDFs and pictures open in the viewer, anything else in its app |
 | Signatures | ✅ per account; pasted Outlook signatures keep their look |
 | Templates (My Templates) | ✅ |
+| Quick Parts | ✅ pieces of text put in at the caret: Quick Parts on the ribbon, or type the name and press F3; save them from selected text; edited beside Templates in Settings; no pictures |
 | Editor (spelling) | ✅ Hunspell dictionaries, checked before send |
 | Importance, read receipt | ✅ |
 | Recipient suggestions | ✅ people you mail, plus the directory (**M**) |
