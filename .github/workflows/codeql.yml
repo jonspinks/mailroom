@@ -1,6 +1,6 @@
 name: CodeQL
 
-# GitHub's code scanning for the front end and the workflows: on every
+# GitHub's code scanning for the front end, Rust and the workflows: on every
 # merge to main (so Security > Code scanning shows main as it is, and fixed
 # alerts close), on every pull request, and weekly for new queries.
 on:
@@ -19,12 +19,18 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        language: [javascript-typescript, actions]
+        language: [javascript-typescript, actions, rust]
     steps:
       - uses: actions/checkout@v7
+      - name: System libraries
+        if: matrix.language == 'rust'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}

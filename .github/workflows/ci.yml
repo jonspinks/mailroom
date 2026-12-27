@@ -6,23 +6,12 @@ name: CI
 #
 # A change that only touches words or pictures no test reads (README and
 # other Markdown, the landing page, the screenshots and the script that
-# takes them) skips the build and tests. One code file in the change runs
-# everything. If these jobs ever become required checks, a skipped run
-# leaves them waiting: add a stub job of the same name first.
+# takes them) still reports rust, scripts and browser, so those checks can
+# be required. The heavy steps are skipped. One code file runs everything.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "screenshots/**"
-      - "e2e/screenshots.mjs"
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "screenshots/**"
-      - "e2e/screenshots.mjs"
   workflow_dispatch:
 
 # Read the code, nothing more: the jobs only build and test.
@@ -34,23 +23,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.gate.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Code or words
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$base" HEAD > /tmp/changed
+          if grep -v -E '(\.md$|^docs/|^screenshots/|^e2e/screenshots\.mjs$)' /tmp/changed | grep -q .; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: No code in this change
+        if: needs.changes.outputs.code != 'true'
+        run: echo "Words and pictures only."
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       # The runner's own Ubuntu mirror can crawl: on 2026-11-18 four runs in a
       # row spent 15+ minutes here, seconds per small package, and never got
       # through WebKit. Use kernel.org's mirror, then Ubuntu's own; keep the
-      # packages between runs, even from a run that timed out; and fail after
-      # 15 minutes instead of waiting out GitHub's six hours.
+      # packages between runs; and fail after 15 minutes instead of waiting
+      # out GitHub's six hours. The key is static. Bump it when the package
+      # list changes. A hit is not saved again.
       - name: Restore system packages
+        if: needs.changes.outputs.code == 'true'
+        id: apt-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/apt-debs
-          key: apt-ubuntu-24.04-webkit41-v1-${{ github.run_id }}
-          restore-keys: apt-ubuntu-24.04-webkit41-v1-
+          key: apt-ubuntu-24.04-webkit41-v2
       - name: System libraries
+        if: needs.changes.outputs.code == 'true'
         timeout-minutes: 15
         run: |
           printf 'http://mirrors.edge.kernel.org/ubuntu/\tpriority:1\nhttp://archive.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
@@ -58,41 +87,69 @@ jobs:
           sudo cp ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
-      - name: Save system packages
-        if: always()
+      - name: Copy downloaded packages
+        if: needs.changes.outputs.code == 'true' && steps.apt-cache.outputs.cache-hit != 'true'
         run: cp /var/cache/apt/archives/*.deb ~/apt-debs/ 2>/dev/null || true
-      # A cache can't be overwritten, so each run saves its own and the next
-      # restores the newest.
       - uses: actions/cache/save@v6
-        if: always()
+        if: needs.changes.outputs.code == 'true' && steps.apt-cache.outputs.cache-hit != 'true'
         with:
           path: ~/apt-debs
-          key: apt-ubuntu-24.04-webkit41-v1-${{ github.run_id }}
+          key: apt-ubuntu-24.04-webkit41-v2
       # Third-party actions are pinned to a commit (Dependabot updates them).
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: needs.changes.outputs.code == 'true'
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.changes.outputs.code == 'true'
         with:
           workspaces: src-tauri
       - name: Tests
+        if: needs.changes.outputs.code == 'true'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Clippy
+        if: needs.changes.outputs.code == 'true'
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
 
   scripts:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: No code in this change
+        if: needs.changes.outputs.code != 'true'
+        run: echo "Words and pictures only."
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       - name: Tools
+        if: needs.changes.outputs.code == 'true'
         run: command -v ssh-keygen >/dev/null && command -v flock >/dev/null
       - name: Signed releases
+        if: needs.changes.outputs.code == 'true'
         run: scripts/test-mailroom-release scripts/mailroom-release
       - name: Updating
+        if: needs.changes.outputs.code == 'true'
         run: scripts/test-mailroom-update
+      - uses: actions/setup-node@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install
+        if: needs.changes.outputs.code == 'true'
+        working-directory: e2e
+        run: npm ci
       - name: One version everywhere
+        if: needs.changes.outputs.code == 'true'
         run: scripts/check-version
+      - name: JavaScript names
+        if: needs.changes.outputs.code == 'true'
+        run: npx --prefix e2e tsc -p e2e/tsconfig.check.json | grep -E 'error TS(2304|2552|2554|2451)' && exit 1 || true
 
   browser:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -100,21 +157,28 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - name: No code in this change
+        if: needs.changes.outputs.code != 'true'
+        run: echo "Words and pictures only."
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       - uses: actions/setup-node@v7
+        if: needs.changes.outputs.code == 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: e2e/package-lock.json
       - name: Install
+        if: needs.changes.outputs.code == 'true'
         working-directory: e2e
         run: npm ci
       - name: Browser tests
+        if: needs.changes.outputs.code == 'true'
         working-directory: e2e
         env:
           CHROME: /usr/bin/google-chrome
           SHARD: ${{ matrix.shard }}/8
         run: node run.mjs
       - name: Vendored pdf.js
-        if: matrix.shard == 1
+        if: needs.changes.outputs.code == 'true' && matrix.shard == 1
         run: scripts/vendor-pdfjs --check

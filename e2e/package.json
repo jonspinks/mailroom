@@ -9,6 +9,7 @@
     "acorn": "8.19.2",
     "dompurify": "3.5.2",
     "pdfjs-dist": "6.4.299",
-    "puppeteer-core": "26.3.0"
+    "puppeteer-core": "26.3.0",
+    "typescript": "7.1.2"
   }
 }
