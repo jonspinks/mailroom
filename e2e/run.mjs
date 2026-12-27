@@ -4180,6 +4180,7 @@ test("a reply you send joins its conversation; the reply has its own Attach", { 
 test("fresh install: the client ID comes first, then sign-in says it is loading", { fake: true, setup: () => { window.__fresh = true; window.__slowSync = 1500; } }, async ({ p, calls }) => {
   await wait(400);
   expect(await p.$("#add-account-popup #first-client-id"), "asked for the client ID in Add account");
+  await p.type('#add-account-popup [name="yourName"]', "Ada Lovelace");
   await p.type('#add-account-popup [name="email"]', "jon@example.com");
   await p.click('#add-account-popup [type="submit"]'); await wait(200);
   expect((await p.$eval("#account-error", e => e.textContent)).includes("client ID"), "can't skip it");
@@ -5845,6 +5846,7 @@ test("Google: Add account asks for the Google client, then signs in with Google"
   expect(await p.$("#add-account-popup #first-client-id"), "the Microsoft client ID comes first by default");
   await p.click('#add-account-popup .provider-seg [data-provider="google"]'); await wait(300);
   expect(await p.$('#add-account-popup #client-id-step[data-provider="google"] #first-client-secret'), "Google asks for its client ID and secret");
+  await p.type('#add-account-popup [name="yourName"]', "Ada Lovelace");
   await p.type('#add-account-popup [name="email"]', "jon@example.com");
   await p.type("#first-client-id", "1234-abc.apps.googleusercontent.com");
   await p.click('#add-account-popup [type="submit"]'); await wait(300);
@@ -6812,7 +6814,11 @@ test("opening a .ics file adds its events to the calendar you pick, at the right
   same(shown.title, "Add to calendar", "the dialog opens");
   expect(shown.items[0].includes("00:00–01:00") && shown.items[0].includes("DIFC"), "Dubai 09:00 shows as 00:00 in Toronto", shown.items[0]);
   expect(shown.items[1].includes("10:00–10:45"), "15:00 UTC shows as 10:00", shown.items[1]);
-  expect(shown.items[2].includes("1 Dec") && shown.items[2].includes("3 Dec") && shown.items[2].includes("first one"), "an all-day span to its last day, and the repeat said", shown.items[2]);
+  const span = await p.evaluate(() => {
+    const day = iso => new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    return [day("2026-12-01"), day("2026-12-03")];
+  });
+  expect(shown.items[2].includes(span[0]) && shown.items[2].includes(span[1]) && shown.items[2].includes("first one"), "an all-day span to its last day, in this computer's dates, and the repeat said", shown.items[2]);
   expect(shown.items[3].includes("isn't one Mailroom knows"), "an unknown zone is said, not guessed", shown.items[3]);
   expect(shown.cals.includes("AAMkCal1"), "writable calendars to pick from", shown.cals);
   // Leave out the odd one, pick the calendar, add.
