@@ -102,6 +102,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
         .map_err(|err| err.to_string())?;
     if empty {
         conn.execute_batch(UNREAD_INDEX).map_err(|err| err.to_string())?;
+        conn.execute_batch(FLAGGED_INDEX).map_err(|err| err.to_string())?;
     }
     Ok(())
 }
@@ -111,6 +112,12 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
 /// behind the body, so it walked every body in the folder.
 const UNREAD_INDEX: &str = "create index if not exists folder_messages_unread
      on folder_messages (email, folder_id, unread) where unread != 0";
+
+/// The Flagged view lists one account's flagged mail, newest first. Without
+/// this it read every row (24 ms on 30,000). Built off the launch path, like
+/// the unread index: creating it reads the table (#295).
+const FLAGGED_INDEX: &str = "create index if not exists folder_messages_flagged
+     on folder_messages (email, received desc, id desc) where flagged != 0";
 
 /// The text search looks through: the headers `SEARCH_HAY` reads, without the
 /// account name, which is the reader's and not the message's.
@@ -241,6 +248,7 @@ fn index_search_batch(conn: &mut Connection) -> Result<bool, String> {
 /// One step of the work that is kept off the launch path. True when there is more.
 fn catch_up(conn: &mut Connection) -> Result<bool, String> {
     conn.execute_batch(UNREAD_INDEX).map_err(|err| err.to_string())?;
+    conn.execute_batch(FLAGGED_INDEX).map_err(|err| err.to_string())?;
     let searching = index_search_batch(conn)?;
     let moving = move_bodies_batch(conn)?;
     Ok(searching || moving)
@@ -1847,19 +1855,41 @@ fn load_folder_page_on(
     }
     let body = if include_body { BODY_OF } else { "''" };
     let fetch = limit.saturating_add(1);
-    let mut stmt = conn
-        .prepare_cached(&format!(
-            "select id, thread, subject, from_name, from_email, received, preview, {body}, unread, flagged, attached, files, to_json, cc_json, bcc_json, cats, extra
-             from folder_messages fm
-             where email = ?1 and folder_id = ?2
-               and (?3 = '' or received < ?3 or (received = ?3 and id < ?4))
-             order by received desc, id desc
-             limit ?5"
-        ))
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params![email, folder_id, before, before_id, fetch], message_row)
-        .map_err(|err| err.to_string())?;
+    let before = before.trim();
+    let before_id = before_id.trim();
+    // A cursor of (received, id) seeks the newest-page index. The old
+    // `received < ? or (received = ? and id < ?)` made SQLite filter (#295).
+    let (sql, paging) = if before.is_empty() {
+        (
+            format!(
+                "select id, thread, subject, from_name, from_email, received, preview, {body}, unread, flagged, attached, files, to_json, cc_json, bcc_json, cats, extra
+                 from folder_messages fm
+                 where email = ?1 and folder_id = ?2
+                 order by received desc, id desc
+                 limit ?3"
+            ),
+            false,
+        )
+    } else {
+        (
+            format!(
+                "select id, thread, subject, from_name, from_email, received, preview, {body}, unread, flagged, attached, files, to_json, cc_json, bcc_json, cats, extra
+                 from folder_messages fm
+                 where email = ?1 and folder_id = ?2
+                   and (received, id) < (?3, ?4)
+                 order by received desc, id desc
+                 limit ?5"
+            ),
+            true,
+        )
+    };
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    let rows = if paging {
+        stmt.query_map(params![email, folder_id, before, before_id, fetch], message_row)
+    } else {
+        stmt.query_map(params![email, folder_id, fetch], message_row)
+    }
+    .map_err(|err| err.to_string())?;
     let mut items = Vec::new();
     for row in rows {
         items.push(row.map_err(|err| err.to_string())?);
@@ -2165,6 +2195,46 @@ fn calendar_day(value: &str) -> String {
 /// Headers in one account whose subject, people, preview or file names match.
 /// `box_key` empty searches every folder. `zone_offset` is JavaScript's
 /// `getTimezoneOffset` (minutes to add to local time to get UTC).
+fn flagged_page_on(conn: &Connection, email: &str, limit: i64, before: &str, before_id: &str) -> Result<CachedSearchPage, String> {
+    let fetch = limit.saturating_add(1);
+    let before = before.trim();
+    let before_id = before_id.trim();
+    let head = "select fm.id, fm.thread, fm.subject, fm.from_name, fm.from_email, fm.received, fm.preview, '', fm.unread, fm.flagged, fm.attached, fm.files, fm.to_json, fm.cc_json, fm.bcc_json, fm.cats, fm.extra, f.box_key
+         from folder_messages fm
+         join folders f on f.email = fm.email and f.id = fm.folder_id
+         where fm.email = ?1 and fm.flagged != 0";
+    let (sql, paging) = if before.is_empty() {
+        (format!("{head} order by fm.received desc, fm.id desc limit ?2"), false)
+    } else {
+        (format!("{head} and (fm.received, fm.id) < (?2, ?3) order by fm.received desc, fm.id desc limit ?4"), true)
+    };
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    let map = |row: &rusqlite::Row| {
+        let message = message_row(row)?;
+        let box_key: String = row.get(17)?;
+        Ok((message, box_key))
+    };
+    let rows = if paging {
+        stmt.query_map(params![email, before, before_id, fetch], map)
+    } else {
+        stmt.query_map(params![email, fetch], map)
+    }
+    .map_err(|err| err.to_string())?;
+    let mut messages = Vec::new();
+    let mut boxes = Vec::new();
+    for row in rows {
+        let (message, box_key) = row.map_err(|err| err.to_string())?;
+        messages.push(message);
+        boxes.push(box_key);
+    }
+    let more = messages.len() > limit as usize;
+    if more {
+        messages.truncate(limit as usize);
+        boxes.truncate(limit as usize);
+    }
+    Ok(CachedSearchPage { messages, boxes, more })
+}
+
 pub fn search_cached(
     email: &str,
     box_key: &str,
@@ -2230,6 +2300,21 @@ fn search_cached_on(
         return Ok(CachedSearchPage { messages: Vec::new(), boxes: Vec::new(), more: false });
     }
     let limit = if limit <= 0 { 100 } else { limit.min(200) };
+    // The Flagged view is this shape: one account, no words, no other filter.
+    // A query that says `flagged != 0` outright can use the partial index.
+    // `(:flagged = 0 or flagged != 0)` cannot (#295).
+    if flagged_only
+        && box_key.is_empty()
+        && calendar_day(from_day).is_empty()
+        && calendar_day(to_day).is_empty()
+        && !matches!(files.trim(), "yes" | "no")
+        && !unread_only
+        && !read_only
+        && !invite_only
+        && words.iter().chain(phrases.iter()).all(|word| word.trim().is_empty())
+    {
+        return flagged_page_on(conn, &email, limit, before, before_id);
+    }
     let fetch = limit + 1;
     let word_terms = search_terms(words, 8);
     let phrase_terms = search_terms(phrases, 4);
@@ -2900,6 +2985,41 @@ mod tests {
             )
             .unwrap();
         assert!(index.to_lowercase().contains("received"));
+    }
+
+    #[test]
+    fn the_flagged_view_reads_the_flagged_index() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        let index: String = conn
+            .query_row("select sql from sqlite_master where name = 'folder_messages_flagged'", [], |row| row.get(0))
+            .unwrap();
+        assert!(index.to_lowercase().contains("where flagged"));
+        conn.execute_batch("drop index folder_messages_flagged").unwrap();
+        catch_up(&mut conn).unwrap();
+        let again: i64 = conn
+            .query_row("select count(*) from sqlite_master where name = 'folder_messages_flagged'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(again, 1);
+
+        replace_folders_on(&mut conn, "jon@example.com", &[folder("in", "root", "inbox")]).unwrap();
+        let mut plain = message("plain");
+        plain.received = "2026-10-03T00:00:00Z".into();
+        let mut older = message("older");
+        older.received = "2026-10-01T00:00:00Z".into();
+        older.flagged = true;
+        let mut newer = message("newer");
+        newer.received = "2026-10-02T00:00:00Z".into();
+        newer.flagged = true;
+        replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[plain, older, newer]).unwrap();
+
+        let page = search_cached_on(&conn, "Jon@Example.com", "", &[], &[], "", "", "", 0, "", false, false, true, false, 1, "", "").unwrap();
+        assert_eq!(page.messages.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["newer"]);
+        assert_eq!(page.boxes, vec!["inbox".to_string()]);
+        assert!(page.more);
+        let next = search_cached_on(&conn, "jon@example.com", "", &[], &[], "", "", "", 0, "", false, false, true, false, 10, &page.messages[0].received, &page.messages[0].id).unwrap();
+        assert_eq!(next.messages.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["older"]);
+        assert!(!next.more);
     }
 
     #[test]

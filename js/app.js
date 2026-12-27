@@ -8249,7 +8249,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.2";
+const APP_VERSION = "2.9.3";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
