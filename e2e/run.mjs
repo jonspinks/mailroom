@@ -2727,7 +2727,7 @@ test("Send later on Gmail: Mailroom holds it in Outbox until the time (#69)", { 
   // Open it: the hold bar says when, and offers Cancel send.
   await p.evaluate(() => { const m = messages.find(x => x.subject === "Gmail later"); box = "outbox"; selected = m.id; render(); }); await wait(300);
   const bar = await p.$eval("#send-hold", e => e.textContent);
-  expect(/Scheduled for .*Mailroom sends it then/.test(bar) && bar.includes("Cancel send"), "the bar says when, and how to stop it", bar);
+  expect(/Scheduled for /.test(bar) && bar.includes("as long as it is running") && bar.includes("when you next open it") && bar.includes("Cancel send"), "the bar says when, that a quit waits until the next start, and how to stop it", bar);
   // When the time comes it goes, as a plain send.
   await p.evaluate(() => { const m = messages.find(x => x.subject === "Gmail later"); m.sendAt = Date.now() - 1000; tickPendingSends(); }); await wait(400);
   const sent = (await calls("send_mail"))[0];

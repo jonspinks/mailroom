@@ -49,7 +49,7 @@ compares them with this list, and opens an issue for anything new.
 | Outlook | Mailroom |
 |---|---|
 | Undo send | ✅ adjustable delay |
-| Schedule send | ✅ Tomorrow morning, Monday morning, or a time; waits in Outbox, where it can be cancelled (Gmail: Mailroom holds it and has to be open at that time) |
+| Schedule send | ✅ Tomorrow morning, Monday morning, or a time; waits in Outbox, where it can be cancelled (Gmail: Mailroom holds it and sends it while the app is running, including in the tray; if Mailroom was quit, it sends on the next start) |
 | Drafts on the server | ✅ saved while typing |
 | Pop-out compose | ✅ keeps the original and its files |
 | Reply with meeting | ✅ day, time and place read from the thread |
