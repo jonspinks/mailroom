@@ -2,6 +2,7 @@ mod ai;
 mod attach;
 mod auth;
 mod calendar;
+mod compose;
 mod deskstore;
 mod eml;
 mod errors;
