@@ -2,7 +2,7 @@ mod ai;
 mod attach;
 mod auth;
 mod calendar;
-mod compose;
+mod deskstore;
 mod eml;
 mod errors;
 mod folders;
@@ -2009,6 +2009,23 @@ async fn delete_folder(email: String, folder_id: String) -> Result<(), String> {
     .await
 }
 
+/// The Outbox, and the note handed from one window to another. The page
+/// names which note, never a path (#285).
+#[tauri::command]
+fn put_store(key: String, value: String) -> Result<(), String> {
+    deskstore::put(key.trim(), &value)
+}
+
+#[tauri::command]
+fn read_store(key: String) -> Result<String, String> {
+    deskstore::read(key.trim())
+}
+
+#[tauri::command]
+fn take_store(key: String) -> Result<String, String> {
+    deskstore::take(key.trim())
+}
+
 /// Keep a picked file until its message is sent. The page gets an id back.
 /// The body is the file itself, not a base64 string (#301).
 #[tauri::command]
@@ -3134,6 +3151,9 @@ pub fn run() {
             mail_tips,
             notify_mail,
             stage_file,
+            put_store,
+            read_store,
+            take_store,
             open_staged_file,
             save_event,
             remove_event,

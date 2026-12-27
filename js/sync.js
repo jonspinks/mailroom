@@ -1157,8 +1157,8 @@ async function bootLiveMail() {
     applySavedSignIns(status);
     adoptSavedDefaults();
     settleProfileSelection();
-    restoreOutbox();
-    refreshOpenComposeFrom();
+    await restoreOutbox();
+    await refreshOpenComposeFrom();
     authProblem = "";
     refreshAuthBanner();
     // A reading window has the message it was handed and loads only its body.

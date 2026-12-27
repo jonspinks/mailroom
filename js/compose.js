@@ -1728,14 +1728,16 @@ function popQuery(snapshot) {
   return parts.join("&");
 }
 
-function writeMailEvent(payload) {
-  try {
-    localStorage.setItem("outlook-mock-mail-event", JSON.stringify(payload));
-    return true;
-  } catch (e) {
+async function writeMailEvent(payload) {
+  const ok = await storePut("mail-event", payload);
+  if (!ok) {
     toast("Could not hand this message to the main window. It is still open here.");
     return false;
   }
+  // A few bytes, so the other window notices. The message itself is not in
+  // the page's storage.
+  try { localStorage.setItem("mailroom-ping", String(Date.now())); } catch (e) {}
+  return true;
 }
 
 function closeComposeWindow() {
@@ -1751,12 +1753,17 @@ function closeComposeWindow() {
 // compose that leaves the main window goes through here, so they all look
 // and behave the same.
 async function openPopWindow(snapshot, replyDraftState) {
-  try {
-    localStorage.setItem("outlook-mock-compose", JSON.stringify(snapshot));
-    if (replyDraftState) localStorage.setItem("outlook-mock-reply", JSON.stringify(replyDraftState));
-  } catch (e) {
+  if (!(await storePut("compose", snapshot))) {
     toast("Could not pop out");
     return false;
+  }
+  if (replyDraftState) {
+    if (!(await storePut("reply", replyDraftState))) {
+      toast("Could not pop out");
+      return false;
+    }
+  } else {
+    await storeTake("reply");
   }
   const query = popQuery(snapshot);
   if (inDesktop()) {
@@ -3485,17 +3492,17 @@ function bindCompose(root, ctx) {
       files: stagedFilesFor(form, ctx.draft ? ctx.draft.staged : form._staged)
     };
   }
-  const discardNow = () => {
+  const discardNow = async () => {
     if (ctx.mode === "pop") {
       const draftId = ctx.draft && ctx.draft.draftId;
-      if (!writeMailEvent({ type: "discard", draftId })) return;
+      if (!(await writeMailEvent({ type: "discard", draftId }))) return;
       if (ctx.draft) {
         clearTimeout(ctx.draft._saveTimer);
         ctx.draft._closed = true;
         ctx.draft._sentWith = "";
       }
       discardServerDraft(ctx.draft);
-      localStorage.removeItem("outlook-mock-reply");
+      await storeTake("reply");
       closeComposeWindow();
       return;
     }
@@ -3794,9 +3801,9 @@ function bindCompose(root, ctx) {
       ctx.draft._sentWith = fields.serverDraftId || "";
     };
     if (ctx.mode === "pop") {
-      if (!writeMailEvent({ type: "queued", delay: sendDelay, ...fields })) return;
+      if (!(await writeMailEvent({ type: "queued", delay: sendDelay, ...fields }))) return;
       closeDraft();
-      localStorage.removeItem("outlook-mock-reply");
+      await storeTake("reply");
       closeComposeWindow();
       return;
     }
@@ -3847,15 +3854,11 @@ function openCompose(msg) {
   }
 }
 
-function readStoredCompose(key) {
-  try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { return null; }
-}
-
-function openPopCompose() {
+async function openPopCompose() {
   const kind = params.get("compose") === "reply" ? "reply" : "new";
   const msgId = params.get("msg") || "";
-  const saved = readStoredCompose("outlook-mock-compose");
-  const legacy = readStoredCompose("outlook-mock-reply");
+  const saved = await storeRead("compose").then(text => { try { return JSON.parse(text || "null"); } catch (e) { return null; } });
+  const legacy = await storeRead("reply").then(text => { try { return JSON.parse(text || "null"); } catch (e) { return null; } });
   let draft = null;
   if (saved && saved.kind === kind && (!msgId || !saved.msgId || saved.msgId === msgId)) draft = saved;
   else if (kind === "reply" && legacy && (!msgId || legacy.msgId === msgId)) draft = Object.assign({ kind: "reply" }, legacy);
@@ -3909,11 +3912,11 @@ function openPopCompose() {
   }
 }
 
-function refreshOpenComposeFrom() {
+async function refreshOpenComposeFrom() {
   if (!popCompose || !Object.keys(accounts).length) return;
   const select = document.getElementById("compose-from");
   if (!select) return;
-  const saved = readStoredCompose("outlook-mock-compose");
+  const saved = await storeRead("compose").then(text => { try { return JSON.parse(text || "null"); } catch (e) { return null; } });
   const wanted = composeFromKey(saved && saved.from);
   select.innerHTML = fromOptions(wanted);
   if (!wanted) return;

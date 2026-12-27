@@ -243,6 +243,19 @@
     flag_note: (a) => (window.__flagNotes || {})[a.messageId] || "",
     flag_notes: () => Object.entries(window.__flagNotes || {}).map(([id, note]) => ({ id, note })),
     set_flag: (a) => (window.__flagFail ? Promise.reject(window.__flagFail) : null),
+    put_store: (a) => {
+      const key = "mailroom-store:" + a.key;
+      if (a.value) localStorage.setItem(key, a.value);
+      else localStorage.removeItem(key);
+      return true;
+    },
+    read_store: (a) => localStorage.getItem("mailroom-store:" + a.key) || "",
+    take_store: (a) => {
+      const key = "mailroom-store:" + a.key;
+      const value = localStorage.getItem(key) || "";
+      localStorage.removeItem(key);
+      return value;
+    },
     stage_file: (a) => {
       window.__staged = (window.__staged || 0) + 1;
       const size = a && a.byteLength != null ? a.byteLength : Math.floor(String(a && a.data || "").length * 3 / 4);
