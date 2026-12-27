@@ -1632,7 +1632,11 @@ test("reply with invite opens the new event form", { fake: false }, async ({ p, 
     weekday: isoFromDay(dayFromText("Thursday")),
     next: isoFromDay(dayFromText("next Thursday")),
     old: isoFromDay(dayFromText("2 January")),
-    wednesday: isoFromDay(dayFromText("Wednesday morning"))
+    wednesday: isoFromDay(dayFromText("Wednesday morning")),
+    firstNamed: isoFromDay(dayFromText("Friday, or failing that Monday")),
+    pastTuesday: isoFromDay(dayFromText("Tuesday")),
+    three: timeFromText("from 2 suppliers at 3pm"),
+    bare: timeFromText("at 3")
   }));
   same(days, {
     named: "2026-10-15",
@@ -1640,8 +1644,12 @@ test("reply with invite opens the new event form", { fake: false }, async ({ p, 
     weekday: "2026-10-15",
     next: "2026-10-22",
     old: "2027-01-02",
-    wednesday: "2026-10-14"
-  }, "a written date wins, and a weekday is this week");
+    wednesday: "2026-10-21",
+    firstNamed: "2026-10-16",
+    pastTuesday: "2026-10-20",
+    three: { start: 15 * 60, end: 15 * 60 + 45 },
+    bare: null
+  }, "a written date wins, a past weekday rolls forward, and 3pm is not 03:00");
 
   const draftsBefore = await p.evaluate(() => messages.filter(m => m.draft).length);
   await p.evaluate(() => { selected = "meet"; render(); });
@@ -1725,9 +1733,9 @@ test("reply with invite opens the new event form", { fake: false }, async ({ p, 
     };
   });
   same(kiln.title, "Kiln schedule", "title from the subject");
-  same(kiln.date, "2026-10-14", "Wednesday of this week");
+  same(kiln.date, "2026-10-21", "Wednesday, rolled to the next one");
   same([kiln.start, kiln.end], ["09:00", "09:45"], "morning, at the default meeting length");
-  same(kiln.where, "Side gate", "the place named in the thread");
+  same(kiln.where, "", "a sample place is not filled in");
   same(kiln.calendar, "cal-timberworks", "the message's calendar");
   same(kiln.compose, false, "still not a mail reply");
   expect(kiln.people.filter(t => t.includes("Owen Price")).length === 1 && kiln.people.some(t => t.includes("Leah Okonkwo")), "each person once", kiln.people);

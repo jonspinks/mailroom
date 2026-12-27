@@ -4744,17 +4744,19 @@ function explicitDayFromText(text) {
 
 function weekdayFromText(text) {
   const lower = String(text || "").toLowerCase();
-  const next = lower.match(/\bnext\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
-  let name = next ? next[1] : "";
-  const extra = next ? 7 : 0;
-  if (!name) {
-    for (let i = 0; i < DAY_NAMES.length; i++) {
-      if (lower.includes(DAY_NAMES[i])) { name = DAY_NAMES[i]; break; }
-    }
-  }
-  if (!name) return null;
+  // The first weekday written, not the first day of the week that happens
+  // to occur in the text. "Friday, or failing that Monday" is Friday.
+  const found = lower.match(/\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+  if (!found) return null;
+  const extra = found[1] ? 7 : 0;
   const week = startOfWeek(todayDate());
-  const date = new Date(week.getFullYear(), week.getMonth(), week.getDate() + DAY_NAMES.indexOf(name) + extra);
+  const date = new Date(week.getFullYear(), week.getMonth(), week.getDate() + DAY_NAMES.indexOf(found[2]) + extra);
+  // A bare weekday that has already gone is the next one, not a day in the past.
+  if (!extra) {
+    const today = todayDate();
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (date < start) date.setDate(date.getDate() + 7);
+  }
   return dayFromDate(date);
 }
 
@@ -4776,9 +4778,15 @@ function timeFromText(text) {
     const start = Number(clock[1]) * 60 + Number(clock[2]);
     return { start, end: start + meetingLength() };
   }
-  const loose = String(text || "").match(/\b(?:at|from)\s+(\d{1,2})(?::(\d{2}))?\b/i);
+  const loose = String(text || "").match(/\b(?:at|from)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
   if (loose) {
-    const start = Number(loose[1]) * 60 + Number(loose[2] || 0);
+    let hour = Number(loose[1]);
+    const minute = Number(loose[2] || 0);
+    const pm = loose[3].toLowerCase() === "pm";
+    if (hour === 12) hour = pm ? 12 : 0;
+    else if (pm) hour += 12;
+    if (hour > 23 || minute > 59) return null;
+    const start = hour * 60 + minute;
     return { start, end: start + meetingLength() };
   }
   if (/\bmorning\b/i.test(text)) return { start: 9 * 60, end: 9 * 60 + meetingLength() };
@@ -4786,15 +4794,17 @@ function timeFromText(text) {
   return null;
 }
 
-function whereFromText(text) {
-  const lower = String(text || "").toLowerCase();
-  if (lower.includes("side gate")) return "Side gate";
-  const studio = lower.includes("studio");
-  const teams = lower.includes("teams");
-  if (studio && teams) return "Studio · Teams";
-  if (studio) return "Studio";
-  if (teams) return "Teams";
+function whereFromText() {
+  // Places used to be guessed from the sample mailbox ("side gate", "studio",
+  // "teams"). A real message does not get a location that way.
   return "";
+}
+
+function plainAsk(text) {
+  const raw = String(text || "");
+  const cut = raw.search(/\n(?:--+ ?original message ?--+|from:|on .+wrote:)/i);
+  const head = cut < 0 ? raw : raw.slice(0, cut);
+  return head.replace(/^>.*$/gm, "");
 }
 
 function slotFree(day, start, end) {
@@ -4833,22 +4843,15 @@ function meetingFromThread(msg) {
       source: "thread"
     };
   }
+  const newest = thread[0];
+  const text = plainAsk((newest && newest.subject || "") + "\n" + (newest && newest.body || ""));
   let day = null;
   let start = null;
   let end = null;
-  let where = "";
-  thread.forEach(m => {
-    const text = m.subject + " " + m.body;
-    if (day == null) {
-      const found = dayFromText(text);
-      if (found != null && found >= 0) day = found;
-    }
-    if (start == null) {
-      const timed = timeFromText(text);
-      if (timed) { start = timed.start; end = timed.end; }
-    }
-    if (!where) where = whereFromText(text);
-  });
+  const foundDay = dayFromText(text);
+  if (foundDay != null && foundDay >= 0) day = foundDay;
+  const timed = timeFromText(text);
+  if (timed) { start = timed.start; end = timed.end; }
   const inferred = day != null || start != null;
   if (day == null || start == null) {
     const slot = freeSlot(day == null ? null : day);
@@ -4859,7 +4862,7 @@ function meetingFromThread(msg) {
   const title = cleanSubject(thread[0].subject);
   return {
     title: title ? title.charAt(0).toUpperCase() + title.slice(1) : "Meeting",
-    where,
+    where: "",
     day,
     start,
     end,
@@ -8223,7 +8226,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.8.2";
+const APP_VERSION = "2.8.3";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
