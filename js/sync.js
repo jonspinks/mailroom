@@ -1147,7 +1147,7 @@ async function bootLiveMail() {
       const email = String(item.email || "");
       if (!email || accountByEmail(email)) continue;
       const created = addAccount({
-        yourName: item.name || "Jon",
+        yourName: personName({ yourName: item.name, email }),
         name: item.name || email.split("@")[0] || "Account",
         email,
         cls: "work"

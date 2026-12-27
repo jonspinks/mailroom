@@ -1244,9 +1244,9 @@ function renderReading() {
         answerInviteMessage(msg, btn.dataset.rsvp).finally(() => { if (view === "mail") renderReading(); });
         return;
       }
-      const ev = events.find(e => e.id === "pipeline");
-      if (ev) applyEventResponse(ev, btn.dataset.rsvp);
-      else rsvp = btn.dataset.rsvp;
+      const ev = events.find(e => e.id === "pipeline" && sampleEventIds.has(e.id));
+      if (!ev) return;
+      applyEventResponse(ev, btn.dataset.rsvp);
       toast(label(btn.dataset.rsvp) + " · Pipeline review");
       render();
     };
@@ -1916,13 +1916,13 @@ function inviteClashHtml(m) {
 function inviteWhen(invite) {
   if (invite.allDay) {
     const day = new Date(String(invite.start || "").slice(0, 10) + "T12:00:00");
-    return isNaN(day) ? "" : day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", all day";
+    return isNaN(day) ? "" : day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + ", all day";
   }
   const start = new Date(invite.start);
   const end = new Date(invite.end);
   if (isNaN(start)) return "";
-  const time = d => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return start.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", " + time(start) + (isNaN(end) ? "" : "–" + time(end));
+  const time = d => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + ", " + time(start) + (isNaN(end) ? "" : "–" + time(end));
 }
 
 // ---- Unsubscribe, from the sender's List-Unsubscribe headers ----

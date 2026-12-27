@@ -19,7 +19,7 @@ function rememberAccount(id) {
     id,
     name: acct.name,
     email: acct.email,
-    yourName: acct.yourName || "Jon",
+    yourName: personName(acct),
     cls: acct.cls,
     emails: acct.emails,
     calendars: acct.calendars,
@@ -44,7 +44,7 @@ function installAccount(record) {
     name: record.name || "Account",
     email: record.email || "",
     cls,
-    yourName: record.yourName || "Jon",
+    yourName: personName(record),
     emails: record.emails || [{ id: "mail-" + record.id, address: record.email || "" }],
     calendars: record.calendars || [{ id: "cal-" + record.id, name: "Calendar", cls }],
     provider: record.provider === "google" ? "google" : "microsoft",
@@ -239,7 +239,7 @@ function renderAccountList(body) {
             <span class="dot ${acct.cls}" aria-hidden="true"></span>
             <span class="acct-copy">
               <span class="who">${esc(acct.name)}</span>
-              <span class="meta">${esc(acct.yourName || "Jon")}</span>
+              <span class="meta">${esc(personName(acct))}</span>
               <span class="meta">${esc((acct.emails && acct.emails[0] && acct.emails[0].address) || acct.email || "")}</span>
             </span>
           </button>
@@ -398,7 +398,7 @@ function addAccountFormHtml() {
         </div>
       </div>
       <label class="field">Your name
-        <input name="yourName" value="Jon" autocomplete="name">
+        <input name="yourName" value="" autocomplete="name" placeholder="Your name">
         <span class="field-hint">The name on mail you send.</span>
       </label>
       <label class="field">Email address
@@ -904,7 +904,7 @@ async function signInAccount(id) {
     let match = accountByEmail(email);
     if (!match) {
       const created = addAccount({
-        yourName: (status && status.name) || acct.yourName || "Jon",
+        yourName: String((status && status.name) || "").trim() || personName(acct),
         name: acct.name || (status && status.name) || email,
         email,
         cls: acct.cls || "work"

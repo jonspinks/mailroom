@@ -7321,6 +7321,17 @@ function packShards(items, total) {
   return { bucket, load };
 }
 
+test("a missing name is the mailbox, not Jon, and the sample mailbox is not a desktop account (#288)", { fake: true }, async ({ p }) => {
+  const got = await p.evaluate(() => ({
+    named: personName({ email: "ada@example.org", yourName: "Ada Lovelace" }),
+    missing: personName({ email: "ada@example.org", yourName: "" }),
+    blank: personName({}),
+    sampleAccount: !!accounts.timberworks,
+    sampleMail: messages.some(m => m.id === "meet")
+  }));
+  same(got, { named: "Ada Lovelace", missing: "ada", blank: "You", sampleAccount: false, sampleMail: false }, "the address stands in, and the sample mailbox is gone");
+});
+
 const { server, url } = await serve();
 const named = tests.filter(t => t.name.includes(filter));
 const shardSpec = process.env.SHARD || "";

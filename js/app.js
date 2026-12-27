@@ -3003,7 +3003,7 @@ function followUpPresets() {
 }
 
 function followUpWhen(ms) {
-  return new Date(ms).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 function watchForReply(message) {
@@ -3060,7 +3060,7 @@ async function checkFollowUps() {
       item.shown = now;
       if (accountInProfile(item.account)) {
         const names = item.to.map(email => (contacts.find(c => c.email.toLowerCase() === email) || {}).name || email);
-        const call = tauriInvoke("notify_mail", { title: "No reply yet · " + (item.subject || "(No subject)"), body: "Sent to " + names.join(", ") + " " + new Date(item.sentAt).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), messageId: "followup:" + item.id });
+        const call = tauriInvoke("notify_mail", { title: "No reply yet · " + (item.subject || "(No subject)"), body: "Sent to " + names.join(", ") + " " + new Date(item.sentAt).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }), messageId: "followup:" + item.id });
         if (call && call.catch) call.catch(() => {});
       }
     }
@@ -3205,7 +3205,7 @@ async function snoozeMessages(targets) {
   const key = (acct.liveFolders.find(f => f.id === folderId) || {}).key || folderId;
   moveToFolder(list, key);
   const move = lastMove;
-  toastMove("Snoozed until " + when.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+  toastMove("Snoozed until " + when.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
   try { await (move && move.pending); } catch (e) {}
   const snoozes = loadSnoozes();
   snoozes.push({ account: first.account, email: acct.email, ids: list.map(m => m.id), until: when.getTime() });
@@ -4092,7 +4092,7 @@ function queueOutgoing(fields, delay) {
   const text = plainFromHtml(fields.bodyHtml);
   const person = contacts.find(c => c.email === fields.to);
   const now = Date.now();
-  const fromName = (accounts[accountId] && accounts[accountId].yourName) || "Jon";
+  const fromName = personName(accounts[accountId]);
   const sentFrom = sendFromAddress(fields.from);
   // A reply belongs to the conversation it answers, from the moment it is sent.
   const answering = fields.replyTo ? messages.find(m => m.id === fields.replyTo) : null;
@@ -4411,7 +4411,7 @@ const scheduledSends = new Map(); // account id -> [{ id, subject, to, sendAt }]
 
 function scheduledWhen(iso) {
   const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "later" : at.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(at.getTime()) ? "later" : at.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 async function loadScheduled(accountId) {
@@ -6528,7 +6528,7 @@ function fileEventLocal(ev) {
 }
 
 function fileEventWhen(local) {
-  const day = iso => new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const day = iso => new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
   if (local.allDay) {
     const last = isoFromDay(dayFromIso(local.end) - 1);
     return last === local.start ? day(local.start) + ", all day" : day(local.start) + " – " + day(last) + ", all day";
@@ -8155,7 +8155,7 @@ function openEventForm(seed) {
     if (previous && previous.live) base.live = true;
     if (whole) allday.push(base);
     else events.push(Object.assign({}, base, { start: begin, end: finish }));
-    if (invite && base.id === "pipeline") rsvp = reply || null;
+    if (invite && sampleEventIds.has(base.id)) rsvp = reply || null;
     closePop();
     const shown = dateFromDay(dayNum);
     calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
@@ -8231,7 +8231,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.6";
+const APP_VERSION = "2.9.7";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
