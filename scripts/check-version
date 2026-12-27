@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# One version everywhere. tauri.conf.json is the source (mailroom-release reads it).
+#   scripts/check-version            # fail if any place disagrees
+#   scripts/check-version 2.8.5      # set every place, then check
+set -euo pipefail
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
+conf=src-tauri/tauri.conf.json
+old="$(grep -m1 -o '"version": "[0-9.]*"' "$conf" | grep -o '[0-9][0-9.]*')"
+if [ $# -eq 1 ]; then
+  new="$1"
+  [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $new" >&2; exit 64; }
+  o="${old//./\\.}"
+  sed -i "0,/\"version\": \"$o\"/s//\"version\": \"$new\"/" "$conf"
+  sed -i "0,/^version = \"$o\"/s//version = \"$new\"/" src-tauri/Cargo.toml
+  sed -i "/^name = \"mailroom\"$/{n;s/\"$o\"/\"$new\"/}" src-tauri/Cargo.lock
+  sed -i "s/^const APP_VERSION = \"$o\";/const APP_VERSION = \"$new\";/" js/app.js
+  sed -i -E "s/(id=\"(app|settings)-version\">)$o</\\1$new</g" index.html
+  sed -i -E "s/(Version |Mailroom )$o([. <])/\\1$new\\2/g" docs/index.html
+  sed -i "s/^pkgver=$o$/pkgver=$new/" packaging/aur/PKGBUILD
+  old="$new"
+elif [ $# -ne 0 ]; then
+  echo "usage: scripts/check-version [X.Y.Z]" >&2
+  exit 64
+fi
+v="${old//./\\.}"
+bad=0
+want() { # file, extended regex, how many lines must match
+  local n
+  n="$(grep -cE "$2" "$1" || true)"
+  [ "$n" = "$3" ] || { echo "$1: want $3 line(s) matching /$2/, found $n" >&2; bad=1; }
+}
+want src-tauri/tauri.conf.json "\"version\": \"$v\"" 1
+want src-tauri/Cargo.toml "^version = \"$v\"$" 1
+[ "$(grep -A1 '^name = "mailroom"$' src-tauri/Cargo.lock | tail -n1)" = "version = \"$old\"" ] || { echo "src-tauri/Cargo.lock: mailroom is not $old" >&2; bad=1; }
+want js/app.js "^const APP_VERSION = \"$v\";$" 1
+want index.html "id=\"(app|settings)-version\">$v<" 2
+want docs/index.html "(Version |Mailroom )$v[. <]" 4
+want packaging/aur/PKGBUILD "^pkgver=$v$" 1
+[ "$bad" = 0 ] && echo "version $old: every place agrees"
+exit "$bad"

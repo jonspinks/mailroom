@@ -38,6 +38,8 @@ join Teams, Zoom, Google Meet or Webex from the reminder or the event itself.
 
 ![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/2-calendar.png)
 
+**New in 2.5.** Quick Steps do several things to a message at once, and one Undo puts them back. Quick Parts, quiet hours, @mentions and Translate are in, and a Microsoft account can add a calendar.
+
 **New in 2.1.** Flags take a due date (Today, Tomorrow, This week, Next
 week or any day), a note that Outlook shows too, and Mark complete; rows say
 when each is due and turn red when it's late. Always alert me for chosen
@@ -123,7 +125,7 @@ that Mailroom doesn't.
 [![CodeQL](https://github.com/jonspinks/mailroom/actions/workflows/codeql.yml/badge.svg)](https://github.com/jonspinks/mailroom/actions/workflows/codeql.yml)
 [![Weekly Outlook check](https://github.com/jonspinks/mailroom/actions/workflows/outlook-parity.yml/badge.svg)](https://github.com/jonspinks/mailroom/actions/workflows/outlook-parity.yml)
 
-- **Every change:** about 180 Rust tests and 105 browser tests, including
+- **Every change:** the Rust tests and the browser tests, including
   hostile-mail cases (script, CSS tricks, tracking pixels) against the real
   Content Security Policy.
 - **Weekly stability:** the full suites against the latest Rust and freshly

@@ -455,12 +455,12 @@ function bindAddAccountForm(root, opts) {
         </label>
         <label class="field">Client secret
           <input name="clientSecret" id="first-client-secret" autocomplete="off" spellcheck="false" placeholder="GOCSPX-…">
-          <span class="field-hint">First, the one-time setup: Mailroom signs in through an OAuth client of the Desktop app kind that you make in Google Cloud, with the Gmail and Calendar APIs turned on. Paste its client ID and secret, or paste the whole downloaded JSON file into the first box. The About page has the steps.</span>
+          <span class="field-hint">First, the one-time setup: Mailroom signs in through an OAuth client of the Desktop app kind that you make in Google Cloud, with the Gmail and Calendar APIs turned on. Paste its client ID and secret, or paste the whole downloaded JSON file into the first box. The <a href="https://github.com/jonspinks/mailroom/blob/main/docs/index.html#install" target="_blank" rel="noopener">About page</a> has the steps.</span>
         </label>
       </div>` : `<div class="client-id-step" id="client-id-step" data-provider="microsoft">
         <label class="field">Microsoft app (client) ID
           <input name="clientId" id="first-client-id" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
-          <span class="field-hint">First, the one-time setup: Mailroom signs in through an app you register in Microsoft Entra, with no secret. Paste its Application (client) ID. The About page has the steps.</span>
+          <span class="field-hint">First, the one-time setup: Mailroom signs in through an app you register in Microsoft Entra, with no secret. Paste its Application (client) ID. The <a href="https://github.com/jonspinks/mailroom/blob/main/docs/index.html#install" target="_blank" rel="noopener">About page</a> has the steps.</span>
         </label>
       </div>`);
     }).catch(() => {});
