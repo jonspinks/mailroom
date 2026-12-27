@@ -195,7 +195,10 @@
     search_events: (a) => (window.__serverHits || []).filter(e => JSON.stringify([e.title, e.location, e.notes, e.attendees]).toLowerCase().includes(String(a.text || "").toLowerCase())),
     sync_calendar: (args) => {
       const d = new Date(); d.setDate(d.getDate() + 1);
-      const day = d.toISOString().slice(0, 10);
+      // The day here, not in UTC: in the evening those differ, and on a
+      // Saturday that put it in the next week.
+      const localDay = x => [x.getFullYear(), x.getMonth() + 1, x.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+      const day = localDay(d);
       const at = (h, m) => { const x = new Date(d); x.setHours(h, m || 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); };
       const ev = (id, extra) => Object.assign({ id, calendarId: "AAMkCal1", title: id, start: at(9), end: at(10), allDay: false, showAs: "busy", location: "", notes: "", organizerName: "", organizerEmail: "", attendees: [], response: "", isOrganizer: true, kind: "singleInstance", seriesMasterId: "" }, extra);
       const soon = new Date(Date.now() + 10 * 60000); soon.setSeconds(0, 0);
@@ -209,7 +212,7 @@
         ev("Weekly sync", { id: "occ-1", start: at(11), end: at(11, 30), kind: "occurrence", seriesMasterId: "ser-1" }),
         ev("Their meeting", { id: "inv-1", start: at(14), end: at(15), isOrganizer: false, organizerName: "Maya", organizerEmail: "maya@example.org", attendees: [{ name: "Jon", email: "jon@example.com", status: "none" }] }),
         ev("My meeting", { id: "own-1", start: at(16), end: at(17), isOrganizer: true, organizerName: "Jon", organizerEmail: "jon@example.com", attendees: [{ name: "Eve", email: "eve@example.org", status: "accepted" }] })
-      ].concat(window.__farEvent && args && args.start <= window.__farEvent.start && window.__farEvent.start < args.end ? [Object.assign(ev(window.__farEvent.title), window.__farEvent)] : []).concat(window.__span ? [ev("Night shift", { id: "span-1", start: at(22), end: (() => { const x = new Date(d); x.setDate(x.getDate() + 1); x.setHours(2, 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); })() })] : []).concat(window.__allDay ? [ev("Halloween", { id: "hol-1", allDay: true, showAs: "free", start: day + "T00:00:00", end: new Date(d.getTime() + 86400000).toISOString().slice(0, 10) + "T00:00:00" })] : []).concat(window.__sharedCal ? [ev("Maya's 1:1s", { id: "shared-1", calendarId: "AAMkShared", start: at(9), end: at(9, 30), isOrganizer: false })] : []) };
+      ].concat(window.__farEvent && args && args.start <= window.__farEvent.start && window.__farEvent.start < args.end ? [Object.assign(ev(window.__farEvent.title), window.__farEvent)] : []).concat(window.__span ? [ev("Night shift", { id: "span-1", start: at(22), end: (() => { const x = new Date(d); x.setDate(x.getDate() + 1); x.setHours(2, 0, 0, 0); return x.toISOString().replace(/\.\d+Z$/, "Z"); })() })] : []).concat(window.__allDay ? [ev("Halloween", { id: "hol-1", allDay: true, showAs: "free", start: day + "T00:00:00", end: localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) + "T00:00:00" })] : []).concat(window.__sharedCal ? [ev("Maya's 1:1s", { id: "shared-1", calendarId: "AAMkShared", start: at(9), end: at(9, 30), isOrganizer: false })] : []) };
     },
     event_series: () => ({ id: "ser-1", start: "2026-10-01T15:00:00", end: "2026-10-01T15:30:00", allDay: false, recurrence: { pattern: { type: "weekly", interval: 1, daysOfWeek: ["thursday"] }, range: { type: "noEnd", startDate: "2026-10-01" } } }),
     // With __serverKeeps, a new event and a delete are what the next

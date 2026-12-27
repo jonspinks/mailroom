@@ -451,7 +451,8 @@ test("a draft's remote pictures are parked in the editor but sent as they were (
   // Saved to the server and sent: exactly as it was.
   await clear();
   await p.evaluate(() => { const f = document.querySelector("#reading #compose-form"); f.querySelector("#compose-body").dispatchEvent(new Event("input", { bubbles: true })); });
-  await wait(2500);
+  // Saved 2.5 s after the last edit, so wait for the save, not that long.
+  await p.waitForFunction(() => window.__calls.some(([c]) => c === "save_draft"), { timeout: 10000 }).catch(() => {});
   const saved = (await calls("save_draft")).pop();
   expect(!!saved, "the draft was saved to the server");
   if (saved) expect(saved.bodyHtml.includes('src="' + tracker + '"') && !saved.bodyHtml.includes("data-mr-"), "the server draft keeps the address", saved.bodyHtml);
