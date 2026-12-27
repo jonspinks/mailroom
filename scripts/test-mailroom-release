@@ -32,6 +32,7 @@ check "up to date: nothing" "" "$(run)"
 release 1.0.1 keyA
 check "a newer tag signed with the pinned key" "v1.0.1 1.0.1" "$(run)"
 advance v1.0.1
+(cd "$work" && git clone -q origin.git behind)
 
 setver 1.0.2; git commit -qam "Mailroom 1.0.2"; git tag -a v1.0.2 -m "unsigned"; git push -q origin main v1.0.2
 check "an unsigned tag is refused" "Mailroom 1.0.2 is not signed with the Mailroom release key, so it was not installed." "$(run)"
@@ -58,6 +59,7 @@ check "after rotating, the old key is no longer trusted" "Mailroom 1.0.3 is not 
 git tag -d v1.0.3 >/dev/null; git push -q origin :v1.0.3
 git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v1.0.3 -m "Mailroom 1.0.3"; git push -q origin v1.0.3
 check "and the new one is" "v1.0.3 1.0.3" "$(run)"
+check "two releases behind across a rotation" "v1.0.3 1.0.3" "$(cd "$work/behind" && scripts/mailroom-release latest 2>&1)"
 advance v1.0.3
 
 setver 1.0.9; git commit -qam "wrong version"
