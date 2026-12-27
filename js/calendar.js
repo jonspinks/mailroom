@@ -385,7 +385,7 @@ function rangeTitle(dates) {
   if (calView === "month") return monthNames[calFocus.getMonth()] + " " + calFocus.getFullYear();
   if (calView === "day") {
     const d = dates[0];
-    return d.toLocaleDateString("en-GB", { weekday: "long" }) + " " + d.getDate() + " " + monthNames[d.getMonth()] + " " + d.getFullYear();
+    return d.toLocaleDateString(undefined, { weekday: "long" }) + " " + d.getDate() + " " + monthNames[d.getMonth()] + " " + d.getFullYear();
   }
   const a = dates[0];
   const b = dates[dates.length - 1];
@@ -1214,7 +1214,7 @@ function renderCalendar() {
   const heads = dates.map(date => {
     const today = isToday(date);
     // In the week views a day's heading opens it in Day view, as Outlook does.
-    const opens = calView === "day" ? "" : ` data-open-day="${dayFromDate(date)}" role="button" tabindex="0" title="Open ${esc(date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }))}"`;
+    const opens = calView === "day" ? "" : ` data-open-day="${dayFromDate(date)}" role="button" tabindex="0" title="Open ${esc(date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}"`;
     return `<div class="dayhead${today ? " today" : ""}"${opens}><span class="dow">${dowShort[date.getDay()]}</span><span class="num">${date.getDate()}</span></div>`;
   }).join("");
   // All-day events can take half a small window. When the busiest day's
@@ -1572,7 +1572,7 @@ function dateParts(iso) {
 
 function repeatLabels(iso) {
   const p = dateParts(iso);
-  const month = new Date(p.y, p.m - 1, 1).toLocaleDateString("en-GB", { month: "long" });
+  const month = new Date(p.y, p.m - 1, 1).toLocaleDateString(undefined, { month: "long" });
   return {
     none: "Does not repeat",
     daily: "Every day",

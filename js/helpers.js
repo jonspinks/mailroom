@@ -229,7 +229,7 @@ function snoozePresets() {
 function pickTime(title, note, presets, verb) {
   return new Promise(resolve => {
     // Within the week ahead the weekday says which day; past that, the date too.
-    const fmtWhen = d => d.toLocaleString("en-GB", d.getTime() - Date.now() < 6.5 * 86400000
+    const fmtWhen = d => d.toLocaleString(undefined, d.getTime() - Date.now() < 6.5 * 86400000
       ? { weekday: "short", hour: "2-digit", minute: "2-digit" }
       : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const local = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 16); };
@@ -611,6 +611,13 @@ function tauriInvoke(cmd, args) {
   const internals = window.__TAURI_INTERNALS__;
   if (!internals || !internals.invoke) return null;
   return internals.invoke(cmd, args || {});
+}
+
+function personName(acct, extra) {
+  const named = String((extra || (acct && acct.yourName) || "")).trim();
+  if (named) return named;
+  const local = String((acct && acct.email) || "").split("@")[0].trim();
+  return local || "You";
 }
 
 function inDesktop() {
