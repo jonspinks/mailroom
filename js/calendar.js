@@ -2369,11 +2369,11 @@ function queueServerEventSearch(q) {
     serverEventSearch.items = found;
     const box = document.getElementById("q-suggest");
     const now = (document.getElementById("q").value || "").trim();
-    if (box && view === "calendar" && now === text) paintEventSuggest(box, now, true);
+    if (box && now === text) paintSearchSuggest(true);
   }, SERVER_EVENT_WAIT);
 }
 
-function paintEventSuggest(box, q, fromServer) {
+function paintEventSuggest(box, q, fromServer, prefixHtml, commands) {
   const local = searchEvents(q, 8);
   if (!fromServer) queueServerEventSearch(q);
   const localIds = new Set(local.map(ev => String(ev.eventId || ev.id).split("@")[0]));
@@ -2395,9 +2395,18 @@ function paintEventSuggest(box, q, fromServer) {
   else if (searching) html += `<p class="suggest-none suggest-wait">Searching the server…</p>`;
   else if (!localHtml && q.trim().length >= 2) html += `<p class="suggest-none">No events match.</p>`;
   if (q.trim().length >= 2) html += `<button type="button" class="suggest-mail" data-suggest-mail>Search mail for “${esc(q.trim())}”</button>`;
-  box.innerHTML = html;
-  box.hidden = !html;
+  box.innerHTML = (prefixHtml || "") + html;
+  box.hidden = !box.textContent.trim();
   box.querySelectorAll("button").forEach(btn => btn.addEventListener("mousedown", (e) => e.preventDefault()));
+  (commands || []).forEach((item, i) => {
+    const btn = box.querySelector('[data-command="' + i + '"]');
+    if (!btn) return;
+    btn.onclick = () => {
+      commandKeys = false;
+      box.hidden = true;
+      item.run();
+    };
+  });
   // The results pane, when it is open, keeps its own text in the box.
   const done = () => { box.hidden = true; document.getElementById("q").value = eventResults.q; queueServerEventSearch(""); };
   box.querySelectorAll("[data-suggest-event]").forEach(btn => {

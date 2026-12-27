@@ -3691,7 +3691,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (key === "?") { ev.preventDefault(); return showShortcuts(); }
-  if (key === "/") { ev.preventDefault(); const q = document.getElementById("q"); if (q) q.focus(); return; }
+  if (key === "/") { ev.preventDefault(); return showCommandBar(); }
   if (ctrl && (key === "n" || key === "N")) {
     const btn = document.getElementById("compose");
     if (btn) { ev.preventDefault(); btn.click(); }
@@ -5828,58 +5828,13 @@ function commandBarResults(text) {
 
 function showCommandBar() {
   if (sideWindow) return;
-  popRoot.innerHTML = `<div class="backdrop" id="backdrop"></div>
-    <div class="dialog command-bar" role="dialog" aria-modal="true" aria-label="Search or run a command">
-      <input id="command-input" placeholder="Search, jump to a folder, or run a command" autocomplete="off" spellcheck="false" aria-label="Search or run a command" role="combobox" aria-controls="command-list" aria-expanded="true">
-      <div class="move-list command-list" id="command-list" role="listbox" aria-label="Results"></div>
-    </div>`;
-  const list = popRoot.querySelector("#command-list");
-  const input = popRoot.querySelector("#command-input");
-  let shown = [];
-  let at = 0;
-  const highlight = () => {
-    list.querySelectorAll("[data-command]").forEach(el => {
-      const on = Number(el.dataset.command) === at;
-      el.setAttribute("aria-selected", on ? "true" : "false");
-      if (on) el.scrollIntoView({ block: "nearest" });
-    });
-  };
-  const paint = () => {
-    shown = commandBarResults(input.value);
-    at = 0;
-    let group = null;
-    list.innerHTML = shown.map((item, i) => {
-      const head = item.group !== group ? `<p class="move-group">${esc(item.group)}</p>` : "";
-      group = item.group;
-      const side = item.keys ? `<kbd class="meta">${esc(item.keys)}</kbd>` : item.meta ? `<span class="meta">${esc(item.meta)}</span>` : "";
-      return head + `<button type="button" role="option" class="move-choice" data-command="${i}">${item.icon || ""}<span class="folder-name">${esc(item.label)}</span>${side}</button>`;
-    }).join("");
-    highlight();
-  };
-  const choose = (i) => {
-    const item = shown[i];
-    if (!item) return;
-    closePop();
-    item.run();
-  };
-  list.addEventListener("click", ev => {
-    const btn = ev.target.closest("[data-command]");
-    if (btn) choose(Number(btn.dataset.command));
-  });
-  input.addEventListener("input", paint);
-  input.addEventListener("keydown", ev => {
-    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-      ev.preventDefault();
-      if (!shown.length) return;
-      at = (at + (ev.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
-      highlight();
-    }
-    if (ev.key === "Enter") { ev.preventDefault(); choose(at); }
-    if (ev.key === "Escape") { ev.preventDefault(); closePop(); }
-  });
-  popRoot.querySelector("#backdrop").onclick = closePop;
-  paint();
-  input.focus();
+  const q = document.getElementById("q");
+  if (!q) return;
+  // The header field is the command bar. Ctrl+K and / open it (#313).
+  commandKeys = true;
+  q.focus();
+  q.select();
+  paintSearchSuggest();
 }
 
 function rowTargets(id, child) {
@@ -8276,7 +8231,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.5";
+const APP_VERSION = "2.9.6";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

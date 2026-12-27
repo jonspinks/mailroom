@@ -6962,23 +6962,23 @@ test("small grey text reaches 4.5:1 on an Omarchy theme, on the background and o
 
 test("Ctrl+K opens the command bar: commands, folders and events in one box", { fake: true }, async ({ p }) => {
   await p.keyboard.down("Control"); await p.keyboard.press("k"); await p.keyboard.up("Control"); await wait(200);
-  expect(await p.$("#command-input"), "the bar opens");
-  expect(await p.$$eval("#command-list [data-command]", els => els.length > 3), "with commands to start from");
-  await p.type("#command-input", "calendar"); await wait(150);
+  expect(await p.$("#q-suggest:not([hidden]) [data-command]"), "the search field opens the same list");
+  expect(await p.$$eval("#q-suggest [data-command]", els => els.length > 3), "with commands to start from");
+  await p.keyboard.type("calendar"); await wait(150);
   await p.keyboard.press("Enter"); await wait(400);
   same(await p.evaluate(() => view), "calendar", "Enter runs the first match: Go to Calendar");
   await p.click("#command-open"); await wait(200);
-  await p.type("#command-input", "jobs"); await wait(150);
-  const groups = await p.$$eval("#command-list .move-group", els => els.map(e => e.textContent));
+  await p.keyboard.type("jobs"); await wait(150);
+  const groups = await p.$$eval("#q-suggest .suggest-head", els => els.map(e => e.textContent));
   expect(groups.includes("Folders"), "a folder name finds the folder", groups);
   await p.keyboard.press("Enter"); await wait(500);
   same(await p.evaluate(() => [view, box]), ["mail", "f-jobs"], "and Enter goes there");
   await p.click("#command-open"); await wait(200);
-  await p.type("#command-input", "kiln"); await wait(150);
-  const last = await p.$$eval("#command-list [data-command]", els => els[els.length - 1].textContent);
+  await p.keyboard.type("kiln"); await wait(150);
+  const last = await p.$$eval("#q-suggest button", els => els[els.length - 1].textContent);
   expect(last.includes("Search mail for"), "the last line searches mail for what was typed", last);
   await p.keyboard.press("Escape"); await wait(150);
-  expect(!(await p.$("#command-input")), "Escape closes it");
+  same(await p.$eval("#q-suggest", el => el.hidden), true, "Escape closes it");
 });
 
 test("in Calendar the search box finds events, and Enter lists them", { fake: false }, async ({ p }) => {
