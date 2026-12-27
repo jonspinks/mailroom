@@ -170,6 +170,110 @@ test("a selection is what the hover buttons and Delete act on (#280)", { fake: t
   same([await boxOf("m3"), await boxOf("m1")], ["trash", "archive"], "Delete takes the one selected row, not the open one");
 });
 
+test("a repaint keeps your place in the thread, and the pane is not one live region (#283)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  const top = await p.evaluate(() => {
+    const m = messages.find(x => x.id === "m3");
+    selected = m.id;
+    m.bodyHtml = "<p>A long line of the letter.</p>".repeat(80);
+    m.needsBody = false;
+    reading.dataset.paint = "";
+    renderReading();
+    const pane = document.querySelector("#reading .read-body");
+    pane.scrollTop = 320;
+    reading.dataset.paint = "";
+    renderReading();
+    return document.querySelector("#reading .read-body").scrollTop;
+  });
+  expect(top > 200, "the thread stays where you had scrolled", top);
+  same(await p.evaluate(() => document.getElementById("reading").getAttribute("aria-live")), null, "the reading pane is not a live region");
+  same(await p.evaluate(() => document.getElementById("reading-status").textContent), "Site plans", "only the subject is announced, once");
+});
+
+test("a draft says whether it saved, and Send stops waiting (#284)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  await p.click('.row[data-id="m3"]'); await wait(300);
+  await p.click("#reply"); await wait(400);
+  const shown = await p.evaluate(() => {
+    const d = replyDraft;
+    d._saving = true;
+    paintComposeSave(d);
+    const saving = document.querySelector("#compose-save").textContent;
+    d._saving = false;
+    d._saveFailed = true;
+    paintComposeSave(d);
+    const failed = document.querySelector("#compose-save").textContent;
+    d._saveFailed = false;
+    d._savedAt = new Date(2026, 11, 27, 14, 2).getTime();
+    paintComposeSave(d);
+    return [saving, failed, document.querySelector("#compose-save").textContent, draftSendWaitMs];
+  });
+  same(shown, ["Saving…", "Not saved, will retry", "Saved 14:02", 5000], "Saving, not saved, and the time it was saved");
+});
+
+test("a flag with a date waits offline, and a refused group leaves the other (#290)", { fake: true }, async ({ p, calls, clear }) => {
+  await wait(400);
+  await p.evaluate(() => { window.__flagFail = "Could not reach Microsoft Graph: error sending request"; });
+  const due = await p.evaluate(() => flagDays(new Date()).tomorrow);
+  await p.evaluate(due => setFlag([messages.find(m => m.id === "m1")], { status: "flagged", due }), due);
+  await wait(300);
+  const queued = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-action-queue")).map(e => [e.kind, e.messageIds, (e.destination || {}).due, (e.destination || {}).status]));
+  same(queued, [["setflag", ["m1"], due, "flagged"]], "the dated flag waits, with its date");
+  same(await p.evaluate(due => [messages.find(m => m.id === "m1").flagged, messages.find(m => m.id === "m1").due], due), [true, due], "and stays shown");
+  await p.evaluate(() => { window.__flagFail = null; actionQueue.length = 0; localStorage.removeItem("mailroom-action-queue"); });
+  await clear();
+  const days = await p.evaluate(() => {
+    const d = flagDays(new Date());
+    const m1 = messages.find(m => m.id === "m1");
+    const m2 = messages.find(m => m.id === "m2");
+    m1.flagged = false; m1.due = "2026-12-28";
+    m2.flagged = false; m2.due = "2027-01-04";
+    let n = 0;
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      if (cmd === "set_flag" && ++n === 2) return Promise.reject("Microsoft refused the flag");
+      return real(cmd, args);
+    };
+    return d;
+  });
+  await p.evaluate(() => setFlag([messages.find(m => m.id === "m1"), messages.find(m => m.id === "m2")], { status: "flagged" }));
+  await wait(400);
+  same(await p.evaluate(() => [messages.find(m => m.id === "m1").flagged, messages.find(m => m.id === "m1").due, messages.find(m => m.id === "m2").flagged]), [true, "2026-12-28", false], "the refused date does not take the one that was saved");
+});
+
+test("list keys stay in the list, and a message scrolls instead (#281)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  await p.evaluate(() => {
+    const m = messages.find(x => x.id === "m3");
+    selected = m.id;
+    m.bodyHtml = "<p>A long line of the letter.</p>".repeat(80);
+    m.needsBody = false;
+    reading.dataset.paint = "";
+    render();
+    document.querySelector("#reading .read-body").scrollTop = 40;
+  });
+  await wait(200);
+  await p.focus("#reading #reply");
+  await p.evaluate(() => { document.querySelector("#reading .read-body").scrollTop = 40; });
+  const where = await p.evaluate(() => {
+    const el = document.activeElement;
+    return { id: el && el.id, reading: !!(el && el.closest && el.closest("#reading")), tag: el && el.tagName };
+  });
+  await p.keyboard.press("ArrowDown"); await wait(200);
+  const scrolled = await p.evaluate(() => ({ selected, top: document.querySelector("#reading .read-body").scrollTop }));
+  scrolled.where = where;
+  expect(scrolled.selected === "m3", "Down while reading does not open the next conversation", scrolled);
+  expect(scrolled.top > 40, "it scrolls the message", scrolled);
+  await p.evaluate(() => document.querySelector("#folders [data-box='trash']").focus());
+  await p.keyboard.press("Delete"); await wait(250);
+  same(await p.evaluate(() => messageBox(messages.find(m => m.id === "m3"))), "inbox", "Delete on a folder does not delete the open mail");
+  await p.evaluate(() => document.querySelector('.row[data-id="m3"]').focus());
+  await p.keyboard.press("ArrowDown"); await wait(250);
+  const next = await p.evaluate(() => ({ selected, focused: document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id }));
+  expect(next.selected !== "m3", "Down in the list opens the next conversation", next);
+  same(next.focused, next.selected, "and focus follows that row");
+});
+
 test("a button-styled link keeps white text when Theme is System on a dark desktop (#289)", { fake: true }, async ({ p }) => {
   await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await p.evaluate(() => { document.documentElement.dataset.theme = "system"; });

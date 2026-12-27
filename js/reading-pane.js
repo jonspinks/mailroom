@@ -770,6 +770,7 @@ function renderReading() {
     reading.innerHTML = bulkPanelHtml();
     bindBulkPanel();
     reading.dataset.paint = key;
+    delete reading.dataset.conv;
     return;
   }
   if (paneCompose && view === "mail" && (!paneCompose.from || accountInProfile(fromAccountId(paneCompose.from) || paneCompose.from))) {
@@ -794,6 +795,7 @@ function renderReading() {
       : (syncNote ? `<div class="empty">${esc(syncNote)}</div>` : emptyHtml);
     bindAskCard();
     reading.dataset.paint = key;
+    delete reading.dataset.conv;
     return;
   }
   const folderDraft = box === "drafts" && conv.latest.draft ? conv.latest : null;
@@ -942,6 +944,11 @@ function renderReading() {
       })();
   const subjectLine = conv.topic;
   const threadCount = shown.length;
+  const sameConv = reading.dataset.conv === String(conv.id);
+  const priorPane = reading.querySelector(".read-body");
+  const keptScroll = sameConv && priorPane ? priorPane.scrollTop : 0;
+  const active = document.activeElement;
+  const keptFocus = sameConv && active && active.id && reading.contains(active) ? active.id : "";
   reading.innerHTML = `
     <div class="read-head">
       <div class="toolbar">${tools}</div>
@@ -968,6 +975,7 @@ function renderReading() {
   if (undo && held) undo.onclick = () => undoPending(held.id);
   const retry = document.getElementById("retry-send");
   if (retry && held) retry.onclick = () => retryPending(held.id);
+  const jumpingToReply = !!focusReply;
   if (focusReply) {
     focusReply = false;
     const forwardTo = replyDraft && replyDraft.compose === "forward" ? document.getElementById("compose-to") : null;
@@ -992,6 +1000,19 @@ function renderReading() {
       if (canvas) canvas.scrollTop = 0;
     }
   }
+  if (sameConv && !jumpingToReply) {
+    const pane = reading.querySelector(".read-body");
+    if (pane && keptScroll) pane.scrollTop = keptScroll;
+    if (keptFocus) {
+      const again = document.getElementById(keptFocus);
+      if (again && reading.contains(again)) again.focus();
+    }
+  }
+  if (!sameConv) {
+    const status = document.getElementById("reading-status");
+    if (status) status.textContent = subjectLine || "Message";
+  }
+  reading.dataset.conv = String(conv.id);
   const reply = document.getElementById("reply");
   const replyAll = document.getElementById("reply-all");
   const archive = document.getElementById("archive");

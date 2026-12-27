@@ -1146,7 +1146,7 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
     return `<form class="pop-form" id="compose-form" data-msg="${esc(msgId || "")}" data-kind="${esc(kind || "new")}">
       ${formatBar}
       <div class="compose-bar">
-        <button class="primary" type="submit">Send</button>${sendLater}${sendOptions}${templatesButton}${signatureButton}
+        <button class="primary" type="submit">Send</button><span class="compose-save" id="compose-save" aria-live="polite"></span>${sendLater}${sendOptions}${templatesButton}${signatureButton}
         <span class="compose-spacer"></span>
         ${discardButton}
       </div>
@@ -1188,7 +1188,7 @@ function composeMarkup({ mode, title, msgId, fromId, to, cc, bcc, attachments, s
   const cls = mode === "inline" ? "inline-reply" : "pane-compose";
   const popOutButton = `<button class="icon-btn" type="button" id="pop-out" title="Pop out" aria-label="Pop out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.2 4.6H4.8v10.6h10.6V11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.6 9.4L15.6 4.4M12.2 4.4h3.4V7.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
   const commandBar = `<div class="compose-bar">
-        <button class="primary" type="submit">Send</button>${sendLater}${sendOptions}${templatesButton}${signatureButton}
+        <button class="primary" type="submit">Send</button><span class="compose-save" id="compose-save" aria-live="polite"></span>${sendLater}${sendOptions}${templatesButton}${signatureButton}
         <span class="compose-spacer"></span>
         ${discardButton}
         ${popOutButton}
@@ -1960,6 +1960,22 @@ function draftKeepMs() {
   return Number.isFinite(n) && n >= 0 ? n : DRAFT_KEEP_MS;
 }
 
+function paintComposeSave(d) {
+  const form = document.getElementById("compose-form");
+  const slot = form && form.querySelector("#compose-save");
+  if (!slot || !d) return;
+  if (d._saving) { slot.textContent = "Saving…"; return; }
+  if (d._saveFailed) { slot.textContent = "Not saved, will retry"; return; }
+  if (d._savedAt) {
+    const when = new Date(d._savedAt);
+    slot.textContent = "Saved " + String(when.getHours()).padStart(2, "0") + ":" + String(when.getMinutes()).padStart(2, "0");
+    return;
+  }
+  slot.textContent = "";
+}
+
+let draftSendWaitMs = 5000;
+
 function queueDraftSave(d, wait) {
   clearTimeout(d._saveTimer);
   d._saveTimer = setTimeout(() => {
@@ -2046,6 +2062,7 @@ async function performDraftSave(ctx, fields) {
     return;
   }
   d._saving = true;
+  paintComposeSave(d);
   const rev = d._rev || 0;
   let failed = false;
   try {
@@ -2093,6 +2110,7 @@ async function performDraftSave(ctx, fields) {
     // The draft stays on this computer. A later pause, the 15s keep, or
     // closing the window tries again.
     failed = true;
+    d._saveFailed = true;
   }
   if (d._saveAgain && d._lastFields && !d._closed) {
     const next = d._lastFields;
@@ -2104,8 +2122,10 @@ async function performDraftSave(ctx, fields) {
   if (d._closed) return;
   if (!failed && (d._rev || 0) === rev) {
     d._dirtySince = 0;
-    return;
+    d._savedAt = Date.now();
+    d._saveFailed = false;
   }
+  paintComposeSave(d);
   if (failed && d._dirtySince && !d._saveTimer) queueDraftSave(d, draftKeepMs());
 }
 
@@ -3735,8 +3755,13 @@ function bindCompose(root, ctx) {
     try {
       go = await spellingAllowsSend(form, fromSelect.value);
       // A draft save on its way could land between the send's own save
-      // and the send, and send older text: let it finish first.
-      while (go && ctx.draft && ctx.draft._saving) await new Promise(r => setTimeout(r, 100));
+      // and the send, and send older text. Wait, but not forever (#284).
+      const sendBtn = form.querySelector('button[type="submit"]');
+      const sendLabel = sendBtn ? sendBtn.textContent : "Send";
+      if (go && sendBtn) sendBtn.textContent = "Sending…";
+      const deadline = Date.now() + draftSendWaitMs;
+      while (go && ctx.draft && ctx.draft._saving && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
+      if (!go && sendBtn) sendBtn.textContent = sendLabel;
     } finally { delete form.dataset.checking; }
     if (!go) {
       const write = form.querySelector(".body-write") || form.querySelector("#compose-body");
