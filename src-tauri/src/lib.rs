@@ -1327,39 +1327,67 @@ async fn pick_download_folder(app: tauri::AppHandle, window: tauri::WebviewWindo
     .await
 }
 
-/// A picture from a message, as the page holds it (base64), if it really
-/// is one: only raster pictures, known by their first bytes, and not huge.
-fn picture_bytes(data: &str) -> Result<(Vec<u8>, &'static str), String> {
-    use base64::Engine;
-    if data.len() > 48 * 1024 * 1024 {
+/// A picture from a message, if it really is one: only raster pictures,
+/// known by their first bytes, and not huge.
+fn picture_kind(bytes: &[u8]) -> Result<&'static str, String> {
+    if bytes.len() > 36 * 1024 * 1024 {
         return Err("That picture is too large.".into());
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.trim())
-        .map_err(|_| "That picture could not be read.".to_string())?;
-    let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
+        Ok("image/jpeg")
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
+        Ok("image/gif")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+        Ok("image/webp")
     } else if bytes.starts_with(b"BM") {
-        "image/bmp"
+        Ok("image/bmp")
     } else {
-        return Err("That isn't a picture Mailroom can save.".into());
-    };
-    Ok((bytes, kind))
+        Err("That isn't a picture Mailroom can save.".into())
+    }
+}
+
+fn raw_body(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Json(_) => Err("That file could not be read.".into()),
+    }
+}
+
+fn header_text(request: &tauri::ipc::Request<'_>, name: &str) -> Result<String, String> {
+    let raw = request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let mut out = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).map_err(|_| "That picture could not be read.".to_string())
 }
 
 /// Save a picture from a message into the folder just picked
 /// (pick_download_folder); never over an existing file.
 #[tauri::command]
-async fn save_picture(directory: String, name: String, data: String) -> Result<String, String> {
+async fn save_picture(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = raw_body(request.body())?;
+    let directory = header_text(&request, "directory")?;
+    let name = header_text(&request, "name")?;
     in_background(move || {
         let directory = take_picked_folder(&directory)?;
-        let (bytes, kind) = picture_bytes(&data)?;
+        let kind = picture_kind(&bytes)?;
         let ext = match kind {
             "image/png" => "png",
             "image/jpeg" => "jpg",
@@ -1378,10 +1406,11 @@ async fn save_picture(directory: String, name: String, data: String) -> Result<S
 
 /// Copy a picture from a message to the clipboard, through wl-copy.
 #[tauri::command]
-async fn copy_picture(data: String) -> Result<(), String> {
+async fn copy_picture(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let bytes = raw_body(request.body())?;
     in_background(move || {
         use std::io::Write;
-        let (bytes, kind) = picture_bytes(&data)?;
+        let kind = picture_kind(&bytes)?;
         let mut child = std::process::Command::new("wl-copy")
             .args(["--type", kind])
             .stdin(std::process::Stdio::piped())
@@ -1981,9 +2010,11 @@ async fn delete_folder(email: String, folder_id: String) -> Result<(), String> {
 }
 
 /// Keep a picked file until its message is sent. The page gets an id back.
+/// The body is the file itself, not a base64 string (#301).
 #[tauri::command]
-async fn stage_file(data: String) -> Result<attach::Staged, String> {
-    in_background(move || attach::stage(&data)).await
+async fn stage_file(request: tauri::ipc::Request<'_>) -> Result<attach::Staged, String> {
+    let bytes = raw_body(request.body())?;
+    in_background(move || attach::stage_bytes(&bytes)).await
 }
 
 /// Open a file attached in compose, from the copy kept for sending, so it
@@ -3551,26 +3582,21 @@ mod zoom_tests {
 
 #[cfg(test)]
 mod picture_tests {
-    use super::picture_bytes;
-    use base64::Engine;
-
-    fn b64(bytes: &[u8]) -> String {
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    }
+    use super::picture_kind;
 
     #[test]
     fn only_real_pictures_are_saved_or_copied() {
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-        assert_eq!(picture_bytes(&b64(png)).unwrap().1, "image/png");
-        assert_eq!(picture_bytes(&b64(b"\xff\xd8\xff\xe0JFIF")).unwrap().1, "image/jpeg");
-        assert_eq!(picture_bytes(&b64(b"GIF89a....")).unwrap().1, "image/gif");
-        assert_eq!(picture_bytes(&b64(b"RIFF\0\0\0\0WEBPVP8 ")).unwrap().1, "image/webp");
+        assert_eq!(picture_kind(png).unwrap(), "image/png");
+        assert_eq!(picture_kind(b"\xff\xd8\xff\xe0JFIF").unwrap(), "image/jpeg");
+        assert_eq!(picture_kind(b"GIF89a....").unwrap(), "image/gif");
+        assert_eq!(picture_kind(b"RIFF\0\0\0\0WEBPVP8 ").unwrap(), "image/webp");
+        assert_eq!(picture_kind(b"BM....").unwrap(), "image/bmp");
         // Markup, scripts and programs are not pictures, whatever the page says.
         for bad in [&b"<svg onload=alert(1)>"[..], b"#!/bin/sh\nrm -rf ~", b"\x7fELF\x02\x01", b"<html>"] {
-            assert!(picture_bytes(&b64(bad)).is_err());
+            assert!(picture_kind(bad).is_err());
         }
-        assert!(picture_bytes("not base64!").is_err());
-        assert!(picture_bytes(&"A".repeat(49 * 1024 * 1024)).is_err(), "too large");
+        assert!(picture_kind(&vec![0u8; 36 * 1024 * 1024 + 1]).is_err(), "too large");
     }
 }
 

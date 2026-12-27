@@ -607,10 +607,17 @@ function toast(text, action) {
   }
 }
 
-function tauriInvoke(cmd, args) {
+function tauriInvoke(cmd, args, options) {
   const internals = window.__TAURI_INTERNALS__;
   if (!internals || !internals.invoke) return null;
-  return internals.invoke(cmd, args || {});
+  return internals.invoke(cmd, args == null ? {} : args, options);
+}
+
+function bytesFromBase64(text) {
+  const bin = atob(String(text || "").replace(/\s+/g, ""));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 function personName(acct, extra) {
