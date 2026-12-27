@@ -451,7 +451,8 @@ test("a draft's remote pictures are parked in the editor but sent as they were (
   // Saved to the server and sent: exactly as it was.
   await clear();
   await p.evaluate(() => { const f = document.querySelector("#reading #compose-form"); f.querySelector("#compose-body").dispatchEvent(new Event("input", { bubbles: true })); });
-  await wait(2500);
+  // Saved 2.5 s after the last edit, so wait for the save, not that long.
+  await p.waitForFunction(() => window.__calls.some(([c]) => c === "save_draft"), { timeout: 10000 }).catch(() => {});
   const saved = (await calls("save_draft")).pop();
   expect(!!saved, "the draft was saved to the server");
   if (saved) expect(saved.bodyHtml.includes('src="' + tracker + '"') && !saved.bodyHtml.includes("data-mr-"), "the server draft keeps the address", saved.bodyHtml);
@@ -5098,6 +5099,56 @@ test("templates: save one from a message, insert it, edit and delete it in Setti
   p.once("dialog", d => d.accept());
   await p.click("[data-drop-template]"); await wait(200);
   same(await p.evaluate(() => loadTemplates()), [], "deleted");
+});
+
+test("@mentions: a person goes into the text and onto To, once; Escape leaves what was typed", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => { const account = profileAccountIds()[0]; contacts.push({ account, name: "Nadia Nair", email: "nadia@example.org" }, { account, name: "Nadine Stone", email: "nadine@example.org" }); });
+  await p.click("#compose"); await wait(300);
+  const text = () => p.$eval("#compose-body .body-write", w => w.textContent.replace(/\u00a0/g, " ").trim());
+  const listed = () => p.$$eval("#mention-menu button span", l => l.map(x => x.textContent));
+  const to = () => p.evaluate(() => parseAddresses(document.getElementById("compose-to").value));
+  await p.click("#compose-body"); await p.keyboard.type("Hello @nad"); await wait(80);
+  same((await listed()).sort(), ["Nadia Nair", "Nadine Stone"], "people whose names begin that way");
+  await p.keyboard.type("ia n"); await wait(80);
+  same(await listed(), ["Nadia Nair"], "a first and last name");
+  await p.keyboard.press("Enter"); await wait(100);
+  await p.keyboard.type("can you check?"); await wait(60);
+  same(await text(), "Hello @Nadia Nair can you check?", "Enter puts the name in, and typing carries on");
+  const link = await p.$eval("#compose-body .body-write a", a => [a.getAttribute("href"), a.textContent]);
+  same(link, ["mailto:nadia@example.org", "@Nadia Nair"], "as a link that ends with the name");
+  same(await to(), ["nadia@example.org"], "and onto To");
+  expect(await p.$eval('#compose-form button[type="submit"]', b => !b.disabled), "so it can be sent");
+  await p.keyboard.type(" @nadia"); await wait(80); await p.keyboard.press("Tab"); await wait(100);
+  same(await to(), ["nadia@example.org"], "a second mention adds nobody twice");
+  // Just the @ offers who is on the message; Escape leaves it as typed.
+  await p.keyboard.type("@"); await wait(80);
+  same(await listed(), ["Nadia Nair"], "the @ alone offers who is on the message");
+  await p.keyboard.press("Escape"); await p.keyboard.type("nad"); await wait(80);
+  same([await listed(), await p.evaluate(() => !!document.getElementById("compose-form"))], [[], true], "Escape closes the list, not the message, and it stays closed");
+  expect((await text()).endsWith("@nad"), "what was typed stays", await text());
+  await p.keyboard.type(" jon@nad"); await wait(80);
+  same(await listed(), [], "an address is not a mention");
+  await p.keyboard.type(" @example.org"); await wait(80);
+  same(await listed(), [], "nor does the end of everyone's address find them all");
+  await p.keyboard.type(" @nair"); await wait(80);
+  same(await listed(), ["Nadia Nair"], "a last name finds one");
+  await p.keyboard.type(" @zzzz"); await wait(80);
+  same(await p.$("#mention-menu"), null, "nobody by that name, no list");
+  await p.keyboard.type(" @nadin"); await wait(80); await p.click("#mention-menu button"); await wait(100);
+  same(await to(), ["nadia@example.org", "nadine@example.org"], "a click picks too");
+});
+
+test("@mentions: in an inline reply the line of names shows who was added, and Ctrl+Z undoes the text", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => { contacts.push({ account: profileAccountIds()[0], name: "Nadia Nair", email: "nadia@example.org" }); });
+  await p.click(".list .row"); await wait(300);
+  await p.click("#reading [data-act='reply'], #reading #reply"); await wait(400);
+  const before = await p.$$eval(".compose-who .recip-chip", l => l.length);
+  await p.click("#compose-body"); await p.keyboard.type("@nadia"); await wait(80); await p.keyboard.press("Enter"); await wait(120);
+  same(await p.$$eval(".compose-who .recip-chip", l => l.map(x => x.textContent).slice(-1)), ["Nadia Nair"], "shown in the line");
+  same(await p.$$eval(".compose-who .recip-chip", l => l.length), before + 1, "beside who was there");
+  expect((await p.evaluate(() => replyDraft.to)).includes("nadia@example.org"), "and in the reply");
+  await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(80);
+  expect(!(await p.$eval("#compose-body", b => b.innerHTML)).includes("mailto:nadia"), "undone");
 });
 
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {

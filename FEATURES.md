@@ -72,7 +72,7 @@ compares them with this list, and opens an issue for anything new.
 | Send off with no recipients | ✅ Send and Send later stay off until To, Cc or Bcc has someone; Ctrl+Enter goes to To |
 | Copilot drafting | ✅ "Help me write" with your own Claude or Grok key |
 | Copilot summarise / ask | ✅ "Ask across mail", including PDF attachments |
-| @mentions | ➖ |
+| @mentions | ✅ when writing: @ and a few letters, then a person; the name goes in as a link and they are added to To. Not yet: marking mail that mentions you |
 | Loop components | ➖ |
 
 ## Organising
