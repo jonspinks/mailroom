@@ -251,10 +251,13 @@
       color: var(--mail-ink, #fff) !important;
       background-color: transparent !important;
     }
-    html[data-theme="system"] .letter:not(.mail-paper):not(.mail-designed):not(.light-view) a,
+    html[data-theme="system"] .letter:not(.mail-paper):not(.mail-designed):not(.light-view) a:not([style*="background"]),
     html[data-theme="system"] .html-body a,
-    html[data-theme="system"] .history-body:not(.mail-paper):not(.mail-designed):not(.light-view) a,
+    html[data-theme="system"] .history-body:not(.mail-paper):not(.mail-designed):not(.light-view) a:not([style*="background"]),
     html[data-theme="system"] .sig-live a { color: var(--blue-ink) !important; }
+    /* A link drawn as a button keeps its own colours. */
+    html[data-theme="system"] .letter:not(.mail-paper):not(.mail-designed):not(.light-view) a[style*="background"],
+    html[data-theme="system"] .history-body:not(.mail-paper):not(.mail-designed):not(.light-view) a[style*="background"] { color: #fff !important; }
     /* Coloured and highlighted text being written, and highlights in mail. */
     html[data-theme="system"] .html-body [data-dark-ink], html[data-theme="system"] .html-body a[data-dark-ink] { color: var(--dark-ink) !important; }
     html[data-theme="system"] .html-body [data-dark-ink] :not([data-dark-ink]):not(a) { color: inherit !important; }
@@ -3991,7 +3994,7 @@
   }
   @keyframes sync-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    .sync-spin { animation: none; }
+    .sync-spin, .check-mail.spinning svg { animation: none; }
   }
   body[data-compose="pop"] .sync-note { display: none; }
   @media (max-width: 980px) {

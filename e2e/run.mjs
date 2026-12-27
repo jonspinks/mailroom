@@ -144,6 +144,19 @@ test("archiving or deleting the open conversation opens the next one, not the ne
   same(await p.evaluate(() => selected), null, "an empty list leaves nothing open");
 });
 
+test("a button-styled link keeps white text when Theme is System on a dark desktop (#289)", { fake: true }, async ({ p }) => {
+  await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await p.evaluate(() => { document.documentElement.dataset.theme = "system"; });
+  const color = await p.evaluate(() => {
+    const letter = document.createElement("div");
+    letter.className = "letter";
+    letter.innerHTML = '<a href="https://example.com" style="background:#107c10;color:#ffffff">Open</a>';
+    document.body.appendChild(letter);
+    return getComputedStyle(letter.querySelector("a")).color;
+  });
+  same(color, "rgb(255, 255, 255)", "the link is not recoloured onto its own green");
+});
+
 test("mail HTML cannot run code, through the real reading pane", { fake: true, setup: () => {
   const payload = [
     `<p>Hello</p><img src=x onerror="window.__pwned='img'">`,
