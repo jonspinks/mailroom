@@ -6652,11 +6652,34 @@ function showCalendarFile(request) {
   if (first) first.focus();
 }
 
+let pendingLaunch = null;
+
+function cachedLaunchMessage(request) {
+  const email = typeof request.account === "string" ? request.account.trim() : "";
+  const id = typeof request.id === "string" ? request.id : "";
+  const match = email && accountByEmail(email);
+  return !!(match && id && messages.some(m => m.account === match[0] && m.id === id && !m.pendingSend));
+}
+
 async function takeLaunchRequest() {
   if (!inDesktop() || sideWindow) return;
   let request = null;
   try { request = await tauriInvoke("take_launch_request"); } catch (e) { request = null; }
-  if (request) openLaunchRequest(request);
+  if (!request) return;
+  // A link to a message waits until that message is in the cache or the
+  // first sync has brought it in. A new message does not (#294).
+  if (request.kind === "open" && !cachedLaunchMessage(request)) {
+    pendingLaunch = request;
+    return;
+  }
+  openLaunchRequest(request);
+}
+
+function releasePendingLaunch() {
+  if (!pendingLaunch) return;
+  const request = pendingLaunch;
+  pendingLaunch = null;
+  openLaunchRequest(request);
 }
 
 // ---- mailroom://message/<account>/<id> (launch.rs; SPEC.md). A link only
@@ -8226,7 +8249,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "2.9.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
@@ -8359,5 +8382,6 @@ initOmarchy();
 bindMailPaging();
 Promise.resolve(bootLiveMail()).finally(() => {
   startMailPolling();
-  takeLaunchRequest();
+  if (pendingLaunch) releasePendingLaunch();
+  else takeLaunchRequest();
 });
