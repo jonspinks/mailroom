@@ -4,6 +4,7 @@
 //
 //   cd e2e && npm install && node run.mjs [filter]
 //
+// SHARD=2/4 runs that piece of the list (CI starts four of these at once).
 // CHROME may point at a Chrome or Chromium binary.
 import fs from "node:fs";
 import path from "node:path";
@@ -6973,6 +6974,31 @@ if (orderProblems.length) {
 }
 
 const { server, url } = await serve();
+const named = tests.filter(t => t.name.includes(filter));
+const shardSpec = process.env.SHARD || "";
+const shardMatch = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shardSpec);
+let chosen = named;
+if (shardSpec) {
+  if (!shardMatch) {
+    console.error("SHARD must look like 2/4, not " + JSON.stringify(shardSpec));
+    server.close();
+    process.exit(1);
+  }
+  const part = Number(shardMatch[1]);
+  const total = Number(shardMatch[2]);
+  if (part > total) {
+    console.error("SHARD " + shardSpec + " is not a piece of the run");
+    server.close();
+    process.exit(1);
+  }
+  chosen = named.filter((_, i) => i % total === part - 1);
+  console.log("Shard " + part + "/" + total + ": " + chosen.length + " of " + named.length);
+}
+if (!chosen.length) {
+  console.log("\n0 passed, 0 failed");
+  server.close();
+  process.exit(0);
+}
 // A cold CI runner can take more than puppeteer's 30 s to start Chrome
 // (2026-12-03: "Timed out ... waiting for the WS endpoint URL"). Give it
 // longer, and one more go, before calling the run a failure.
@@ -6987,7 +7013,7 @@ async function launchBrowser() {
 }
 const browser = await launchBrowser();
 let passed = 0, failed = 0;
-for (const t of tests.filter(t => t.name.includes(filter))) {
+for (const t of chosen) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1400, height: 900 });
   // An action kept under the toolbar's More is reached the way a person
