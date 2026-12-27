@@ -5182,6 +5182,39 @@ test("mail that mentions you: marked, filtered and alerted; without the marks wh
   same(await p.$$eval("#alert-list .alert-what", l => l.map(x => x.textContent)), ["Mail that mentions me"], "listed");
 });
 
+test("Translate: with a key, above the original, as text only; hidden, failed and cut short", { fake: true }, async ({ p, calls, clear }) => {
+  const box = () => p.$$eval("#reading .translation", l => l.map(x => x.innerText.replace(/\s+/g, " ").trim()));
+  const press = async () => { await p.evaluate(() => document.getElementById("translate").click()); await wait(150); };
+  await p.click(".list .row"); await wait(300);
+  same(await p.$("#translate"), null, "no key, no Translate");
+  await p.evaluate(() => applyAiStatus({ grok: false, claude: true })); await wait(150);
+  expect(await p.$("#more-menu #translate"), "with a key it is under More");
+  await p.evaluate(() => { localStorage.setItem("mailroom-translate-to", "fr"); window.__translation = { text: "Bonjour <img src=x onerror=\"window.__ran=1\">\n\n<b>gras</b>", cut: true }; });
+  const letter = await p.$eval("#reading .letter", l => l.innerText.trim());
+  await clear(); await press();
+  const sent = (await calls("translate_mail"))[0];
+  same([sent.provider, sent.language, sent.text.replace(/\s+/g, " ")], ["claude", "French", letter.replace(/\s+/g, " ")], "the words shown go to the assistant with a key");
+  same(await p.$$eval("#reading .translation-text *", l => l.length), 0, "what comes back is text, never HTML");
+  expect((await box())[0].includes('Bonjour <img src=x onerror="window.__ran=1"> <b>gras</b>'), "shown as it came", (await box())[0]);
+  expect((await box())[0].includes("Translated into French by Claude") && (await box())[0].includes("only the first part"), "says by whom, and that it was cut", (await box())[0]);
+  same(await p.evaluate(() => window.__ran), undefined, "nothing in it runs");
+  same(await p.$eval("#reading .letter", l => l.innerText.trim()), letter, "the original stays below");
+  await press(); same((await calls("translate_mail")).length, 1, "pressed again, it isn't paid for twice");
+  await p.click("[data-translation-hide]"); await wait(100); same(await box(), [], "hidden");
+  // Failing says why and can be tried again; cancelling leaves nothing behind.
+  await p.evaluate(() => { window.__translateFail = "Claude is busy. Try again in a minute."; }); await press();
+  expect((await box())[0].startsWith("Claude is busy"), "the reason", (await box())[0]);
+  await p.evaluate(() => { delete window.__translateFail; window.__translation = { text: "Salut", cut: false }; }); await p.click("[data-translate]"); await wait(150);
+  expect((await box())[0].includes("Salut"), "tried again");
+  await p.click("[data-translation-hide]"); await wait(80);
+  await p.evaluate(() => { window.__translateSlow = 400; }); await press();
+  expect((await box())[0].includes("is translating"), "while it works"); await p.click("[data-translation-hide]"); await wait(500);
+  same(await box(), [], "cancelled: the late answer isn't shown");
+  // The language is chosen in Settings.
+  await p.evaluate(() => { settingsPage = "assistants"; setView("settings"); }); await wait(250);
+  same(await p.$eval("#translate-to", s => [s.value, s.options[0].textContent]), ["fr", "This computer's language (American English)"], "the choice in Settings");
+});
+
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
   await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
   await p.click("#compose"); await wait(300);

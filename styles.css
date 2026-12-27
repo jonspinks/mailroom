@@ -4031,6 +4031,12 @@
 .flag-due { margin-left: 3px; font-size: var(--text-label); color: var(--muted); white-space: nowrap; }
 .flag-due.overdue, .flag-strip .overdue { color: var(--red-ink, #c42b1c); }
 .flag-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; padding: 6px 10px; border-left: 3px solid #c42b1c; background: var(--hover); border-radius: min(4px, var(--r-max)); font-size: var(--text-ui); }
+.translation { margin: 8px 0 14px; padding: 10px 14px; border-left: 3px solid var(--blue-ink); background: var(--hover); border-radius: 4px; }
+.translation p { margin: 0; }
+.translation-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; color: var(--muted); }
+.translation-head > span { flex: 1 1 auto; }
+.translation-text { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.translation .translation-cut { margin-top: 8px; color: var(--muted); }
 .flag-strip.done { border-left-color: var(--line-strong); color: var(--muted); }
 .flag-strip .flag-strip-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .flag-note { font-style: italic; }

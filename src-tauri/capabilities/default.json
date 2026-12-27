@@ -61,6 +61,7 @@
     "allow-save-ai-key",
     "allow-clear-ai-key",
     "allow-ask-mail",
+    "allow-translate-mail",
     "allow-draft-mail",
     "allow-pop-assist",
     "allow-pop-message",

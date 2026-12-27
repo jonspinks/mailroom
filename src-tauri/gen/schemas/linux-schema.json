@@ -801,6 +801,12 @@
           "markdownDescription": "Enables the take_launch_request command without any pre-configured scope."
         },
         {
+          "description": "Enables the translate_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-translate-mail",
+          "markdownDescription": "Enables the translate_mail command without any pre-configured scope."
+        },
+        {
           "description": "Enables the unsubscribe command without any pre-configured scope.",
           "type": "string",
           "const": "allow-unsubscribe",
@@ -1513,6 +1519,12 @@
           "type": "string",
           "const": "deny-take-launch-request",
           "markdownDescription": "Denies the take_launch_request command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the translate_mail command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-translate-mail",
+          "markdownDescription": "Denies the translate_mail command without any pre-configured scope."
         },
         {
           "description": "Denies the unsubscribe command without any pre-configured scope.",

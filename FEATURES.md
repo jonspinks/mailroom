@@ -41,7 +41,7 @@ compares them with this list, and opens an issue for anything new.
 | Print | ✅ one message, or save it as a PDF (Ctrl+P) |
 | Open a saved message (.eml) | ✅ Open with Mailroom: it opens in a message window, with its pictures and attachments; reply or forward from an account |
 | Open in new window | ✅ double-click a message; reply, reply all, forward (the compose window replaces it), print |
-| Translate | ➖ |
+| Translate | ✅ under More on an open message, with your own Claude or Grok key |
 | Immersive reader | ➖ |
 
 ## Writing

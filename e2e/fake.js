@@ -134,6 +134,7 @@
     },
     remote_image: (a) => (window.__remote || {})[a.url] || Promise.reject("The picture could not be fetched."),
     pdf_texts: (a) => (window.__pdfs || []).filter(t => (a.messageIds || []).includes(t.messageId)),
+    translate_mail: (a) => window.__translateFail ? Promise.reject(window.__translateFail) : new Promise(done => setTimeout(() => done(window.__translation || { text: "In " + a.language, cut: false }), window.__translateSlow || 0)),
     ask_mail: () => ({ text: window.__answer || "Total $2,802.40" }),
     check_spelling: (a) => (window.__misspelt || []).filter(w => a.text.includes(w.word) && !(a.ignore || []).some(n => n.toLowerCase().includes(w.word.toLowerCase()))),
     unsubscribe_options: (a) => (window.__unsub || {})[a.messageId] || { oneClick: "", web: "", mailto: "", mailtoSubject: "" },

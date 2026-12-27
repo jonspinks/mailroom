@@ -108,6 +108,7 @@ fn main() {
             "save_ai_key",
             "clear_ai_key",
             "ask_mail",
+            "translate_mail",
             "draft_mail",
             "pop_assist",
             "pop_message",

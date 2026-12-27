@@ -2747,6 +2747,11 @@ async fn clear_ai_key(provider: String) -> Result<ai::AiStatus, String> {
 }
 
 #[tauri::command]
+async fn translate_mail(provider: String, language: String, text: String) -> Result<ai::Translation, String> {
+    in_background(move || ai::translate(&provider, &language, &text)).await
+}
+
+#[tauri::command]
 async fn ask_mail(provider: String, question: String, messages: Vec<ai::MailNote>, omitted: Option<usize>) -> Result<ai::AiText, String> {
     in_background(move || ai::ask(&provider, &question, &messages, omitted.unwrap_or(0))).await
 }
@@ -3070,6 +3075,7 @@ pub fn run() {
             save_ai_key,
             clear_ai_key,
             ask_mail,
+            translate_mail,
             draft_mail,
             assist_mail,
             finish_quit,
