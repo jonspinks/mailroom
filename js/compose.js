@@ -3021,10 +3021,12 @@ function bindCompose(root, ctx) {
   body.addEventListener("input", (ev) => {
     // Text copied from Mailroom in dark mode carries the dark pane's
     // background and white text; it is not sent that way (2026-10-23).
-    if (ev && ev.inputType === "insertFromPaste") stripThemeColours(body);
-    // Typing on after coloured text makes new coloured spans.
-    if (body.querySelector("[style*='color']")) markDarkInks(body);
-    if (ctx.draft) ctx.draft.bodyHtml = body.innerHTML;
+    // Coloured spans are checked on a paste or a format command, not on
+    // every key, and the HTML is read when the draft is saved or sent (#301).
+    if (ev && ev.inputType === "insertFromPaste") {
+      stripThemeColours(body);
+      markDarkInks(body);
+    }
   });
   // Whatever is clicked inside the message box, text goes into the message
   // itself, never below or inside the signature.
@@ -3138,6 +3140,7 @@ function bindCompose(root, ctx) {
       write.appendChild(node);
     });
     tidyLists(write);
+    if (body.querySelector("[style*='color']")) markDarkInks(body);
     if (ctx.draft) ctx.draft.bodyHtml = body.innerHTML;
     keepFormatRange();
     showFormatState();

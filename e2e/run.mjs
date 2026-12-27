@@ -345,6 +345,26 @@ test("repainting a reply does not keep the old document scroll listener (#301)",
     held: composeDocListeners.length
   }));
   same(got, { scrolls: 1, live: 1, held: 1 }, "one listener, and the old forms are gone");
+  const before = await p.evaluate(() => replyDraft.bodyHtml);
+  let inks = 0;
+  await p.evaluate(() => {
+    const real = markDarkInks;
+    window.__inks = 0;
+    markDarkInks = (...args) => { window.__inks += 1; return real(...args); };
+  });
+  await p.click("#compose-body");
+  await p.keyboard.type("Hello");
+  await wait(100);
+  const typed = await p.evaluate(() => ({
+    html: replyDraft.bodyHtml,
+    inks: window.__inks,
+    live: document.querySelector("#compose-body .body-write").textContent
+  }));
+  expect(typed.live.includes("Hello"), "the words are in the box", typed);
+  same(typed.html, before, "typing does not serialise the draft");
+  same(typed.inks, 0, "typing does not walk the coloured text");
+  await p.evaluate(() => captureReplyDraft());
+  expect((await p.evaluate(() => replyDraft.bodyHtml)).includes("Hello"), "saving the draft reads it then");
 });
 
 test("mail HTML cannot run code, through the real reading pane", { fake: true, setup: () => {
