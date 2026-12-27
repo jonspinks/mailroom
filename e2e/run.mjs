@@ -3422,6 +3422,29 @@ test("Month opens at its first week after Week was scrolled to the working hours
   same(monthTop, 0, "Month starts at the top");
 });
 
+test("a busy month day shows two events and how many more; a series opens without asking (#291)", { fake: true, tz: true }, async ({ p }) => {
+  await p.evaluate(() => {
+    const base = events.find(e => e.live) || events[0];
+    const day = dayFromDate(new Date());
+    for (let i = 0; i < 5; i++) events.push(Object.assign({}, base, { id: "busy" + i, eventId: "busy" + i, title: "Busy " + i, day, start: 8 * 60 + i * 30, end: 8 * 60 + i * 30 + 20, seriesMasterId: "", kind: "singleInstance" }));
+    calFocus = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    setView("calendar");
+    calView = "month";
+    render();
+  });
+  await wait(500);
+  const cell = ".month-day.today";
+  same(await p.$$eval(cell + " [data-event]", els => els.length), 2, "two events stay in the cell");
+  const more = await p.$eval(cell + " [data-month-more]", el => el.textContent);
+  expect(/^\+\d+ more$/.test(more), "the rest are counted", more);
+  await p.click(cell + " [data-month-more]"); await wait(400);
+  same(await p.evaluate(() => calView), "day", "+N more opens that day");
+  await p.evaluate(() => { calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(600);
+  await p.click('.event[data-event="occ-1"]'); await wait(400);
+  same([!!(await p.$(".choose-dialog")), !!(await p.$("#event-form"))], [false, true], "a series opens without asking");
+  await p.keyboard.press("Escape"); await wait(200);
+});
+
 test("calendar: an event over two days moves as a whole; a series occurrence asks this one or all (#101)", { fake: true, tz: true, setup: () => { window.__span = true; } }, async ({ p, calls, clear }) => {
   await p.evaluate(() => { calFocus = new Date(Date.now() + 86400000); setView("calendar"); calView = "week"; render(); }); await wait(1000);
   const hourPx = await p.evaluate(() => document.querySelector('.daycol[data-slot="time"]').getBoundingClientRect().height / 24);
