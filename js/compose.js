@@ -401,9 +401,9 @@ function bindMentions(form, body, changed) {
       menu.addEventListener("click", ev => { const row = ev.target.closest("button"); if (row) choose(people[[...menu.children].indexOf(row)]); });
       document.body.appendChild(menu);
       body.setAttribute("aria-controls", "mention-menu");
-      document.addEventListener("mousedown", outside, true);
-      document.addEventListener("scroll", close, true);
-      window.addEventListener("resize", close);
+      listenForCompose(body, document, "mousedown", outside, true);
+      listenForCompose(body, document, "scroll", close, true);
+      listenForCompose(body, window, "resize", close, false);
     }
     menu.innerHTML = personSuggestHtml(people);
     [...menu.children].forEach((row, i) => { row.id = "mention-" + i; row.tabIndex = -1; row.setAttribute("role", "option"); });
@@ -1513,6 +1513,21 @@ function pasteChoices(html, text) {
   return ways;
 }
 
+// Listeners on document and window that belong to a compose form. A reply is
+// painted again often; each paint used to add another scroll listener and
+// never take the old one off (#301).
+const composeDocListeners = [];
+function listenForCompose(body, target, type, fn, capture) {
+  for (let i = composeDocListeners.length - 1; i >= 0; i--) {
+    const item = composeDocListeners[i];
+    if (item.body.isConnected) continue;
+    item.target.removeEventListener(item.type, item.fn, item.capture);
+    composeDocListeners.splice(i, 1);
+  }
+  target.addEventListener(type, fn, capture);
+  composeDocListeners.push({ body, target, type, fn, capture: !!capture });
+}
+
 function bindPaste(form, body) {
   let plainKey = false;
   let last = null;
@@ -1573,7 +1588,7 @@ function bindPaste(form, body) {
   });
   body.addEventListener("input", () => { if (last && last.settled) hide(); });
   body.addEventListener("mousedown", hide);
-  document.addEventListener("scroll", (e) => { if (!chip.hidden && e.target.contains && e.target.contains(body)) hide(); }, true);
+  listenForCompose(body, document, "scroll", (e) => { if (!chip.hidden && e.target.contains && e.target.contains(body)) hide(); }, true);
   body.addEventListener("paste", (e) => {
     const data = e.clipboardData;
     const plain = plainKey;
