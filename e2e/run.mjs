@@ -157,6 +157,21 @@ test("a button-styled link keeps white text when Theme is System on a dark deskt
   same(color, "rgb(255, 255, 255)", "the link is not recoloured onto its own green");
 });
 
+test("repainting a reply does not keep the old document scroll listener (#301)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  await p.click('.row[data-id="m3"]');
+  await p.click("#reply");
+  await wait(400);
+  await p.evaluate(() => { for (let i = 0; i < 6; i++) render(); });
+  await wait(200);
+  const got = await p.evaluate(() => ({
+    scrolls: composeDocListeners.filter(item => item.type === "scroll" && item.body.isConnected).length,
+    live: composeDocListeners.filter(item => item.body.isConnected).length,
+    held: composeDocListeners.length
+  }));
+  same(got, { scrolls: 1, live: 1, held: 1 }, "one listener, and the old forms are gone");
+});
+
 test("mail HTML cannot run code, through the real reading pane", { fake: true, setup: () => {
   const payload = [
     `<p>Hello</p><img src=x onerror="window.__pwned='img'">`,
