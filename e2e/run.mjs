@@ -3193,8 +3193,10 @@ test("calendar: new repeating event, edit sends only changes, series and invites
   expect(edit && !("notes" in edit.fields) && !("attendees" in edit.fields), "edit sends only what changed", edit);
   await clear();
   p.evaluate(id => openEventEditor(id, "timed"), await idOf("Weekly sync")); await wait(300);
-  await p.click('#choose-layer [data-choose="following"]'); await wait(500);
-  await p.click('#event-form button[type="submit"]'); await wait(700);
+  same([!!(await p.$("#choose-layer")), !!(await p.$("#event-form"))], [false, true], "a series opens without asking");
+  await p.click('#event-form button[type="submit"]');
+  await p.waitForSelector('#choose-layer [data-choose="following"]');
+  await p.click('#choose-layer [data-choose="following"]'); await wait(700);
   same((await calls("end_series_before")).map(a => a.masterId), ["ser-1"], "series ended before this one");
   await clear();
   await p.evaluate(id => openEventEditor(id, "timed"), await idOf("Their meeting")); await wait(300);
