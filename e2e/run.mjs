@@ -3193,8 +3193,10 @@ test("calendar: new repeating event, edit sends only changes, series and invites
   expect(edit && !("notes" in edit.fields) && !("attendees" in edit.fields), "edit sends only what changed", edit);
   await clear();
   p.evaluate(id => openEventEditor(id, "timed"), await idOf("Weekly sync")); await wait(300);
-  await p.click('#choose-layer [data-choose="following"]'); await wait(500);
-  await p.click('#event-form button[type="submit"]'); await wait(700);
+  same([!!(await p.$("#choose-layer")), !!(await p.$("#event-form"))], [false, true], "a series opens without asking");
+  await p.click('#event-form button[type="submit"]');
+  await p.waitForSelector('#choose-layer [data-choose="following"]');
+  await p.click('#choose-layer [data-choose="following"]'); await wait(700);
   same((await calls("end_series_before")).map(a => a.masterId), ["ser-1"], "series ended before this one");
   await clear();
   await p.evaluate(id => openEventEditor(id, "timed"), await idOf("Their meeting")); await wait(300);
@@ -3420,6 +3422,29 @@ test("Month opens at its first week after Week was scrolled to the working hours
   expect(weekTop > 0, "the week grid scrolls", weekTop);
   const monthTop = await p.evaluate(() => { calView = "month"; render(); return document.getElementById("cal").scrollTop; });
   same(monthTop, 0, "Month starts at the top");
+});
+
+test("a busy month day shows two events and how many more; a series opens without asking (#291)", { fake: true, tz: true }, async ({ p }) => {
+  await p.evaluate(() => {
+    const base = events.find(e => e.live) || events[0];
+    const day = dayFromDate(new Date());
+    for (let i = 0; i < 5; i++) events.push(Object.assign({}, base, { id: "busy" + i, eventId: "busy" + i, title: "Busy " + i, day, start: 8 * 60 + i * 30, end: 8 * 60 + i * 30 + 20, seriesMasterId: "", kind: "singleInstance" }));
+    calFocus = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    setView("calendar");
+    calView = "month";
+    render();
+  });
+  await wait(500);
+  const cell = ".month-day.today";
+  same(await p.$$eval(cell + " [data-event]", els => els.length), 2, "two events stay in the cell");
+  const more = await p.$eval(cell + " [data-month-more]", el => el.textContent);
+  expect(/^\+\d+ more$/.test(more), "the rest are counted", more);
+  await p.click(cell + " [data-month-more]"); await wait(400);
+  same(await p.evaluate(() => calView), "day", "+N more opens that day");
+  await p.evaluate(() => { calView = "week"; calFocus = new Date(Date.now() + 86400000); render(); }); await wait(600);
+  await p.click('.event[data-event="occ-1"]'); await wait(400);
+  same([!!(await p.$(".choose-dialog")), !!(await p.$("#event-form"))], [false, true], "a series opens without asking");
+  await p.keyboard.press("Escape"); await wait(200);
 });
 
 test("calendar: an event over two days moves as a whole; a series occurrence asks this one or all (#101)", { fake: true, tz: true, setup: () => { window.__span = true; } }, async ({ p, calls, clear }) => {

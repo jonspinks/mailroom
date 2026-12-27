@@ -453,6 +453,28 @@ function endDrag() {
   setTimeout(() => { calDragged = false; }, 0);
 }
 
+// Escape, or the pointer being taken away, drops a drag without saving (#291).
+function followDrag(el, onFinish) {
+  let settled = false;
+  const finish = (dropped) => {
+    if (settled) return;
+    settled = true;
+    el.removeEventListener("pointercancel", drop);
+    document.removeEventListener("keydown", onKey, true);
+    onFinish(dropped);
+  };
+  const drop = () => finish(true);
+  const onKey = (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    finish(true);
+  };
+  el.addEventListener("pointercancel", drop);
+  document.addEventListener("keydown", onKey, true);
+  return () => finish(false);
+}
+
 function bindCalendarDrag(root) {
   // Drag on empty space to create.
   root.querySelectorAll('.daycol[data-slot="time"]').forEach(col => {
@@ -468,14 +490,15 @@ function bindCalendarDrag(root) {
         const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
         paintGhost(col, a, b, "", "New event");
       };
-      const up = () => {
+      const up = followDrag(col, (dropped) => {
         col.removeEventListener("pointermove", move);
         col.removeEventListener("pointerup", up);
         if (!moved) return;
         const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
         endDrag();
+        if (dropped) return;
         openEventForm({ day: Number(col.dataset.day), start: a, end: Math.min(b, 24 * 60) });
-      };
+      });
       col.setPointerCapture(down.pointerId);
       col.addEventListener("pointermove", move);
       col.addEventListener("pointerup", up);
@@ -495,13 +518,13 @@ function bindCalendarDrag(root) {
           if (Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
           dragged = calDragged = true;
         };
-        const up = () => {
+        const up = followDrag(btn, (dropped) => {
           btn.removeEventListener("pointermove", move);
           btn.removeEventListener("pointerup", up);
           if (!dragged) return;
           endDrag();
-          toast("This calendar is read-only.");
-        };
+          if (!dropped) toast("This calendar is read-only.");
+        });
         btn.setPointerCapture(down.pointerId);
         btn.addEventListener("pointermove", move);
         btn.addEventListener("pointerup", up);
@@ -529,14 +552,15 @@ function bindCalendarDrag(root) {
         target = { day: Number(over.dataset.day), start, end: start + length };
         paintGhost(over, target.start, target.end, eventFace(ev), ev.title);
       };
-      const up = () => {
+      const up = followDrag(btn, (dropped) => {
         btn.removeEventListener("pointermove", move);
         btn.removeEventListener("pointerup", up);
         btn.classList.remove("dragging");
         if (!moved) return;
         endDrag();
+        if (dropped) return;
         if (target && (target.day !== ev.day || target.start !== ev.start || target.end !== ev.end)) moveCalendarEvent(ev, target);
-      };
+      });
       btn.setPointerCapture(down.pointerId);
       btn.addEventListener("pointermove", move);
       btn.addEventListener("pointerup", up);
@@ -566,19 +590,19 @@ function bindCalendarDrag(root) {
         over = cell && root.contains(cell) ? cell : null;
         mark(over);
       };
-      const up = () => {
+      const up = followDrag(chip, (dropped) => {
         chip.removeEventListener("pointermove", move);
         chip.removeEventListener("pointerup", up);
         chip.classList.remove("dragging");
         mark(null);
         if (!moved) return;
         endDrag();
-        if (!over || !home) return;
+        if (dropped || !over || !home) return;
         const days = Number(over.dataset.day) - Number(home.dataset.day);
         if (!days) return;
         if (calendarReadOnly(ev.calendar)) return toast("This calendar is read-only.");
         shiftCalendarEvent(ev, kind, days, 0);
-      };
+      });
       chip.setPointerCapture(down.pointerId);
       chip.addEventListener("pointermove", move);
       chip.addEventListener("pointerup", up);
@@ -956,7 +980,7 @@ function bindCalendarClicks(root) {
   bindCalendarDrag(root);
   root.querySelectorAll("[data-slot]").forEach(cell => {
     cell.addEventListener("contextmenu", (ev) => {
-      if (ev.target.closest("[data-event], [data-allday-toggle]")) return;
+      if (ev.target.closest("[data-event], [data-allday-toggle], [data-month-more]")) return;
       ev.preventDefault();
       const day = Number(cell.dataset.day);
       let minute = calendarCursor ? calendarCursor.minute : null;
@@ -969,7 +993,7 @@ function bindCalendarClicks(root) {
       showSlotMenu(ev.clientX, ev.clientY);
     });
     cell.addEventListener("click", (ev) => {
-      if (ev.target.closest("[data-event], [data-allday-toggle]") || calDragged) return;
+      if (ev.target.closest("[data-event], [data-allday-toggle], [data-month-more]") || calDragged) return;
       const day = Number(cell.dataset.day);
       calendarCursor = { day, minute: calendarCursor ? calendarCursor.minute : null };
       if (cell.dataset.slot === "all") {
@@ -1166,13 +1190,15 @@ function renderCalendar() {
       const outside = date.getMonth() !== calFocus.getMonth();
       const today = isToday(date);
       const on = eventsOn(day);
-      const chips = on.whole.map(e =>
-        `<button class="chip ${eventFace(e)}" type="button" data-event="${e.id}" data-kind="all">${esc(showAsTag(e) + e.title)}</button>`
-      ).concat(on.timed.slice().sort((a, b) => a.start - b.start).map(e =>
-        `<button class="chip ${eventFace(e)}" type="button" data-event="${e.id}" data-kind="timed">${esc(fmt(e.start) + " " + showAsTag(e) + e.title)}</button>`
-      )).join("");
+      const chipsOf = (list, kind) => list.map(e =>
+        `<button class="chip ${eventFace(e)}" type="button" data-event="${e.id}" data-kind="${kind}">${esc((kind === "timed" ? fmt(e.start) + " " : "") + showAsTag(e) + e.title)}</button>`
+      );
+      const ordered = chipsOf(on.whole, "all").concat(chipsOf(on.timed.slice().sort((a, b) => a.start - b.start), "timed"));
+      const shown = ordered.slice(0, MONTH_SHOWN);
+      const hidden = ordered.length - shown.length;
+      const more = hidden > 0 ? `<button class="chip allday-more" type="button" data-month-more data-open-day="${day}" title="Show this day">+${hidden} more</button>` : "";
       const here = cursor.day === day;
-      return `<div class="month-day${outside ? " outside" : ""}${today ? " today" : ""}${here ? " cal-cursor" : ""}" data-slot="month" data-day="${day}" role="gridcell" tabindex="${here ? 0 : -1}" aria-selected="${here}" aria-label="${esc(formatDayLong(day) + (on.whole.length + on.timed.length ? ", " + (on.whole.length + on.timed.length) + " events" : ""))}"><span class="num">${date.getDate()}</span>${chips}</div>`;
+      return `<div class="month-day${outside ? " outside" : ""}${today ? " today" : ""}${here ? " cal-cursor" : ""}" data-slot="month" data-day="${day}" role="gridcell" tabindex="${here ? 0 : -1}" aria-selected="${here}" aria-label="${esc(formatDayLong(day) + (on.whole.length + on.timed.length ? ", " + (on.whole.length + on.timed.length) + " events" : ""))}"><span class="num">${date.getDate()}</span>${shown.join("")}${more}</div>`;
     }).join("");
     document.querySelector(".calendar").style.setProperty("--month-weeks", String(dates.length / 7));
     // Week and Day leave #cal scrolled to the working hours; Month opens at
@@ -1275,6 +1301,7 @@ function renderCalendar() {
 }
 
 var ALLDAY_SHOWN = 2;
+var MONTH_SHOWN = 2;
 var ALLDAY_CHIP_PX = 39;
 var allDayOpen = (() => { try { return localStorage.getItem("mailroom-allday-open") === "1"; } catch (e) { return false; } })();
 
@@ -1757,6 +1784,19 @@ async function saveLiveEvent(job) {
     showAs: showAsOf({ showAs: data.get("showas") })
   };
   const editing = !!seed.id;
+  if (editing && inRecurringSeries(seed)) {
+    const scope = await chooseSeriesScope("Save", title);
+    if (!scope) return;
+    seed.scope = scope;
+    if (scope !== "this" && !seed.series) {
+      try {
+        seed.series = await tauriInvoke("event_series", { email: acct.email, masterId: seed.seriesMasterId });
+      } catch (err) {
+        fail(String(err && err.message || err || "The series could not be read."));
+        return;
+      }
+    }
+  }
   // An event over several days is shown a day at a time, and the form holds
   // one day of it. Saved as that, a title change would cut a three-day event
   // down to the day that was opened. With its times left alone it keeps its
@@ -1971,18 +2011,12 @@ async function openEventEditor(id, kind) {
   const ev = findCalendarEvent(id, kind);
   if (!ev || eventBusySaving(ev)) return;
   const options = {};
+  // How it repeats is shown in the editor. Whether a save changes this event
+  // or the series is asked when you save, not before you have changed anything (#291).
   if (inRecurringSeries(ev)) {
-    const scope = await chooseSeriesScope("Open", ev.title);
-    if (!scope) return;
-    options.scope = scope;
-    if (scope !== "this") {
-      try {
-        options.series = await tauriInvoke("event_series", { email: accounts[ev.account].email, masterId: ev.seriesMasterId });
-      } catch (err) {
-        toast(String(err && err.message || err || "The series could not be read."));
-        return;
-      }
-    }
+    try {
+      options.series = await tauriInvoke("event_series", { email: accounts[ev.account].email, masterId: ev.seriesMasterId });
+    } catch (err) {}
   }
   openEventForm({
     id: ev.id,
