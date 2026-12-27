@@ -5241,7 +5241,7 @@ test("Add calendar makes it on the Microsoft account, keeps it through the next 
   same((await names()).some(c => c[0] === "AAMkNew1"), false, "deleted elsewhere later, it goes");
   // Gmail's sign-in doesn't cover this.
   await p.evaluate(() => { Object.values(accounts).forEach(a => { a.provider = "google"; }); activeProfile = "personal"; render(); }); await wait(150); await open();
-  expect((await p.$eval("#add-cal-pane", e => e.textContent)).includes("calendar.google.com"), "Gmail: where to make one");
+  same(await p.$eval("#add-cal-pane .add-cal-note", e => e.textContent), "Mailroom can make calendars on Microsoft accounts. For Gmail, make it at calendar.google.com and it shows here after the next sync.", "Gmail: where to make one");
 });
 
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
