@@ -89,6 +89,8 @@ jobs:
         run: scripts/test-mailroom-release scripts/mailroom-release
       - name: Updating
         run: scripts/test-mailroom-update
+      - name: One version everywhere
+        run: scripts/check-version
 
   browser:
     runs-on: ubuntu-24.04
