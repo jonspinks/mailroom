@@ -2146,9 +2146,9 @@ async fn apply_mail(
         }
         let requested = email.unwrap_or_default();
         let destination = destination.unwrap_or_default();
-        // Microsoft changes one message at a time and can stop part way. What
-        // it did change is recorded below before the refusal is reported, or
-        // the cache would keep ids the server no longer has.
+        // What did change is recorded below before a refusal is reported, or
+        // the cache would keep ids the server no longer has. The requests
+        // themselves go together, so one refusal does not leave the rest unsent.
         let (done, moved, failed) = if auth::is_google(requested.trim()) {
             // A Gmail move takes the label of the folder the mail was in.
             let moved = google::apply_mail(requested.trim(), &kind, &message_ids, &destination, source.as_deref().unwrap_or(""))?;

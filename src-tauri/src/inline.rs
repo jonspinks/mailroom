@@ -163,7 +163,7 @@ fn pick_images(items: &[serde_json::Value], from: usize, have: usize, total: i64
 }
 
 /// `work` on every job, a few at a time, with the answers in the jobs' order.
-fn in_order<J: Sync, R: Send>(jobs: &[J], workers: usize, work: impl Fn(&J) -> Option<R> + Sync) -> Vec<Option<R>> {
+pub(crate) fn in_order<J: Sync, R: Send>(jobs: &[J], workers: usize, work: impl Fn(&J) -> Option<R> + Sync) -> Vec<Option<R>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::Mutex::new((0..jobs.len()).map(|_| None).collect::<Vec<Option<R>>>());
     std::thread::scope(|scope| {

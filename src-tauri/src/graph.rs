@@ -1755,20 +1755,49 @@ pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<Strin
 }
 
 /// List rows for these ids, with the folder each is in. One that has gone
-/// since is left out.
+/// since is left out. Twenty at a time: one $batch instead of one GET each (#296).
 pub fn messages_by_id(email: &str, ids: &[String]) -> Result<Vec<MailSearchHit>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let token = auth::access_token_for(email)?;
     let client = http_client()?;
     let mut out = Vec::new();
-    for id in ids {
-        let url = message_by_id_url(id)?;
-        match graph_get(&client, &token, &url) {
-            Ok(value) => out.extend(hit_from(value)),
-            Err(err) if id_not_found(&err) => {}
-            Err(err) => return Err(err),
+    for chunk in ids.chunks(20) {
+        let reply = graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &message_batch(chunk)?)?;
+        let responses = reply["responses"].as_array().cloned().unwrap_or_default();
+        let mut found = vec![None; chunk.len()];
+        for item in responses {
+            let Some(index) = item["id"].as_str().and_then(|id| id.parse::<usize>().ok()) else { continue };
+            if index >= chunk.len() {
+                continue;
+            }
+            let status = item["status"].as_u64().unwrap_or(0);
+            if status == 200 {
+                found[index] = hit_from(item["body"].clone());
+            } else if status == 404 || status == 400 {
+                found[index] = None;
+            } else {
+                return Err(format!("Graph refused the request ({status})."));
+            }
         }
+        out.extend(found.into_iter().flatten());
     }
     Ok(out)
+}
+
+fn message_batch(ids: &[String]) -> Result<serde_json::Value, String> {
+    let requests = ids
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(i, id)| {
+            let url = message_by_id_url(id)?;
+            let path = url.strip_prefix("https://graph.microsoft.com/v1.0").unwrap_or(&url);
+            Ok(serde_json::json!({ "id": i.to_string(), "method": "GET", "url": path }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(serde_json::json!({ "requests": requests }))
 }
 
 /// Every message in a conversation, from any folder, so a thread can show
@@ -2459,9 +2488,9 @@ fn moved_id(from: &str, reply: &serde_json::Value) -> Option<MovedId> {
     Some(MovedId { from: from.to_string(), to: to.to_string() })
 }
 
-/// What a run of mail actions did. It stops at the first refusal, and the
-/// messages before that one were changed on the server all the same, so the
-/// caller records `done` and `moved` in the cache before it reports `failed`.
+/// What a run of mail actions did. A refusal is remembered, and the rest are
+/// still sent: three at a time, which is what the mailbox allows at once.
+/// The caller records `done` and `moved` before it reports `failed`.
 #[derive(Debug, Default, PartialEq)]
 pub struct MailApplied {
     /// The ids, as asked, whose action went through.
@@ -2472,10 +2501,9 @@ pub struct MailApplied {
 
 /// An error here is before anything was sent: nothing changed.
 ///
-/// One request per message, in order. Graph's JSON $batch would cut the
-/// round trips, but it runs a mailbox's requests under the same limit of
-/// four at once and answers the rest 429 inside a 200, each to be read and
-/// retried on its own; that is not worth it for at most 40 messages.
+/// Three requests at a time. A refusal is kept and the others still go:
+/// stopping at the first one left the rest of a delete or a move waiting
+/// on another click (#296).
 pub fn apply_mail(email: &str, kind: &str, message_ids: &[String], destination: &str) -> Result<MailApplied, String> {
     if message_ids.is_empty() {
         return Err("Choose a message.".into());
@@ -2495,25 +2523,29 @@ pub fn apply_mail(email: &str, kind: &str, message_ids: &[String], destination: 
 fn apply_each(
     message_ids: &[String],
     requests: &[MailRequest],
-    mut send: impl FnMut(&MailRequest) -> Result<serde_json::Value, String>,
+    send: impl Fn(&MailRequest) -> Result<serde_json::Value, String> + Sync,
 ) -> MailApplied {
+    let jobs: Vec<(&String, &MailRequest)> = message_ids.iter().zip(requests).collect();
+    let answers = crate::inline::in_order(&jobs, 3, |(id, request)| {
+        let moves = |key: &str| request.body.get(key) == Some(&serde_json::json!(true));
+        let relocates = request.url.ends_with("/move")
+            || (request.url.ends_with("/markAsJunk") || request.url.ends_with("/markAsNotJunk")) && (moves("MoveToJunk") || moves("MoveToInbox"))
+            || request.url.ends_with("/reportMessage") && moves("IsMessageMoveRequested");
+        Some(((*id).clone(), relocates, send(request)))
+    });
     let mut applied = MailApplied::default();
-    for (id, request) in message_ids.iter().zip(requests) {
-        let reply = match send(request) {
+    for (id, relocates, reply) in answers.into_iter().flatten() {
+        let reply = match reply {
             Ok(reply) => reply,
             Err(err) => {
-                applied.failed = Some(err);
-                break;
+                if applied.failed.is_none() {
+                    applied.failed = Some(err);
+                }
+                continue;
             }
         };
         applied.done.push(id.clone());
-        // A move gives the message a new id; so do junk, not junk and a
-        // phishing report that moves it.
-        let moves = |key: &str| request.body.get(key) == Some(&serde_json::json!(true));
-        if request.url.ends_with("/move")
-            || (request.url.ends_with("/markAsJunk") || request.url.ends_with("/markAsNotJunk")) && (moves("MoveToJunk") || moves("MoveToInbox"))
-            || request.url.ends_with("/reportMessage") && moves("IsMessageMoveRequested")
-        {
+        if relocates {
             applied.moved.extend(moved_id(id.trim(), &reply));
         }
     }
@@ -4139,21 +4171,21 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_move_keeps_the_ones_before_it() {
+    fn a_failed_move_keeps_the_ones_that_went_through() {
         let ids: Vec<String> = ["a", "b", "c"].iter().map(|id| id.to_string()).collect();
         let requests: Vec<MailRequest> = ids.iter().map(|id| move_request(id, "dest").unwrap()).collect();
-        let mut sent = 0;
+        let sent = std::sync::atomic::AtomicUsize::new(0);
         let applied = apply_each(&ids, &requests, |request| {
-            sent += 1;
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if request.url.contains("/messages/b/") {
                 return Err("Graph refused the request (404 Not Found). ".to_string());
             }
-            Ok(serde_json::json!({ "id": "new-a" }))
+            let id = request.url.split("/messages/").nth(1).unwrap_or("").trim_end_matches("/move");
+            Ok(serde_json::json!({ "id": format!("new-{id}") }))
         });
-        // It stops at the refusal: "c" was never sent.
-        assert_eq!(sent, 2);
-        assert_eq!(applied.done, vec!["a".to_string()]);
-        assert_eq!(applied.moved, vec![MovedId { from: "a".into(), to: "new-a".into() }]);
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 3, "a refusal does not stop the rest");
+        assert_eq!(applied.done, vec!["a".to_string(), "c".to_string()]);
+        assert_eq!(applied.moved, vec![MovedId { from: "a".into(), to: "new-a".into() }, MovedId { from: "c".into(), to: "new-c".into() }]);
         assert!(applied.failed.as_deref().unwrap().contains("404"));
 
         let all = apply_each(&ids, &requests, |_| Ok(serde_json::Value::Null));
@@ -4169,6 +4201,16 @@ mod tests {
         let phish = vec![mail_action_request("phish", "a").unwrap()];
         let reported = apply_each(&ids[..1], &phish, |_| Ok(serde_json::json!({ "id": "junk-a" })));
         assert_eq!(reported.moved, vec![MovedId { from: "a".into(), to: "junk-a".into() }]);
+    }
+
+    #[test]
+    fn messages_are_read_in_one_batch() {
+        let ids = vec!["id0".to_string(), "id1".to_string()];
+        let body = message_batch(&ids).unwrap();
+        let requests = body["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1]["url"].as_str().unwrap().starts_with("/me/messages/id1?"));
+        assert!(message_batch(&[" ".into()]).is_err());
     }
 
     #[test]

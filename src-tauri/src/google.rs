@@ -1451,8 +1451,9 @@ fn modify(client: &reqwest::blocking::Client, token: &str, ids: &[String], add: 
 }
 
 fn each(client: &reqwest::blocking::Client, token: &str, ids: &[String], action: &str) -> Result<(), String> {
-    for id in ids {
-        match call(client, token, "POST", &format!("{GMAIL}/messages/{}/{action}", seg(id)), None) {
+    let results = parallel(ids, |id| call(client, token, "POST", &format!("{GMAIL}/messages/{}/{action}", seg(id)), None));
+    for result in results {
+        match result {
             Ok(_) | Err((404, _)) => {}
             Err(failure) => return Err(refused(failure)),
         }
