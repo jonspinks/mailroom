@@ -3707,7 +3707,7 @@ document.addEventListener("keydown", (ev) => {
   }
   if (view !== "mail") return;
   const conv = currentConversation();
-  const several = picked.size > 1;
+  const several = picked.size > 0;
   const lower = key.length === 1 ? key.toLowerCase() : key;
   if (ctrl && lower === "z") { ev.preventDefault(); undoLastMove(); return; }
   if (ctrl && lower === "a") { ev.preventDefault(); pickAll(); return; }
@@ -3775,6 +3775,13 @@ function startMailGhost(row, ev) {
   ghost.classList.add("mail-ghost");
   ghost.setAttribute("aria-hidden", "true");
   ghost.style.width = rect.width + "px";
+  const dragging = messages.find(m => m.id === row.dataset.id);
+  if (dragging && picked.has(dragging.thread) && picked.size > 1) {
+    const count = document.createElement("span");
+    count.className = "mail-ghost-count";
+    count.textContent = String(picked.size);
+    ghost.append(count);
+  }
   mailGhost = { el: ghost, dx: ev.clientX - rect.left, dy: ev.clientY - rect.top };
   moveMailGhost(ev.clientX, ev.clientY);
   document.body.append(ghost, blankDragImage);
@@ -3846,7 +3853,9 @@ folderPane.addEventListener("drop", (ev) => {
   if (!draggedMail) return;
   if (catName) {
     ev.preventDefault();
-    const targets = rowTargets(draggedMail.id, draggedMail.child);
+    const acct = cat.dataset.acct;
+    let targets = actionTargets(draggedMail.id, draggedMail.child);
+    if (acct && acct !== "all") targets = targets.filter(m => m.account === acct);
     draggedMail = null;
     endMailGhost();
     addCategories(targets, catName);
@@ -3854,10 +3863,13 @@ folderPane.addEventListener("drop", (ev) => {
   }
   if (!key) return;
   ev.preventDefault();
-  const targets = rowTargets(draggedMail.id, draggedMail.child);
+  const acct = el.dataset.acct;
+  let targets = actionTargets(draggedMail.id, draggedMail.child);
+  if (acct && acct !== "all") targets = targets.filter(m => m.account === acct);
   draggedMail = null;
   endMailGhost();
-  moveToFolder(targets, key);
+  const accountIds = new Set(targets.map(m => m.account));
+  accountIds.forEach(accountId => moveToFolder(targets.filter(m => m.account === accountId), key));
 });
 
 function selfAddress(id) {
@@ -5790,6 +5802,18 @@ function rowTargets(id, child) {
   return messages.filter(m => m.thread === msg.thread && messageBox(m) === messageBox(msg) && m.account === msg.account);
 }
 
+// The row menu, a drop and the hover buttons. A child row is one message,
+// unless its conversation is selected: then the whole selection is the target.
+function actionTargets(id, child) {
+  const msg = messages.find(m => m.id === id);
+  if (!msg) return [];
+  if (picked.has(msg.thread)) {
+    const list = pickedMessages();
+    if (list.length) return list;
+  }
+  return rowTargets(id, child);
+}
+
 function moveConversation(conv, next, serverKind) {
   const threads = [...new Set((conv.messages || []).map(m => m.thread).filter(Boolean))];
   const openThread = (messages.find(m => m.id === selected) || {}).thread;
@@ -6785,13 +6809,14 @@ function showFolderMenu(x, y, acct, folder) {
 
 function showRowMenu(x, y, id, child) {
   const menu = document.getElementById("row-menu");
-  const targets = rowTargets(id, child);
+  const targets = actionTargets(id, child);
+  const one = rowTargets(id, child);
   const junked = targets.some(m => serverMessage(m) && inJunk(m));
   const back = !junked && targets.some(canMoveToInbox);
   const reportable = !junked && targets.some(canReportJunk);
   const phishable = !junked && targets.some(canReportPhish);
   const google = targets.some(m => isGoogleAccount(m.account));
-  const invite = rowInvite(targets);
+  const invite = rowInvite(one);
   const answered = invite && invite.liveInvite ? invite.liveInvite.response : "";
   const rsvpItem = key => `<button type="button" role="menuitemradio" data-act="rsvp-${key}" data-invite="${esc(invite.id)}" aria-checked="${answered === key ? "true" : "false"}">${label(key)}</button>`;
   menu.innerHTML = `
@@ -6807,11 +6832,11 @@ function showRowMenu(x, y, id, child) {
     <button type="button" role="menuitem" data-act="snooze">Snooze…</button>${(steps => steps.length ? `
     <div class="menu-rule"></div>${steps.map(step => `
     <button type="button" role="menuitem" data-act="quick-step" data-step="${esc(step.id)}" title="${esc(stepSummary(step))}">${esc(step.name)}</button>`).join("")}
-    <div class="menu-rule"></div>` : "")(targets.some(m => m.draft || m.pendingSend) ? [] : stepsFor(targets))}${sweepSource(targets) ? `
+    <div class="menu-rule"></div>` : "")(targets.some(m => m.draft || m.pendingSend) ? [] : stepsFor(targets))}${sweepSource(one) ? `
     <button type="button" role="menuitem" data-act="sweep">Sweep…</button>` : ""}
     ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messages.find(x => x.id === id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
-    <button type="button" role="menuitem" data-act="alert-sender">Always alert me for mail from ${esc(m.from || email)}</button>` : ""; })()}${focusedInbox && !google && rowTargets(id, child).some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
-      const to = rowTargets(id, child).every(m => focusOf(m) === "other") ? "focused" : "other";
+    <button type="button" role="menuitem" data-act="alert-sender">Always alert me for mail from ${esc(m.from || email)}</button>` : ""; })()}${focusedInbox && !google && targets.some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
+      const to = targets.every(m => focusOf(m) === "other") ? "focused" : "other";
       const label = to === "other" ? "Other" : "Focused";
       return `
     <div class="menu-rule"></div>
@@ -6968,23 +6993,30 @@ document.getElementById("row-menu").onclick = (ev) => {
     return;
   }
   const focusAct = /^focus-(always-)?(focused|other)$/.exec(btn.dataset.act || "");
-  if (focusAct) { moveFocus(rowTargets(id, child), focusAct[2], !!focusAct[1]); return; }
+  if (focusAct) { moveFocus(actionTargets(id, child), focusAct[2], !!focusAct[1]); return; }
   // As a double-click on the row does.
   if (btn.dataset.act === "open-window") popOutMessage(id);
-  else if (btn.dataset.act === "to-inbox") moveToInbox(rowTargets(id, child));
-  else if (btn.dataset.act === "report-junk") reportJunk(rowTargets(id, child));
-  else if (btn.dataset.act === "report-phish") reportPhish(rowTargets(id, child));
-  else if (btn.dataset.act === "not-junk") notJunk(rowTargets(id, child));
-  else if (btn.dataset.act === "move") showMoveDialog(rowTargets(id, child));
-  else if (btn.dataset.act === "quick-step") runQuickStep(loadSteps().find(step => step.id === btn.dataset.step), rowTargets(id, child));
-  else if (btn.dataset.act === "snooze") snoozeMessages(rowTargets(id, child));
-  else if (btn.dataset.act === "flag-menu") { const x = Number(menu.dataset.x) || 0, y = Number(menu.dataset.y) || 0, list = rowTargets(id, child); setTimeout(() => showFlagMenu(x, y, list), 0); }
+  else if (btn.dataset.act === "to-inbox") moveToInbox(actionTargets(id, child));
+  else if (btn.dataset.act === "report-junk") reportJunk(actionTargets(id, child));
+  else if (btn.dataset.act === "report-phish") reportPhish(actionTargets(id, child));
+  else if (btn.dataset.act === "not-junk") notJunk(actionTargets(id, child));
+  else if (btn.dataset.act === "move") showMoveDialog(actionTargets(id, child));
+  else if (btn.dataset.act === "quick-step") runQuickStep(loadSteps().find(step => step.id === btn.dataset.step), actionTargets(id, child));
+  else if (btn.dataset.act === "snooze") snoozeMessages(actionTargets(id, child));
+  else if (btn.dataset.act === "flag-menu") { const x = Number(menu.dataset.x) || 0, y = Number(menu.dataset.y) || 0, list = actionTargets(id, child); setTimeout(() => showFlagMenu(x, y, list), 0); }
   else if (btn.dataset.act === "sweep") sweep(sweepSource(rowTargets(id, child)));
   else if (btn.dataset.act === "rule") createRuleFrom(id);
   else if (btn.dataset.act === "alert-sender") alertFromSender(id);
-  else if (btn.dataset.act === "categorize") showCategoryMenu(Number(menu.dataset.x) || 200, Number(menu.dataset.y) || 200, rowTargets(id, child));
-  else if (btn.dataset.act === "unread") markUnread(id);
-  else markRead(id, !child);
+  else if (btn.dataset.act === "categorize") showCategoryMenu(Number(menu.dataset.x) || 200, Number(menu.dataset.y) || 200, actionTargets(id, child));
+  else if (btn.dataset.act === "unread") {
+    const msg = messages.find(m => m.id === id);
+    if (msg && picked.has(msg.thread)) setUnread(actionTargets(id, child), true, true);
+    else markUnread(id);
+  } else if (btn.dataset.act === "read") {
+    const msg = messages.find(m => m.id === id);
+    if (msg && picked.has(msg.thread)) setUnread(withThreadSent(actionTargets(id, child)), false, true);
+    else markRead(id, !child);
+  } else markRead(id, !child);
 };
 syncThemeControl();
 document.addEventListener("click", (ev) => {
@@ -8067,7 +8099,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.6.4";
+const APP_VERSION = "2.7.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

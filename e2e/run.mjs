@@ -144,6 +144,32 @@ test("archiving or deleting the open conversation opens the next one, not the ne
   same(await p.evaluate(() => selected), null, "an empty list leaves nothing open");
 });
 
+test("a selection is what the hover buttons and Delete act on (#280)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  const boxOf = id => p.evaluate(id => messageBox(messages.find(m => m.id === id)), id);
+  await p.evaluate(() => {
+    ["m1", "m2"].forEach(id => picked.add(messages.find(m => m.id === id).thread));
+    render();
+  });
+  await wait(200);
+  const count = await p.evaluate(() => {
+    const row = document.querySelector('.row[data-id="m2"]');
+    startMailGhost(row, { clientX: 30, clientY: 30, dataTransfer: { setDragImage() {} } });
+    const text = (document.querySelector(".mail-ghost-count") || {}).textContent || "";
+    endMailGhost();
+    return text;
+  });
+  same(count, "2", "the drag image shows how many");
+  await p.evaluate(() => document.querySelector('[data-row-archive="m2"]').click());
+  await wait(300);
+  same([await boxOf("m1"), await boxOf("m2"), await boxOf("m3")], ["archive", "archive", "inbox"], "both selected conversations are archived");
+  await p.evaluate(() => { picked.clear(); picked.add(messages.find(m => m.id === "m3").thread); selected = "m1"; box = "inbox"; render(); document.body.focus(); });
+  await wait(200);
+  await p.keyboard.press("Delete");
+  await wait(300);
+  same([await boxOf("m3"), await boxOf("m1")], ["trash", "archive"], "Delete takes the one selected row, not the open one");
+});
+
 test("a button-styled link keeps white text when Theme is System on a dark desktop (#289)", { fake: true }, async ({ p }) => {
   await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await p.evaluate(() => { document.documentElement.dataset.theme = "system"; });

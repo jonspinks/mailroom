@@ -1146,6 +1146,7 @@
   .row[aria-current="true"] { background: var(--row-on); }
   .row-wrap { position: relative; min-width: 0; }
   .mail-ghost { position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none; opacity: 0.9; border-radius: min(4px, var(--r-max)); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 18px rgba(0, 0, 0, 0.18); }
+  .mail-ghost-count { position: absolute; top: 6px; right: 8px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #0f6cbd; color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
   .drag-blank { position: fixed; top: -10px; left: -10px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   .row .when { min-width: 96px; text-align: right; }
   .row-actions {
