@@ -86,6 +86,7 @@
     "allow-mail-categories",
     "allow-create-category",
     "allow-recent-mail",
+    "allow-mentioned-mail",
     "allow-set-flag",
     "allow-flag-notes",
     "allow-set-categories",

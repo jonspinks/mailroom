@@ -1657,7 +1657,7 @@ function renderMailSettings(body) {
       <p class="field-hint">Mail from these senders, or with these words in the subject, always gets its own notification: in any folder, even one a rule moved it to; in Other; and even with the notification above off. Not Junk, Deleted, Sent or Drafts.</p>
       <div class="alert-list" id="alert-list"></div>
       <form class="alert-add" id="alert-add">
-        <select name="kind" aria-label="Kind"><option value="sender">From</option><option value="words">Subject has</option></select>
+        <select name="kind" aria-label="Kind"><option value="sender">From</option><option value="words">Subject has</option>${Object.values(accounts).some(a => a.provider !== "google") ? `<option value="mentions">Mail that mentions me</option>` : ""}</select>
         <input name="value" autocomplete="off" spellcheck="false" aria-label="Sender or words" placeholder="name@example.com, or @example.com">
         <select name="account" aria-label="Account"${Object.keys(accounts).length > 1 ? "" : " hidden"}><option value="">All accounts</option>${Object.entries(accounts).map(([id, a]) => `<option value="${esc(id)}">${esc(a.name || a.email)}</option>`).join("")}</select>
         <button class="ghost" type="submit">Add</button>

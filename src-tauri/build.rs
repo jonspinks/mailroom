@@ -133,6 +133,7 @@ fn main() {
             "mail_categories",
             "create_category",
             "recent_mail",
+            "mentioned_mail",
             "set_flag",
             "flag_notes",
             "set_categories",

@@ -5151,6 +5151,37 @@ test("@mentions: in an inline reply the line of names shows who was added, and C
   expect(!(await p.$eval("#compose-body", b => b.innerHTML)).includes("mailto:nadia"), "undone");
 });
 
+test("mail that mentions you: marked, filtered and alerted; without the marks when Microsoft refuses", { fake: true }, async ({ p, calls, clear }) => {
+  const marks = () => p.$$eval(".list .mention-mark", l => l.map(x => x.closest(".row").dataset.id));
+  const arrive = (id, name) => p.evaluate(([id, name]) => { window.__inbox.push({ id, thread: "conv-" + id, subject: "Note from " + name, fromName: name, fromEmail: name.toLowerCase() + "@example.org", received: new Date().toISOString(), preview: "Hi", bodyHtml: "<p>x</p>", unread: true, flagged: false, to: "", cc: "" }); }, [id, name]);
+  // Refused: mail comes in as ever, and it isn't asked again each time.
+  await clear();
+  await p.evaluate(() => { window.__mentionFail = "Graph refused the request (400 Bad Request)."; });
+  await arrive("n1", "Eve"); await p.evaluate(() => pollMail()); await wait(200);
+  await arrive("n2", "Finn"); await p.evaluate(() => pollMail()); await wait(200);
+  same([await p.evaluate(() => messages.some(m => m.id === "n2")), await marks()], [true, []], "mail is there, unmarked");
+  const asked = (await calls("mentioned_mail")).length;
+  expect(asked >= 1, "asked");
+  await arrive("n3", "Hal"); await p.evaluate(() => pollMail()); await wait(200);
+  same((await calls("mentioned_mail")).length, asked, "a refusal is not asked again straight away");
+  // Working: an alert for mentions only, a mark, and the filter.
+  await p.evaluate(() => { delete window.__mentionFail; Object.keys(mentionAsked).forEach(k => delete mentionAsked[k]); window.__mentions = ["n4"]; notifyNewMail = false; document.hasFocus = () => false; addAlert({ kind: "mentions", value: "" }); });
+  await arrive("n4", "Gus"); await arrive("n5", "Ivy"); await clear();
+  await p.evaluate(() => pollMail()); await wait(300);
+  same((await calls("notify_mail")).map(a => a.title), ["Gus"], "an alert for the one that mentions you");
+  same(await marks(), ["n4"], "and a mark on its row");
+  await clear(); await p.evaluate(() => pollMail()); await wait(200);
+  same((await calls("mentioned_mail")).length, 0, "no new mail, nothing to ask");
+  await p.evaluate(() => { const f = document.getElementById("mail-filter"); f.value = "mentions"; f.onchange(); }); await wait(200);
+  same(await p.$$eval(".list .row", l => l.map(x => x.dataset.id)), ["n4"], "Mentions me shows only those");
+  // In Settings, with nothing to type.
+  await p.evaluate(() => { saveAlertList([]); settingsPage = "mail"; setView("settings"); }); await wait(300);
+  await p.$eval("#alert-add [name=kind]", e => { e.value = "mentions"; e.dispatchEvent(new Event("change")); });
+  same(await p.$eval("#alert-add [name=value]", e => e.hidden), true, "no box to type in");
+  await p.click('#alert-add button[type="submit"]'); await wait(150);
+  same(await p.$$eval("#alert-list .alert-what", l => l.map(x => x.textContent)), ["Mail that mentions me"], "listed");
+});
+
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
   await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
   await p.click("#compose"); await wait(300);

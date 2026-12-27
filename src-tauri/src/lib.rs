@@ -1672,6 +1672,19 @@ async fn recent_mail(email: String, since: String) -> Result<Vec<graph::MailSear
     .await
 }
 
+/// Which mail @-mentions the owner, as ids. Gmail has no such mark.
+#[tauri::command]
+async fn mentioned_mail(email: String, since: String) -> Result<Vec<String>, String> {
+    in_background(move || {
+        let email = email.trim().to_string();
+        if auth::is_google(&email) {
+            return Ok(Vec::new());
+        }
+        graph::mentioned_mail(&email, &since)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_category(email: String, name: String, color: String) -> Result<mailbox::Category, String> {
     in_background(move || {
@@ -3080,6 +3093,7 @@ pub fn run() {
             mail_categories,
             create_category,
             recent_mail,
+            mentioned_mail,
             set_flag,
             flag_notes,
             set_categories,

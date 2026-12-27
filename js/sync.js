@@ -950,6 +950,7 @@ async function retryReach() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
+        await loadMentions(id);
         noteNewMail(id);
         await loadCachedDrafts(id);
       } catch (err) {
@@ -1188,6 +1189,7 @@ async function bootLiveMail() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
+        await loadMentions(id);
         noteNewMail(id);
         await loadCachedDrafts(id);
         if (view === "mail") render();
@@ -1256,6 +1258,51 @@ function notifiedMarks() {
 
 // Notify about unread Inbox mail newer than the last mail seen for this
 // account. The first look at an account only sets the mark.
+// ---- Mail that mentions you (2.5) ----
+// Which messages @-mention you, by account, from Microsoft's preview API.
+// It is asked again only when mail has come in since, and a refusal or a slow
+// answer holds nothing up: mail then simply has no marks.
+const MENTIONS_KEY = "mailroom-mentions";
+const MENTION_WAIT = 8000;
+const mentionAsked = {};
+let mentionSets = null;
+
+function mentionedIn(accountId) {
+  if (!mentionSets) {
+    mentionSets = {};
+    try {
+      Object.entries(JSON.parse(localStorage.getItem(MENTIONS_KEY) || "{}") || {}).forEach(([id, ids]) => { if (Array.isArray(ids)) mentionSets[id] = new Set(ids); });
+    } catch (e) {}
+  }
+  return mentionSets[accountId] || (mentionSets[accountId] = new Set());
+}
+
+function mentionsMe(m) {
+  return !!(m && m.account && mentionedIn(m.account).has(m.id));
+}
+
+async function loadMentions(accountId) {
+  const acct = accounts[accountId];
+  if (!inDesktop() || !acct || !acct.email || !acct.signedIn || acct.provider === "google") return;
+  const asked = mentionAsked[accountId] || (mentionAsked[accountId] = { newest: null, refused: 0, busy: false });
+  const newest = messages.reduce((top, m) => (m.live && m.account === accountId && m.received > top ? m.received : top), "");
+  if (asked.busy || asked.newest === newest || Date.now() - asked.refused < 6 * 3600 * 1000) return;
+  asked.busy = true;
+  const answer = tauriInvoke("mentioned_mail", { email: acct.email, since: syncSinceIso() }).then(ids => {
+    if (!Array.isArray(ids)) return;
+    asked.newest = newest;
+    const before = mentionedIn(accountId);
+    if (before.size === ids.length && ids.every(id => before.has(id))) return;
+    mentionSets[accountId] = new Set(ids);
+    try { localStorage.setItem(MENTIONS_KEY, JSON.stringify(Object.fromEntries(Object.entries(mentionSets).map(([id, set]) => [id, [...set]])))); } catch (e) {}
+    if (view === "mail") renderList();
+  }, err => {
+    // Offline is not a refusal: the next check asks again.
+    if (!couldNotReach(err)) asked.refused = Date.now();
+  }).finally(() => { asked.busy = false; });
+  await Promise.race([answer, new Promise(done => setTimeout(done, MENTION_WAIT))]);
+}
+
 // ---- Always alert me (#174) ----
 // Senders (an address, or @domain) and subject words that always get their
 // own notification: outside the Inbox too, from Other, and with general
@@ -1265,6 +1312,7 @@ const ALERT_KEY = "mailroom-alert-list";
 const ALERT_SEEN_KEY = "mailroom-alert-seen";
 
 function alertValueError(kind, value) {
+  if (kind === "mentions") return "";
   const v = String(value || "").trim();
   if (!v) return kind === "sender" ? "Enter an address, or @ and a domain." : "Enter a word or two.";
   if (v.length > 120) return "That is too long.";
@@ -1275,7 +1323,7 @@ function alertValueError(kind, value) {
 function alertList() {
   try {
     const list = JSON.parse(localStorage.getItem(ALERT_KEY) || "[]");
-    return Array.isArray(list) ? list.filter(e => e && (e.kind === "sender" || e.kind === "words") && !alertValueError(e.kind, e.value)) : [];
+    return Array.isArray(list) ? list.filter(e => e && (e.kind === "sender" || e.kind === "words" || e.kind === "mentions") && !alertValueError(e.kind, e.value)) : [];
   } catch (e) { return []; }
 }
 
@@ -1285,7 +1333,7 @@ function saveAlertList(list) {
 
 function addAlert(entry) {
   const list = alertList();
-  const value = String(entry.value || "").trim().toLowerCase();
+  const value = entry.kind === "mentions" ? "" : String(entry.value || "").trim().toLowerCase();
   const same = list.find(e => e.kind === entry.kind && e.value === value && (e.account || "") === (entry.account || ""));
   if (same) return same;
   const made = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: entry.kind, value, sound: !!entry.sound, open: !!entry.open, account: entry.account || "" };
@@ -1298,6 +1346,7 @@ function alertFor(m, accountId) {
   const subject = String(m.subject || "").toLowerCase();
   return alertList().find(e => {
     if (e.account && e.account !== accountId) return false;
+    if (e.kind === "mentions") return mentionedIn(accountId).has(m.id);
     if (e.kind === "sender") return e.value.startsWith("@") ? email.endsWith(e.value) : email === e.value;
     const words = e.value.split(/\s+/).filter(Boolean);
     return words.length > 0 && words.every(w => subject.includes(w));
@@ -1361,7 +1410,7 @@ async function checkAlertFolders(accountId) {
 }
 
 function alertLabel(e) {
-  return (e.kind === "sender" ? (e.value.startsWith("@") ? "Anyone at " + e.value.slice(1) : "From " + e.value) : "Subject has “" + e.value + "”")
+  return (e.kind === "mentions" ? "Mail that mentions me" : e.kind === "sender" ? (e.value.startsWith("@") ? "Anyone at " + e.value.slice(1) : "From " + e.value) : "Subject has “" + e.value + "”")
     + (e.account && accounts[e.account] ? " · " + (accounts[e.account].name || accounts[e.account].email) : "");
 }
 
@@ -1372,7 +1421,7 @@ function bindAlertSetting(body) {
   const note = body.querySelector("#alert-error");
   const kindSel = form.querySelector("[name=kind]");
   const input = form.querySelector("[name=value]");
-  kindSel.onchange = () => { input.placeholder = kindSel.value === "sender" ? "name@example.com, or @example.com" : "Words, all of them"; };
+  kindSel.onchange = () => { input.hidden = kindSel.value === "mentions"; input.placeholder = kindSel.value === "sender" ? "name@example.com, or @example.com" : "Words, all of them"; };
   const paint = () => {
     const list = alertList();
     listEl.innerHTML = list.length ? list.map(e => `<div class="alert-item" data-alert="${esc(e.id)}">
@@ -1391,7 +1440,7 @@ function bindAlertSetting(body) {
   };
   form.onsubmit = (ev) => {
     ev.preventDefault();
-    const kind = kindSel.value === "words" ? "words" : "sender";
+    const kind = ["words", "mentions"].includes(kindSel.value) ? kindSel.value : "sender";
     const problem = alertValueError(kind, input.value);
     note.hidden = !problem;
     note.textContent = problem;
@@ -1643,6 +1692,7 @@ async function pollMail() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
+        await loadMentions(id);
         noteNewMail(id);
         await checkAlertFolders(id);
       } catch (err) {

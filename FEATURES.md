@@ -23,7 +23,7 @@ compares them with this list, and opens an issue for anything new.
 |---|---|
 | Conversation view | ✅ newest first, with your replies from Sent |
 | Focused Inbox | ✅ Focused and Other, Always move for a sender (Gmail: its inbox tabs) |
-| Filters: unread, flagged, mentions… | ✅ Unread, Read, Flagged, Events |
+| Filters: unread, flagged, mentions… | ✅ Unread, Read, Flagged, Events; Mentions me (**M**) |
 | Choose when mail is marked as read | ✅ when opened, after 5 seconds, when you move on, or never (Settings > Mail); opening it in its own window always marks it read |
 | Group by date | ✅ Today, Yesterday, weekdays, Last week…; groups (Pinned too) fold to a count and stay folded between runs |
 | Message preview lines | ✅ none, 1 line or 2 lines (Settings > Appearance) |
@@ -72,7 +72,7 @@ compares them with this list, and opens an issue for anything new.
 | Send off with no recipients | ✅ Send and Send later stay off until To, Cc or Bcc has someone; Ctrl+Enter goes to To |
 | Copilot drafting | ✅ "Help me write" with your own Claude or Grok key |
 | Copilot summarise / ask | ✅ "Ask across mail", including PDF attachments |
-| @mentions | ✅ when writing: @ and a few letters, then a person; the name goes in as a link and they are added to To. Not yet: marking mail that mentions you |
+| @mentions | ✅ when writing: @ and a few letters, then a person; the name goes in as a link and they are added to To. When reading (**M**): an @ on mail that mentions you, a Mentions me filter, and alerts for it |
 | Loop components | ➖ |
 
 ## Organising

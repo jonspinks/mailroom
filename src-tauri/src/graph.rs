@@ -407,6 +407,31 @@ pub fn recent_mail(email: &str, since: &str) -> Result<Vec<MailSearchHit>, Strin
     Ok(value["value"].as_array().into_iter().flatten().cloned().filter_map(hit_from).collect())
 }
 
+/// Mail that @-mentions the owner, newest first. Microsoft has this only in
+/// its preview (beta) API, which can change or go: nothing else depends on
+/// the answer, and the page carries on without the marks when it fails.
+pub const MENTION_PAGE: usize = 500;
+
+pub fn mentioned_mail_url(since: &str) -> Result<String, String> {
+    let since = sync_stamp(since)?.unwrap_or("1970-01-01T00:00:00Z");
+    // Graph wants what it sorts by to come first in the filter.
+    let filter = path_segment(&format!("receivedDateTime ge {since} and mentionsPreview/isMentioned eq true"));
+    Ok(format!(
+        "https://graph.microsoft.com/beta/me/messages?$top={MENTION_PAGE}&$select=id&$orderby=receivedDateTime%20desc&$filter={filter}"
+    ))
+}
+
+pub fn mentioned_mail(email: &str, since: &str) -> Result<Vec<String>, String> {
+    let url = mentioned_mail_url(since)?;
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    Ok(message_ids(&graph_get(&client, &token, &url)?))
+}
+
+fn message_ids(value: &serde_json::Value) -> Vec<String> {
+    value["value"].as_array().into_iter().flatten().filter_map(|row| row["id"].as_str()).map(str::to_string).collect()
+}
+
 fn sync_stamp(since: &str) -> Result<Option<&str>, String> {
     let since = since.trim();
     if since.is_empty() {
@@ -4134,6 +4159,18 @@ mod tests {
         let row = serde_json::json!({ "id": "a", "singleValueExtendedProperties": [{ "id": "String {00062008-0000-0000-c000-000000000046} Id 0x8530", "value": " Reply by Friday " }] });
         assert_eq!(note_of(&row), "Reply by Friday");
         assert_eq!(note_of(&serde_json::json!({ "id": "b" })), "");
+    }
+
+    #[test]
+    fn mentions_are_asked_for_newest_first_and_read_as_ids() {
+        assert_eq!(
+            mentioned_mail_url("2026-12-05T16:30:00Z").unwrap(),
+            "https://graph.microsoft.com/beta/me/messages?$top=500&$select=id&$orderby=receivedDateTime%20desc&$filter=receivedDateTime%20ge%202026-12-05T16%3A30%3A00Z%20and%20mentionsPreview%2FisMentioned%20eq%20true"
+        );
+        assert!(mentioned_mail_url("").unwrap().contains("ge%201970-01-01T"));
+        assert!(mentioned_mail_url("x' or 1 eq 1").is_err());
+        assert_eq!(message_ids(&serde_json::json!({ "value": [{ "id": "a" }, { "odd": 1 }, { "id": "b" }] })), ["a", "b"]);
+        assert!(message_ids(&serde_json::json!({ "error": {} })).is_empty());
     }
 
     #[test]

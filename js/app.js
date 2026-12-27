@@ -1670,7 +1670,7 @@ let searchFrom = "";
 let searchTo = "";
 let selected = params.get("msg") || "meet";
 let revealReading = false;
-let mailFilter = ["read", "unread", "flagged", "events"].includes(params.get("filter")) ? params.get("filter") : "";
+let mailFilter = ["read", "unread", "flagged", "events", "mentions"].includes(params.get("filter")) ? params.get("filter") : "";
 let replyDraft = null;
 let replyView = "reply";
 let paneCompose = null;
@@ -7945,7 +7945,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.13";
+const APP_VERSION = "2.3.14";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
