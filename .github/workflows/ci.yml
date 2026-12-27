@@ -36,6 +36,7 @@ concurrency:
 jobs:
   rust:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       # The runner's own Ubuntu mirror can crawl: on 2026-11-18 four runs in a
@@ -75,7 +76,15 @@ jobs:
         with:
           workspaces: src-tauri
       - name: Tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: command -v ssh-keygen >/dev/null && command -v flock >/dev/null
       - name: Signed releases
         run: scripts/test-mailroom-release scripts/mailroom-release
       - name: Updating
@@ -83,6 +92,7 @@ jobs:
 
   browser:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

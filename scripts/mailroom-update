@@ -41,6 +41,10 @@ echo "Building Mailroom ${version} (release)…"
 # Not --quiet: Settings > Software reads the "Compiling" lines from the log.
 # --locked: build exactly the dependency versions the committed Cargo.lock
 # names, and stop rather than quietly pick newer ones if it is out of date.
+bin="$dir/src-tauri/target/release/mailroom"
+# The build replaces this file. Keep the one that is running so there is a
+# way back if the new one will not start (#306).
+if [ -f "$bin" ]; then cp -a "$bin" "$bin.previous"; fi
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 # How long this took, so the next update's progress bar can estimate.
 echo "$SECONDS" > "$state/update-seconds"
@@ -75,6 +79,18 @@ if [ "${#pids[@]}" -gt 0 ]; then
     [ "$alive" = 0 ] && break
     sleep 0.25
   done
+  alive=0
+  for pid in "${pids[@]}"; do is_ours "$pid" && alive=1; done
+  if [ "$alive" = 1 ]; then
+    kill -9 "${pids[@]}" 2>/dev/null || true
+    sleep 0.25
+  fi
+  alive=0
+  for pid in "${pids[@]}"; do is_ours "$pid" && alive=1; done
+  if [ "$alive" = 1 ]; then
+    echo "Close Mailroom to finish the update. The previous program is still at ${bin}.previous." >&2
+    exit 1
+  fi
 fi
 setsid "$bin" >/dev/null 2>&1 < /dev/null 9>&- &
 
