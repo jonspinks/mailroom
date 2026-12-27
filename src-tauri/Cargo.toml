@@ -1,6 +1,6 @@
 [package]
 name = "mailroom"
-version = "2.9.10"
+version = "2.9.11"
 description = "Mailroom: unified mail for Omarchy"
 edition = "2021"
 # Tauri needs 1.92. Resolver 3 keeps `cargo update` to libraries that build with
@@ -14,7 +14,14 @@ default-run = "mailroom"
 # The lib name must differ from the package name. On Windows the bin and the
 # lib would otherwise collide. https://github.com/rust-lang/cargo/issues/8519
 name = "mailroom_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# rlib only. staticlib and cdylib are Tauri's mobile template; this app is
+# Linux, and a release build would link both again on every user's update.
+crate-type = ["rlib"]
+
+[profile.release]
+# Free. lto and codegen-units = 1 are not: every update is compiled on the
+# user's machine. panic stays unwind, so a poisoned mutex can be recovered.
+strip = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -1,6 +1,6 @@
 # Maintainer: Jon Spinks <jonspinks at users dot noreply dot github dot com>
 pkgname=mailroom
-pkgver=2.9.10
+pkgver=2.9.11
 pkgrel=1
 pkgdesc="Unified mail for Omarchy: Microsoft 365, Outlook.com and Gmail in one native window"
 arch=('x86_64' 'aarch64')
@@ -8,6 +8,7 @@ url="https://github.com/jonspinks/mailroom"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'gdk-pixbuf2' 'pango' 'libsoup3' 'dbus' 'gcc-libs' 'glibc')
 makedepends=('cargo')
+checkdepends=('git')
 optdepends=(
   'hunspell-en_ca: spell check (or another hunspell dictionary)'
   'xdg-utils: open links and attachments in your usual apps'
@@ -15,6 +16,8 @@ optdepends=(
 )
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# SKIP in git: the tarball is the tag, and the tag does not exist until this
+# version is signed. The AUR copy is filled with `updpkgsums` after the push.
 sha256sums=('SKIP')
 
 prepare() {
