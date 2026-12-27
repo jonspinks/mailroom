@@ -25,8 +25,9 @@ fi
 
 echo "Fetching the new version…"
 before="$(git rev-parse --short HEAD)"
-# The build rewrites these (Tauri's generated schemas); a stale copy must not
-# stop the next update, as it did on 4 December 2026.
+# Copies from before 2.9.11 still track these, and a build dirties them.
+# Putting that copy back must not stop the next update. Once every installed
+# copy is past 2.9.11 this line does nothing.
 git checkout --quiet -- src-tauri/gen/schemas 2>/dev/null || true
 release="$("$dir/scripts/mailroom-release" latest)"
 if [ -n "$release" ]; then

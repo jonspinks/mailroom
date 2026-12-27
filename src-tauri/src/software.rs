@@ -161,8 +161,8 @@ fn status_of(repo: &Path, current: &str, release: Option<(String, String)>) -> R
     };
     let unfinished = release.is_none() && unbuilt.is_some();
     let latest = release.map(|(_, version)| version).or(unbuilt).unwrap_or_default();
-    // The build rewrites Tauri's generated schemas, and the updater puts
-    // them back first, so they are not edits that would stop it.
+    // Copies from before 2.9.11 still track Tauri's generated schemas, and a
+    // build rewrites them. They are not edits that would stop an update.
     let local_changes = !git(repo, &["status", "--porcelain", "--untracked-files=no", "--", ".", ":!src-tauri/gen/schemas"])?.is_empty();
     Ok(UpdateStatus {
         current: current.to_string(),
