@@ -637,7 +637,24 @@ function insertAssistText(text, quiet) {
   if (!body) return false;
   ensureWriteArea(body);
   const write = body.querySelector(".body-write") || body;
-  write.innerHTML = plainToParagraphs(clean);
+  write.focus();
+  const sel = window.getSelection();
+  const inside = sel && sel.rangeCount && write.contains(sel.anchorNode);
+  if (!inside && sel) {
+    const range = document.createRange();
+    range.selectNodeContents(write);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  const empty = !String(write.textContent || "").replace(/\u00a0/g, " ").trim();
+  if (empty && sel) {
+    const range = document.createRange();
+    range.selectNodeContents(write);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  document.execCommand("insertHTML", false, plainToParagraphs(clean));
   body.dispatchEvent(new Event("input", { bubbles: true }));
   if (!quiet) toast("Inserted into the message.");
   return true;

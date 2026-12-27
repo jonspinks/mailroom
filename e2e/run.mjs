@@ -157,6 +157,31 @@ test("a button-styled link keeps white text when Theme is System on a dark deskt
   same(color, "rgb(255, 255, 255)", "the link is not recoloured onto its own green");
 });
 
+test("an inline reply is from the account, dated today, and Insert keeps what was typed (#288, #279)", { fake: true }, async ({ p }) => {
+  await wait(400);
+  await p.click('.row[data-id="m3"]');
+  await p.evaluate(() => { accounts[messages.find(m => m.id === "m3").account].yourName = "Ada Lovelace"; });
+  await p.click("#reply");
+  await wait(400);
+  const made = await p.evaluate(() => {
+    const d = messages.find(m => m.draft && m.replyTo === "m3");
+    return { from: d.from, initials: d.initials, date: d.date, today: localDateKey(todayDate()) };
+  });
+  same(made, { from: "Ada Lovelace", initials: "AL", date: made.today, today: made.today }, "your name, and today's date");
+  await p.click("#compose-body");
+  await p.keyboard.type("Keep this.");
+  await p.evaluate(() => insertAssistText("Added line"));
+  await wait(100);
+  const text = () => p.evaluate(() => document.querySelector("#compose-body .body-write").textContent.replace(/\u00a0/g, " "));
+  expect((await text()).includes("Keep this.") && (await text()).includes("Added line"), "inserted after what was typed", await text());
+  await p.keyboard.down("Control");
+  await p.keyboard.press("z");
+  await p.keyboard.up("Control");
+  await wait(80);
+  const undone = await text();
+  expect(undone.includes("Keep this.") && !undone.includes("Added line"), "Ctrl+Z takes the insert back", undone);
+});
+
 test("repainting a reply does not keep the old document scroll listener (#301)", { fake: true }, async ({ p }) => {
   await wait(400);
   await p.click('.row[data-id="m3"]');

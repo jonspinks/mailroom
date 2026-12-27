@@ -4592,6 +4592,7 @@ function ensureDraftMessage(replyTo) {
     return draft;
   }
   if (!draft) {
+    const named = (accounts[replyTo.account] && (accounts[replyTo.account].yourName || accounts[replyTo.account].name)) || "You";
     draft = {
       id,
       thread: id,
@@ -4600,14 +4601,14 @@ function ensureDraftMessage(replyTo) {
       draft: true,
       replyTo: replyTo.id,
       account: replyTo.account,
-      from: "Jon",
+      from: named,
       email: selfAddress(replyTo.account),
-      initials: "J",
+      initials: initialsFor(named),
       color: "#394146",
       subject: "Re: " + cleanSubject(replyTo.subject),
       preview: "Draft",
       time: "Draft",
-      date: "2026-10-15",
+      date: localDateKey(todayDate()),
       attachments: [],
       unread: false,
       to: replyTo.email,
@@ -8066,7 +8067,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.6.3";
+const APP_VERSION = "2.6.4";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
