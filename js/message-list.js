@@ -2179,6 +2179,40 @@ function readSearchControls() {
   applySearch();
 }
 let searchPick = "";
+let commandKeys = false;
+
+function commandRowsHtml(items) {
+  let html = "";
+  let group = null;
+  items.forEach((item, i) => {
+    if (item.group !== group) {
+      html += `<p class="suggest-head">${esc(item.group)}</p>`;
+      group = item.group;
+    }
+    const side = item.keys ? `<kbd class="meta">${esc(item.keys)}</kbd>` : item.meta ? `<span class="meta">${esc(item.meta)}</span>` : "";
+    html += `<button type="button" class="move-choice" data-command="${i}">${item.icon || ""}<span class="folder-name">${esc(item.label)}</span>${side}</button>`;
+  });
+  return html;
+}
+
+function bindCommandRows(box, items, q) {
+  box.querySelectorAll("[data-command]").forEach(btn => {
+    btn.onclick = () => {
+      const item = btn.dataset.command === "mail" ? { run: () => searchMailFor(q) } : items[Number(btn.dataset.command)];
+      commandKeys = false;
+      box.hidden = true;
+      if (item && item.run) item.run();
+    };
+  });
+}
+
+function armCommandRow(box) {
+  if (!commandKeys) return;
+  const first = box.querySelector("button");
+  if (!first) return;
+  first.classList.add("active");
+  first.setAttribute("aria-selected", "true");
+}
 
 // Up and Down move through the suggestions; Enter takes the one chosen.
 function moveSuggest(step) {
@@ -2193,53 +2227,33 @@ function moveSuggest(step) {
   return true;
 }
 
-function paintSearchSuggest() {
+function paintSearchSuggest(fromServer) {
   const box = document.getElementById("q-suggest");
-  const q = (document.getElementById("q").value || "").trim();
-  if (!box || !q || q === searchPick || !document.getElementById("search-panel").hidden) {
-    if (box) { box.hidden = true; box.innerHTML = ""; }
-    return;
-  }
-  // In Calendar the box searches the calendar: the events on this computer
-  // at once, soonest first, then the server's matches under them (2.0, #138).
-  if (view === "calendar") {
-    paintEventSuggest(box, q);
-    return;
-  }
-  const hits = peopleMatches(q, 6);
-  if (!hits.length) {
+  const field = document.getElementById("q");
+  if (!box || !field) return;
+  const q = (field.value || "").trim();
+  const panel = document.getElementById("search-panel");
+  if ((q && q === searchPick) || (panel && !panel.hidden) || (!q && !commandKeys)) {
     box.hidden = true;
     box.innerHTML = "";
     return;
   }
-  box.hidden = false;
-  box.innerHTML = personSuggestHtml(hits);
-  box.querySelectorAll("button").forEach(btn => {
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-    btn.onclick = () => {
-      const email = btn.dataset.email.toLowerCase();
-      const contact = contacts.find(person => person.email.toLowerCase() === email);
-      box.hidden = true;
-      if (view === "people" && contact) {
-        if (contactAccount !== "all" && contactAccount !== contact.account) contactAccount = contact.account;
-        selectedContact = contact.id;
-        searchPick = "";
-        query = "";
-        document.getElementById("q").value = "";
-        render();
-        return;
-      }
-      searchPick = btn.dataset.name;
-      query = btn.dataset.name;
-      document.getElementById("q").value = btn.dataset.name;
-      searchScope = "all";
-      const scope = document.getElementById("search-scope");
-      if (scope) scope.value = "all";
-      document.getElementById("search-toggle").dataset.on = "true";
-      if (view !== "mail") setView("mail");
-      else applySearch();
-    };
-  });
+  // Same rows as Ctrl+K. In Calendar the event list stays, with Search mail
+  // as its last line, and commands sit above it (#313).
+  const commands = commandBarResults(q).filter(item => !(view === "calendar" && q && (item.group === "Calendar" || item.group === "Mail")));
+  const prefix = commandRowsHtml(commands);
+  if (view === "calendar" && q) {
+    paintEventSuggest(box, q, !!fromServer, prefix, commands);
+    armCommandRow(box);
+    return;
+  }
+  let html = prefix;
+  if (!html && q) html = `<button type="button" class="suggest-mail" data-command="mail">Search mail for “${esc(q)}”</button>`;
+  box.innerHTML = html;
+  box.hidden = !html;
+  box.querySelectorAll("button").forEach(btn => btn.addEventListener("mousedown", (e) => e.preventDefault()));
+  bindCommandRows(box, commands, q);
+  armCommandRow(box);
 }
 // Mail is searched when Enter is pressed, not on every key (2026-10-23).
 // Clearing the box shows the folder again at once; contacts still filter
@@ -2257,14 +2271,31 @@ document.getElementById("q").addEventListener("input", (e) => {
   }
   paintSearchSuggest();
 });
+document.getElementById("q").addEventListener("pointerdown", () => {
+  commandKeys = false;
+  document.querySelectorAll("#q-suggest button.active").forEach(b => {
+    b.classList.remove("active");
+    b.setAttribute("aria-selected", "false");
+  });
+});
 document.getElementById("q").addEventListener("keydown", (e) => {
-  if (view === "calendar" && (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.isComposing) {
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.isComposing) {
     if (moveSuggest(e.key === "ArrowDown" ? 1 : -1)) e.preventDefault();
+    return;
+  }
+  if (e.key === "Escape") {
+    const box = document.getElementById("q-suggest");
+    if (box && !box.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      box.hidden = true;
+      commandKeys = false;
+    }
     return;
   }
   if (e.key !== "Enter" || e.isComposing) return;
   e.preventDefault();
-  const chosen = view === "calendar" && document.querySelector("#q-suggest:not([hidden]) button.active");
+  const chosen = document.querySelector("#q-suggest:not([hidden]) button.active");
   if (chosen) {
     chosen.click();
     return;

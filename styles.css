@@ -401,6 +401,8 @@
   #q-suggest[hidden] { display: none; }
   #q-suggest button.active { background: var(--row-on); }
   #q-suggest .suggest-head { margin: 4px 0 0; padding: 6px 12px 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); }
+  #q-suggest button.move-choice { flex-direction: row; align-items: center; gap: 8px; }
+  #q-suggest .meta { margin-left: auto; color: var(--muted); font-size: var(--text-label); }
   #q-suggest small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #q-suggest mark { background: color-mix(in srgb, var(--blue) 28%, transparent); color: var(--ink); border-radius: 2px; }
   #q-suggest .suggest-mail { border-top: 1px solid var(--line); color: var(--blue-ink); }
