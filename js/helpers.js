@@ -630,3 +630,69 @@ function personName(acct, extra) {
 function inDesktop() {
   return !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
 }
+
+// The Outbox and the notes passed between windows. Too big for the page's
+// own storage: one picture used to fill it and the message was lost (#285).
+const STORE_LEGACY = {
+  outbox: "mailroom-outbox",
+  "mail-event": "outlook-mock-mail-event",
+  compose: "outlook-mock-compose",
+  reply: "outlook-mock-reply",
+  "read-pop": "mailroom-read-pop"
+};
+
+function storePut(key, value) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (!inDesktop()) {
+    try {
+      if (text) localStorage.setItem("mailroom-store:" + key, text);
+      else localStorage.removeItem("mailroom-store:" + key);
+      return Promise.resolve(true);
+    } catch (e) {
+      return Promise.resolve(false);
+    }
+  }
+  const pending = tauriInvoke("put_store", { key, value: text });
+  if (!pending || !pending.then) return Promise.resolve(false);
+  return pending.then(() => {
+    const legacy = STORE_LEGACY[key];
+    if (legacy) try { localStorage.removeItem(legacy); } catch (e) {}
+    return true;
+  }).catch(() => false);
+}
+
+function storeRead(key) {
+  const fromPage = () => {
+    try { return localStorage.getItem("mailroom-store:" + key) || ""; } catch (e) { return ""; }
+  };
+  const migrate = (text) => {
+    if (text) return Promise.resolve(text);
+    const legacy = STORE_LEGACY[key];
+    let old = "";
+    try { old = legacy ? (localStorage.getItem(legacy) || "") : ""; } catch (e) { old = ""; }
+    if (!old) return Promise.resolve("");
+    return storePut(key, old).then(() => {
+      try { localStorage.removeItem(legacy); } catch (e) {}
+      return old;
+    });
+  };
+  if (!inDesktop()) return migrate(fromPage());
+  const pending = tauriInvoke("read_store", { key });
+  if (!pending || !pending.then) return migrate("");
+  return pending.then(text => migrate(text || "")).catch(() => migrate(""));
+}
+
+function storeTake(key) {
+  if (!inDesktop()) {
+    return storeRead(key).then(text => {
+      try { localStorage.removeItem("mailroom-store:" + key); } catch (e) {}
+      return text;
+    });
+  }
+  const pending = tauriInvoke("take_store", { key });
+  if (!pending || !pending.then) return Promise.resolve("");
+  return pending.then(text => {
+    if (text) return text;
+    return storeRead(key).then(old => old ? storePut(key, "").then(() => old) : "");
+  }).catch(() => "");
+}

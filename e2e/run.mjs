@@ -276,17 +276,13 @@ test("list keys stay in the list, and a message scrolls instead (#281)", { fake:
 
 test("an Outbox that cannot be saved is not sent, and a pop-out hand-off that cannot be saved leaves the draft (#285)", { fake: true }, async ({ p, calls }) => {
   await wait(300);
-  const held = await p.evaluate(() => {
-    const real = localStorage.setItem.bind(localStorage);
-    localStorage.setItem = (key, value) => {
-      if (key === "mailroom-outbox" || key === "outlook-mock-mail-event") throw new Error("quota");
-      return real(key, value);
-    };
+  const held = await p.evaluate(async () => {
+    window.__fail = { put_store: "quota" };
     const id = Object.keys(accounts)[0];
     const message = { id: "out-quota", pendingSend: true, account: id, accountEmail: String(accounts[id].email || "").toLowerCase(), subject: "Photo", bodyHtml: "<p>x</p>", to: "ada@example.org", box: "outbox" };
     messages.push(message);
-    deliverPending(message);
-    const handed = writeMailEvent({ type: "queued", draftId: "d1" });
+    await deliverPending(message);
+    const handed = await writeMailEvent({ type: "queued", draftId: "d1" });
     return { sending: !!message.sending, started: message.sendStarted || 0, handed, toast: document.getElementById("toast").textContent };
   });
   same([held.sending, held.started, held.handed], [false, 0, false], "neither the send nor the hand-off went ahead");
@@ -588,23 +584,23 @@ test("audit: safe senders never widen to a public suffix", { fake: true }, async
 });
 
 test("audit: queued mail is sent only from the mailbox it was written in", { fake: true }, async ({ p }) => {
-  same(await p.evaluate(() => {
+  same(await p.evaluate(async () => {
     const id = Object.keys(accounts)[0];
     const row = (rid, accountEmail) => ({ id: rid, account: id, accountEmail, subject: "Queued", bodyHtml: "<p>x</p>", to: "a@maplehill.example", sendAt: Date.now() + 3600000 });
-    localStorage.setItem("mailroom-outbox", JSON.stringify([row("out-other", "someone@else.example"), row("out-mine", String(accounts[id].email).toLowerCase()), row("out-old")]));
-    restoreOutbox();
+    await storePut("outbox", [row("out-other", "someone@else.example"), row("out-mine", String(accounts[id].email).toLowerCase()), row("out-old")]);
+    await restoreOutbox();
     const got = rid => { const m = messages.find(x => x.id === rid); return m ? (m.sendError ? "held" : "queued") : "dropped"; };
     return [got("out-other"), got("out-mine"), got("out-old")];
   }), ["dropped", "queued", "held"], "another mailbox's mail is dropped; old rows wait for you");
 });
 
 test("a send that may have gone through is held, never resent on its own (#78)", { fake: true }, async ({ p, calls, clear }) => {
-  const queue = (rid, extra) => p.evaluate((rid, extra) => {
+  const queue = (rid, extra) => p.evaluate(async (rid, extra) => {
     const id = Object.keys(accounts)[0];
-    const rows = JSON.parse(localStorage.getItem("mailroom-outbox") || "[]");
+    const rows = JSON.parse(await storeRead("outbox") || "[]");
     rows.push(Object.assign({ id: rid, account: id, accountEmail: String(accounts[id].email).toLowerCase(), subject: "Quote " + rid, bodyHtml: "<p>x</p>", to: "a@maplehill.example", sendAt: Date.now() - 1000 }, extra || {}));
-    localStorage.setItem("mailroom-outbox", JSON.stringify(rows));
-    restoreOutbox();
+    await storePut("outbox", rows);
+    await restoreOutbox();
   }, rid, extra || {});
   const state = rid => p.evaluate(rid => { const m = messages.find(x => x.id === rid); return m ? { error: m.sendError, sending: !!m.sending, box: messageBox(m) } : null; }, rid);
   await clear();
@@ -640,7 +636,7 @@ test("a send that may have gone through is held, never resent on its own (#78)",
   await p.evaluate(() => { window.__sendHang = true; });
   await queue("out-live");
   await p.evaluate(() => tickPendingSends()); await wait(300);
-  const row = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-outbox")).find(r => r.id === "out-live"));
+  const row = await p.evaluate(async () => JSON.parse(await storeRead("outbox")).find(r => r.id === "out-live"));
   expect(row && row.sendStarted > 0, "the in-flight mark is saved before the call", row);
 });
 
@@ -1188,7 +1184,7 @@ test("closing the compose window asks Save or Discard, unless nothing changed", 
   await p.click("#close-confirm [data-close-discard]"); await wait(400);
   same((await calls("plugin:window|close")).length, 1, "Discard closes the window");
   same(await calls("save_draft"), [], "nothing is saved");
-  same(await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-mail-event") || "{}").type), "discard", "the main window is told to drop it");
+  same(await p.evaluate(async () => JSON.parse(await storeRead("mail-event") || "{}").type), "discard", "the main window is told to drop it");
   // Save writes it, then closes.
   await openPop();
   await p.click("#compose-body"); await p.keyboard.type("Keep this");
@@ -2983,7 +2979,7 @@ test("Send later on Gmail: Mailroom holds it in Outbox until the time (#69)", { 
   same([held.box, held.time, held.sendLater], ["outbox", "Scheduled", ""], "held in Outbox as Scheduled, not handed to Gmail");
   expect(Math.abs(held.heldUntil - due) < 2000, "until the chosen time", held);
   same(await calls("send_mail"), [], "nothing sent yet");
-  const saved = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-outbox")).find(r => r.subject === "Gmail later"));
+  const saved = await p.evaluate(async () => JSON.parse(await storeRead("outbox")).find(r => r.subject === "Gmail later"));
   expect(saved && saved.heldUntil > 0, "kept across a restart", saved);
   // Open it: the hold bar says when, and offers Cancel send.
   await p.evaluate(() => { const m = messages.find(x => x.subject === "Gmail later"); box = "outbox"; selected = m.id; render(); }); await wait(300);
@@ -4551,7 +4547,7 @@ test("a double-clicked message opens in a window of its own; a single click stil
   same(popped[0].title, "Site plans", "titled with its subject");
   same(await p.evaluate(() => messages.find(m => m.id === "m3").unread), false, "marked read, as opening it here would");
   expect((await calls("apply_mail")).some(a => a.kind === "read" && a.messageIds.includes("m3")), "and on the server");
-  const handed = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-read-pop")));
+  const handed = await p.evaluate(async () => JSON.parse(await storeRead("read-pop")));
   same(handed.msgId, "m3", "the message is handed to the window");
   expect(handed.messages.some(m => m.id === "m3" && /Site plans body/.test(m.bodyHtml)), "with its body", handed.messages.map(m => m.id));
   await rightClick('.row[data-id="m1"]');
@@ -4561,17 +4557,17 @@ test("a double-clicked message opens in a window of its own; a single click stil
   same(fromMenu.length, 2, "Open in new window opens one too");
   expect(/^read=1&msg=m1&d=\d+$/.test(fromMenu[1].query) && fromMenu[1].title === "Kiln schedule", "for the row's message, as a double-click does", fromMenu[1]);
   same(await p.evaluate(() => messages.find(m => m.id === "m1").unread), false, "and marks it read");
-  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-read-pop")).msgId), "m1", "handing it over");
+  same(await p.evaluate(async () => JSON.parse(await storeRead("read-pop")).msgId), "m1", "handing it over");
 });
 
 test("the message window shows just that message, polls nothing, and answers in the compose window", { fake: true }, async ({ p, calls }) => {
   await p.click('.row[data-id="m3"]', { count: 2 }); await wait(500);
   const query = (await calls("pop_message"))[0].query;
   // A body the main window had not loaded yet comes from the cache there.
-  await p.evaluate(() => {
-    const handed = JSON.parse(localStorage.getItem("mailroom-read-pop"));
+  await p.evaluate(async () => {
+    const handed = JSON.parse(await storeRead("read-pop"));
     handed.messages.forEach(m => { if (m.id === "m3") { m.bodyHtml = ""; m.needsBody = true; } });
-    localStorage.setItem("mailroom-read-pop", JSON.stringify(handed));
+    await storePut("read-pop", handed);
   });
   await p.goto(p.url().split(/[?#]/)[0] + "?" + query, { waitUntil: "load" }); await wait(1600);
   expect(await p.$eval("#reading", e => e.textContent.includes("Site plans body")), "the message body shows");
@@ -4584,7 +4580,7 @@ test("the message window shows just that message, polls nothing, and answers in 
   }));
   same(shown, { list: "none", folders: "none", top: "none", reading: true }, "only the reading pane, the window's width");
   same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only actions that leave the mailbox alone");
-  same(await p.evaluate(() => localStorage.getItem("mailroom-read-pop")), null, "the hand-off is not left in storage");
+  same(await p.evaluate(async () => await storeRead("read-pop")), "", "the hand-off is not left in storage");
   await wait(1500);
   for (const cmd of ["sync_inbox", "saved_inbox", "backfill_mail", "sync_folder", "sync_calendar", "check_update", "take_launch_request", "report_unread", "apply_mail"]) {
     same((await calls(cmd)).length, 0, "no " + cmd + " from the message window");
@@ -4594,13 +4590,13 @@ test("the message window shows just that message, polls nothing, and answers in 
   const composed = await calls("pop_compose");
   same(composed.length, 1, "Reply opens the compose window");
   expect(/^compose=reply&msg=m3&d=\d+$/.test(composed[0].query), "as a reply to this message", composed[0].query);
-  const snap = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  const snap = await p.evaluate(async () => JSON.parse(await storeRead("compose")));
   same([snap.to, snap.subject], ["bob@example.org", "Re: Site plans"], "addressed and titled as a reply");
   expect(snap.originals.some(m => m.id === "m3"), "with the message it answers");
   same(await p.evaluate(() => !!document.querySelector("#reading #compose-form")), false, "no reply pane left in the message window");
   same((await calls("plugin:window|close")).length, 1, "and the message window closes: the compose window takes its place");
   await p.click("#forward"); await wait(600);
-  const forward = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  const forward = await p.evaluate(async () => JSON.parse(await storeRead("compose")));
   same([forward.subject, forward.to, (await calls("pop_compose")).length], ["FW: Site plans", "", 2], "Forward too");
   same((await calls("plugin:window|close")).length, 2, "and closes the message window too");
   // A compose window that could not open leaves the message where it was.
@@ -5034,7 +5030,7 @@ test("a forward popped out keeps the original: its history, its files, and goes 
   expect(await p.$('#compose-files .file[data-name="plan.pdf"]'), "its files come too");
   // The pop-out hands the send to the main window, which has the original.
   await p.click('#compose-form button[type="submit"]'); await wait(800);
-  const handed = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-mail-event") || "{}"));
+  const handed = await p.evaluate(async () => JSON.parse(await storeRead("mail-event") || "{}"));
   same([handed.type, handed.replyMode, handed.replyTo, handed.to], ["queued", "forward", "m3", "eve@example.org"], "handed back as a forward of the original");
 });
 
@@ -6873,7 +6869,7 @@ test("a saved message (.eml) opens in a message window, with its files from the 
   const popped = await calls("pop_message");
   same(popped.length, 1, "one message window");
   expect(/^read=1&msg=eml-0123456789abcdef01234567&d=\d+$/.test(popped[0].query) && popped[0].title === "Site visit", "for the saved message, titled with its subject", popped[0]);
-  const handed = await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-read-pop")));
+  const handed = await p.evaluate(async () => JSON.parse(await storeRead("read-pop")));
   same(handed.messages.map(m => [m.id, m.live, m.mailFile, m.files.map(f => f.name)]), [["eml-0123456789abcdef01234567", false, "Site visit.eml", ["plan.pdf"]]], "handed over as a file, not server mail, with only its own files");
   same(await p.evaluate(() => messages.some(m => m.id.startsWith("eml-"))), false, "and not added to any folder here");
   await clear();
@@ -6890,7 +6886,7 @@ test("a saved message (.eml) opens in a message window, with its files from the 
   same((await calls("save_mail_files")).map(a => [a.directory, a.files.map(f => f.id)]), [["/home/jon/Downloads", ["eml-0123456789abcdef01234567:0"]]], "Download all saves from it too");
   same((await calls("save_attachments")).length, 0, "not from a server");
   await p.click("#reply"); await wait(600);
-  const snap = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  const snap = await p.evaluate(async () => JSON.parse(await storeRead("compose")));
   same([snap.to, snap.subject], ["ada@example.org", "Re: Site visit"], "Reply answers the sender");
   await p.goto(p.url().split(/[?#]/)[0], { waitUntil: "load" }); await wait(1200);
   await p.evaluate(() => openLaunchRequest({ kind: "bademl", file: "notes.eml" })); await wait(200);
@@ -7248,7 +7244,7 @@ test("meeting Reply all opens the standard compose window, not a dialog", { fake
   expect(!(await p.$("#compose-form")), "no compose form over the calendar");
   const opened = (await calls("pop_compose")).map(c => c.query);
   expect(opened.length === 1 && /compose=new/.test(opened[0]), "the compose window opened", opened);
-  const snap = await p.evaluate(() => JSON.parse(localStorage.getItem("outlook-mock-compose")));
+  const snap = await p.evaluate(async () => JSON.parse(await storeRead("compose")));
   expect(snap.to.includes("maya@example.org") && /^RE: /.test(snap.subject), "it carries the meeting's people and subject", snap);
   same(await p.evaluate(() => view), "calendar", "the calendar stays open");
 });

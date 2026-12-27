@@ -4243,8 +4243,9 @@ function ownsOutbox() {
 }
 
 let outboxSaveWarned = false;
+let outboxChain = Promise.resolve(true);
 function rememberOutbox() {
-  if (!ownsOutbox()) return true;
+  if (!ownsOutbox()) return Promise.resolve(true);
   const rows = messages.filter(m => m.pendingSend && String(m.id || "").startsWith("out-")).map(m => ({
     id: m.id,
     account: m.account,
@@ -4277,26 +4278,28 @@ function rememberOutbox() {
     files: m.files || [],
     sendFrom: m.sendFrom || ""
   }));
-  try {
-    localStorage.setItem("mailroom-outbox", JSON.stringify(rows));
+  const job = outboxChain.catch(() => false).then(() => storePut("outbox", rows)).then(ok => {
+    if (!ok) {
+      // A photo in the body used to fill localStorage. Saying nothing dropped
+      // the message on the next start, and also the "already sending" mark
+      // that stops a second send (#285).
+      if (!outboxSaveWarned) {
+        outboxSaveWarned = true;
+        toast("The Outbox could not be saved on this computer. It stays here, and it will not be sent until it can be saved.");
+      }
+      return false;
+    }
     outboxSaveWarned = false;
     return true;
-  } catch (e) {
-    // A photo in the body can fill localStorage. Saying nothing used to drop
-    // the message on the next start, and also drop the "already sending"
-    // mark that stops a second send (#285).
-    if (!outboxSaveWarned) {
-      outboxSaveWarned = true;
-      toast("The Outbox could not be saved on this computer. It stays here, and it will not be sent until it can be saved.");
-    }
-    return false;
-  }
+  });
+  outboxChain = job;
+  return job;
 }
 
-function restoreOutbox() {
+async function restoreOutbox() {
   if (!ownsOutbox()) return;
   let rows = [];
-  try { rows = JSON.parse(localStorage.getItem("mailroom-outbox") || "[]"); } catch (e) { return; }
+  try { rows = JSON.parse(await storeRead("outbox") || "[]"); } catch (e) { return; }
   if (!Array.isArray(rows)) return;
   rows.forEach(row => {
     if (!row || !row.id || !accounts[row.account] || messages.some(m => m.id === row.id)) return;
@@ -4490,7 +4493,7 @@ function maybeSent(text) {
   return /may have been sent/.test(String(text || ""));
 }
 
-function deliverPending(message) {
+async function deliverPending(message) {
   if (!message || !message.pendingSend || message.sending || message.sendError) return;
   if (!inDesktop()) {
     finishLocalSend(message);
@@ -4511,7 +4514,7 @@ function deliverPending(message) {
   // Saved before the call, so a quit mid-send is known on the next start.
   // If it could not be saved, do not send: the next start would not know,
   // and a retry could send it twice.
-  if (!rememberOutbox()) {
+  if (!(await rememberOutbox())) {
     message.sending = false;
     message.sendStarted = 0;
     message.time = "Outbox";
@@ -6461,7 +6464,7 @@ async function openMailFile(request) {
     toast("Mailroom could not read that saved message.");
     return;
   }
-  if (!storeReadPop(msg.id, [msg])) {
+  if (!(await storeReadPop(msg.id, [msg]))) {
     toast("That message is too large to open in a window.");
     return;
   }
@@ -7401,13 +7404,12 @@ function setView(next) {
   render();
 }
 
-function applyMailEvent() {
+async function applyMailEvent() {
   // Only the main window takes a queued send; a pop-out taking it first
   // would lose it when closed.
   if (sideWindow) return;
-  const raw = localStorage.getItem("outlook-mock-mail-event");
+  const raw = await storeTake("mail-event");
   if (!raw) return;
-  localStorage.removeItem("outlook-mock-mail-event");
   let ev;
   try { ev = JSON.parse(raw); } catch (e) { return; }
   if (ev.type === "discard" && ev.draftId) {
@@ -8214,7 +8216,7 @@ document.querySelectorAll("[data-cal-view]").forEach(btn => {
 });
 
 window.addEventListener("storage", (e) => {
-  if (e.key === "outlook-mock-mail-event") applyMailEvent();
+  if (e.key === "mailroom-ping") applyMailEvent();
   if (e.key === "mailroom-ai-provider") {
     loadAiProvider();
     paintAssistChrome();
@@ -8231,7 +8233,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.8";
+const APP_VERSION = "2.9.9";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

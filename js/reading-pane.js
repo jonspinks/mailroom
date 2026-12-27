@@ -3508,20 +3508,14 @@ function emptyReadingHtml() {
 // The reading window does not load the mailbox, so it is handed the
 // conversation as it shows here, bodies included. A body not loaded yet
 // comes from the local cache in that window, as it would here.
-const READ_POP_KEY = "mailroom-read-pop";
 function readPopMessages(msg) {
   const conv = conversationFor(msg.id);
   const shown = conv ? threadShown(conv).filter(m => !m.draft && !m.pendingSend) : [];
   return shown.some(m => m.id === msg.id) ? shown : [msg];
 }
 
-function storeReadPop(msgId, list) {
-  try {
-    localStorage.setItem(READ_POP_KEY, JSON.stringify({ msgId, messages: list.map(m => JSON.parse(JSON.stringify(m))) }));
-    return true;
-  } catch (e) {
-    return false;
-  }
+async function storeReadPop(msgId, list) {
+  return storePut("read-pop", { msgId, messages: list.map(m => JSON.parse(JSON.stringify(m))) });
 }
 
 async function popOutMessage(id) {
@@ -3535,7 +3529,7 @@ async function popOutMessage(id) {
   }
   if (selected !== id || msg.unread) selectListedMessage(id);
   // A long conversation may not fit in local storage; then just this one.
-  if (!storeReadPop(id, readPopMessages(msg)) && !storeReadPop(id, [msg])) {
+  if (!(await storeReadPop(id, readPopMessages(msg))) && !(await storeReadPop(id, [msg]))) {
     toast("Could not open that message in a window");
     return;
   }
@@ -3565,13 +3559,10 @@ async function openReadPop(msg) {
   return false;
 }
 
-function openReadWindow() {
+async function openReadWindow() {
   const msgId = params.get("msg") || "";
-  const saved = readStoredCompose(READ_POP_KEY);
+  const saved = await storeTake("read-pop").then(text => { try { return JSON.parse(text || "null"); } catch (e) { return null; } });
   if (saved && saved.msgId === msgId) adoptPopOriginals(saved.messages);
-  // A long thread's bodies would otherwise sit in the storage the Outbox and
-  // drafts share.
-  try { localStorage.removeItem(READ_POP_KEY); } catch (e) {}
   const msg = msgId ? messages.find(m => m.id === msgId) : null;
   document.body.dataset.open = "1";
   if (!msg) {
