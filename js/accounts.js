@@ -746,7 +746,7 @@ function renderAccountSettings(body, draft) {
           <button class="ghost cal-vis" type="button" data-cal-vis aria-pressed="${shown ? "true" : "false"}"><span class="vis-hide">Hide</span><span class="vis-show">Show</span></button>
         </div>`;
       }).join("")}
-      <button class="ghost" type="button" id="add-calendar">Add calendar</button>
+      ${inDesktop() && current.signedIn ? "" : `<button class="ghost" type="button" id="add-calendar">Add calendar</button>`}
       <p class="form-error" id="account-error" hidden></p>
       <div class="dialog-actions">
         ${accountNeedsSignIn(settingsAccountId) ? `<button class="primary" type="button" id="account-sign-in">Sign in</button>` : ""}
@@ -764,7 +764,8 @@ function renderAccountSettings(body, draft) {
   body.querySelector("#account-cancel").onclick = () => { settingsPage = "accounts"; render(); };
   const accountSignIn = body.querySelector("#account-sign-in");
   if (accountSignIn) accountSignIn.onclick = () => signInAccount(settingsAccountId);
-  body.querySelector("#add-calendar").onclick = () => {
+  const addCalendarRow = body.querySelector("#add-calendar");
+  if (addCalendarRow) addCalendarRow.onclick = () => {
     const next = readAccountDraft(body.querySelector("#account-form"));
     const used = new Set(next.calendars.map(cal => cal.cls));
     const free = calendarPalette.find(([cls]) => !used.has(cls));

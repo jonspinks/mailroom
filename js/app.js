@@ -380,11 +380,10 @@ function defaultCalendarAccountId() {
   return (calendarEntries()[0] && calendarEntries()[0][0]) || "";
 }
 
-function nextCalendarColor(accountId) {
-  const acct = accounts[accountId];
-  const used = new Set(((acct && acct.calendars) || []).map(cal => cal.cls));
-  const free = calendarPalette.find(([cls]) => !used.has(cls));
-  return free ? free[0] : calendarPalette[0][0];
+// The first of these colours the account doesn't use yet.
+function nextCalendarColor(accountId, palette = calendarPalette) {
+  const used = new Set(((accounts[accountId] || {}).calendars || []).map(cal => cal.cls));
+  return (palette.find(([cls]) => !used.has(cls)) || palette[0])[0];
 }
 
 const addCalSources = [
@@ -406,15 +405,23 @@ const addCalNotes = {
 
 let addCalKey = null;
 
+// Outlook's own calendar colours, as Graph names them (2.5).
+const outlookColours = { work: "lightBlue", personal: "lightTeal", leaf: "lightGreen", gold: "lightYellow", orange: "lightOrange", pink: "lightPink", red: "lightRed", clay: "lightBrown", slate: "lightGray" };
+
+// In the app a new calendar is made on the account, and only Microsoft's
+// sign-in covers that. The sample accounts on a web page keep theirs here.
 function openAddCalendar() {
-  const ids = calendarEntries().map(([id]) => id);
-  if (!ids.length) return;
+  const onServer = inDesktop();
+  const entries = calendarEntries();
+  const ids = entries.filter(([, acct]) => !onServer || (acct.signedIn && acct.provider !== "google")).map(([id]) => id);
+  if (!entries.length) return;
+  const palette = onServer ? calendarPalette.filter(([cls]) => outlookColours[cls]) : calendarPalette;
   if (addCalKey) document.removeEventListener("keydown", addCalKey);
   let page = "blank";
   let accountId = defaultCalendarAccountId();
-  if (!accounts[accountId]) accountId = ids[0];
+  if (!ids.includes(accountId)) accountId = ids[0];
   let colourTouched = false;
-  let colour = nextCalendarColor(accountId);
+  let colour = nextCalendarColor(accountId, palette);
   let name = "";
   function closeAddCalendar() {
     if (addCalKey) document.removeEventListener("keydown", addCalKey);
@@ -451,15 +458,19 @@ function openAddCalendar() {
       pane.innerHTML = `<p class="add-cal-note">${esc(addCalNotes[page] || "")}</p>`;
       return;
     }
+    if (!ids.length) {
+      pane.innerHTML = `<p class="add-cal-note">Mailroom can make calendars on Microsoft accounts. For Gmail, make it at calendar.google.com and it shows here after the next sync.</p>`;
+      return;
+    }
     const many = ids.length > 1;
-    const picked = calendarPalette.some(([cls]) => cls === colour) ? colour : nextCalendarColor(accountId);
+    const picked = palette.some(([cls]) => cls === colour) ? colour : nextCalendarColor(accountId, palette);
     colour = picked;
     pane.innerHTML = `
       <form id="add-cal-form" novalidate>
         <input class="add-cal-title" name="name" value="${esc(name)}" placeholder="Calendar name" aria-label="Calendar name" autocomplete="off">
         <div class="field">Colour
           <div class="swatches" role="radiogroup" aria-label="Colour">
-            ${calendarPalette.map(([cls, label]) => `
+            ${palette.map(([cls, label]) => `
               <button class="swatch ${cls}" type="button" role="radio" aria-checked="${cls === colour ? "true" : "false"}" aria-label="${label}" data-color="${cls}"></button>
             `).join("")}
           </div>
@@ -486,19 +497,42 @@ function openAddCalendar() {
     accountSelect.onchange = () => {
       accountId = accountSelect.value;
       if (!colourTouched) {
-        colour = nextCalendarColor(accountId);
+        colour = nextCalendarColor(accountId, palette);
         form.querySelectorAll(".swatch").forEach(el => el.setAttribute("aria-checked", el.dataset.color === colour ? "true" : "false"));
       }
     };
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
-      const note = document.getElementById("add-cal-error");
+      const save = form.querySelector('[type="submit"]');
+      if (save.disabled) return;
+      const note = form.querySelector("#add-cal-error");
       const fail = (text) => { note.hidden = false; note.textContent = text; };
       const trimmed = name.trim();
       const acct = accounts[accountId];
       if (!trimmed) return fail("Enter a calendar name.");
       if (!acct) return fail("Choose an account.");
-      const cls = calendarPalette.some(([item]) => item === colour) ? colour : nextCalendarColor(accountId);
+      const cls = palette.some(([item]) => item === colour) ? colour : nextCalendarColor(accountId, palette);
+      if (onServer) {
+        if ((acct.calendars || []).some(cal => cal.name.toLowerCase() === trimmed.toLowerCase())) return fail("This account already has a calendar with that name.");
+        note.hidden = true;
+        save.disabled = true;
+        save.textContent = "Saving…";
+        try {
+          const made = await tauriInvoke("create_calendar", { email: acct.email, name: trimmed, color: outlookColours[cls] });
+          // A sync that ran meanwhile may have brought it already.
+          acct.calendars = (acct.calendars || []).filter(cal => cal.id !== made.id).concat({ id: made.id, name: made.name || trimmed, cls, colourChosen: true, teams: !!made.teams, canEdit: true, owner: String(made.owner || ""), ownerName: String(made.ownerName || ""), isShared: false, madeAt: Date.now() });
+          hiddenCal.delete(made.id);
+          rememberAccount(accountId);
+        } catch (err) {
+          save.disabled = false;
+          save.textContent = "Save";
+          return fail(String(err && (err.message || err) || "The calendar could not be made."));
+        }
+        toast("Calendar added");
+        if (form.isConnected) closeAddCalendar();
+        if (view === "calendar") render();
+        return;
+      }
       const id = "cal-" + Date.now();
       acct.calendars.push({ id, name: trimmed, cls, colourChosen: true });
       hiddenCal.delete(id);
@@ -7945,7 +7979,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.3.15";
+const APP_VERSION = "2.3.16";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

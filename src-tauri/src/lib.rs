@@ -2637,6 +2637,19 @@ async fn sync_calendar(email: Option<String>, start: String, end: String) -> Res
     .await
 }
 
+/// A new calendar on the account (2.5). Mailroom's Google sign-in doesn't
+/// cover making one.
+#[tauri::command]
+async fn create_calendar(email: String, name: String, color: String) -> Result<LiveCalendar, String> {
+    in_background(move || {
+        if auth::is_google(email.trim()) {
+            return Err(not_for_google("New calendars"));
+        }
+        graph::create_calendar(email.trim(), &name, &color)
+    })
+    .await
+}
+
 /// Events on the server whose title (Microsoft) or text (Google) matches,
 /// for the calendar search (2.0, #138). `start` and `end` bound the search
 /// and the occurrence a series opens on.
@@ -3065,6 +3078,7 @@ pub fn run() {
             pop_message,
             saved_inbox,
             sync_calendar,
+            create_calendar,
             search_events,
             sync_contacts,
             contact_lists,

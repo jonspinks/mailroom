@@ -243,6 +243,12 @@
           "markdownDescription": "Enables the copy_picture command without any pre-configured scope."
         },
         {
+          "description": "Enables the create_calendar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-create-calendar",
+          "markdownDescription": "Enables the create_calendar command without any pre-configured scope."
+        },
+        {
           "description": "Enables the create_category command without any pre-configured scope.",
           "type": "string",
           "const": "allow-create-category",
@@ -961,6 +967,12 @@
           "type": "string",
           "const": "deny-copy-picture",
           "markdownDescription": "Denies the copy_picture command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the create_calendar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-create-calendar",
+          "markdownDescription": "Denies the create_calendar command without any pre-configured scope."
         },
         {
           "description": "Denies the create_category command without any pre-configured scope.",

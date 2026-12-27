@@ -126,7 +126,7 @@ compares them with this list, and opens an issue for anything new.
 | Scheduling assistant | **M** each person's day and times that suit everyone |
 | Reminders | ✅ desktop notifications |
 | Shared calendars | ✅ read-only ones stay read-only |
-| Create a new calendar | ➖ |
+| Create a new calendar | ✅ (**M**) Add calendar in the folder pane: a name, one of Outlook's colours, and which account |
 
 ## People
 

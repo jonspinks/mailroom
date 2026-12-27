@@ -5215,6 +5215,35 @@ test("Translate: with a key, above the original, as text only; hidden, failed an
   same(await p.$eval("#translate-to", s => [s.value, s.options[0].textContent]), ["fr", "This computer's language (American English)"], "the choice in Settings");
 });
 
+test("Add calendar makes it on the Microsoft account, keeps it through the next sync, and says why when it can't", { fake: true }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { setView("calendar"); }); await wait(500);
+  const open = async () => { await p.click("#add-cal-menu"); await wait(150); };
+  const names = () => p.evaluate(() => { const acct = Object.values(accounts).find(a => a.signedIn); return acct.calendars.map(c => [c.id, c.name, c.cls]); });
+  const before = await names();
+  await open();
+  same(await p.$$eval("#add-cal-form .swatch", l => l.length), 9, "Outlook's own colours");
+  await p.click("#add-cal-form .swatch.orange"); await p.type("#add-cal-form [name=name]", "calendar"); await clear();
+  await p.click('#add-cal-form [type="submit"]'); await wait(150);
+  same([(await calls("create_calendar")).length, await p.$eval("#add-cal-error", e => e.textContent)], [0, "This account already has a calendar with that name."], "a name in use");
+  await p.evaluate(() => { window.__fail = { create_calendar: "Could not reach Microsoft Graph: offline" }; });
+  await p.$eval("#add-cal-form [name=name]", e => { e.focus(); e.select(); }); await p.type("#add-cal-form [name=name]", "Kiln rota");
+  await p.click('#add-cal-form [type="submit"]'); await wait(200);
+  same([await p.$eval("#add-cal-error", e => [e.hidden, e.textContent]), await p.$eval('#add-cal-form [type="submit"]', b => b.disabled), await names()], [[false, "Could not reach Microsoft Graph: offline"], false, before], "refused: it says why, and nothing is added");
+  await p.evaluate(() => { window.__fail = {}; }); await clear();
+  await p.click('#add-cal-form [type="submit"]'); await wait(250);
+  const made = (await calls("create_calendar"))[0];
+  same([made.name, made.color], ["Kiln rota", "lightOrange"], "made on the account, in the chosen colour");
+  same([await names(), await p.$("#add-cal-form")], [[...before, ["AAMkNew1", "Kiln rota", "orange"]], null], "and listed");
+  // A list asked for before it was made doesn't take it away.
+  await p.evaluate(() => syncCalendars(null, true)); await wait(250);
+  expect((await names()).some(c => c[0] === "AAMkNew1"), "still there after a sync that missed it", await names());
+  await p.evaluate(() => { Object.values(accounts).forEach(a => (a.calendars || []).forEach(c => { if (c.madeAt) c.madeAt = 1; })); return syncCalendars(null, true); }); await wait(250);
+  same((await names()).some(c => c[0] === "AAMkNew1"), false, "deleted elsewhere later, it goes");
+  // Gmail's sign-in doesn't cover this.
+  await p.evaluate(() => { Object.values(accounts).forEach(a => { a.provider = "google"; }); activeProfile = "personal"; render(); }); await wait(150); await open();
+  same(await p.$eval("#add-cal-pane .add-cal-note", e => e.textContent), "Mailroom can make calendars on Microsoft accounts. For Gmail, make it at calendar.google.com and it shows here after the next sync.", "Gmail: where to make one");
+});
+
 test("Quick Parts: save selected text, put it in by F3 or from the bar, undo it, and edit it in Settings", { fake: true }, async ({ p }) => {
   await p.evaluate(() => localStorage.removeItem("mailroom-parts"));
   await p.click("#compose"); await wait(300);

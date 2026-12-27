@@ -2650,6 +2650,56 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
     Ok((calendars, events))
 }
 
+/// Outlook's calendar colours, as Graph names them.
+const CALENDAR_COLORS: [&str; 10] =
+    ["auto", "lightBlue", "lightGreen", "lightOrange", "lightGray", "lightYellow", "lightTeal", "lightPink", "lightBrown", "lightRed"];
+
+fn new_calendar_body(name: &str, color: &str) -> Result<serde_json::Value, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Enter a calendar name.".into());
+    }
+    if name.chars().count() > 120 || name.chars().any(char::is_control) {
+        return Err("That calendar name is too long.".into());
+    }
+    if !CALENDAR_COLORS.contains(&color) {
+        return Err("Choose a colour.".into());
+    }
+    Ok(serde_json::json!({ "name": name, "color": color }))
+}
+
+fn new_calendar_error(err: String) -> String {
+    if err.contains("(409") || err.contains("ErrorFolderExists") {
+        "This account already has a calendar with that name.".into()
+    } else {
+        err
+    }
+}
+
+pub fn create_calendar(email: &str, name: &str, color: &str) -> Result<LiveCalendar, String> {
+    let body = new_calendar_body(name, color)?;
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    let url = "https://graph.microsoft.com/v1.0/me/calendars";
+    let made = match graph_post(&client, &token, url, &body) {
+        // Microsoft's own example sends only the name. A 400 made nothing,
+        // so asking again without the colour can't make two.
+        Err(err) if err.contains("(400") && !err.contains("ErrorFolderExists") => graph_post(&client, &token, url, &serde_json::json!({ "name": body["name"] })),
+        other => other,
+    }
+    .map_err(new_calendar_error)?;
+    let calendar = calendar_from_value(&made, email).ok_or_else(|| "Microsoft did not return the new calendar.".to_string())?;
+    if calendar.color != color {
+        // The page shows the chosen colour either way.
+        let _ = client
+            .patch(format!("{url}/{}", path_segment(&calendar.id)))
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "color": color }))
+            .send_graph(&token);
+    }
+    Ok(calendar)
+}
+
 // ---- Searching the calendar on the server (2.0, #138) ----------------------
 // The page searches the events it has loaded; this finds the rest, by title,
 // on every calendar of the account. A series comes back as its master; the
@@ -4171,6 +4221,16 @@ mod tests {
         assert!(mentioned_mail_url("x' or 1 eq 1").is_err());
         assert_eq!(message_ids(&serde_json::json!({ "value": [{ "id": "a" }, { "odd": 1 }, { "id": "b" }] })), ["a", "b"]);
         assert!(message_ids(&serde_json::json!({ "error": {} })).is_empty());
+    }
+
+    #[test]
+    fn a_new_calendar_needs_a_name_and_one_of_outlooks_colours() {
+        assert_eq!(new_calendar_body(" Kiln ", "lightTeal").unwrap(), serde_json::json!({ "name": "Kiln", "color": "lightTeal" }));
+        assert!(new_calendar_body("  ", "lightTeal").is_err());
+        assert!(new_calendar_body(&"k".repeat(121), "auto").is_err());
+        assert!(new_calendar_body("Kiln", "magenta").is_err());
+        assert!(new_calendar_error("Graph refused the request (409 Conflict). x".into()).starts_with("This account already has"));
+        assert_eq!(new_calendar_error("offline".into()), "offline");
     }
 
     #[test]
