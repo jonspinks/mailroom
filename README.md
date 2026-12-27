@@ -17,7 +17,10 @@ meetings and the rest, not a lowest-common-denominator IMAP view.
 
 **A restomod, not a replica.** The layout, the shortcuts and the Join
 button you know from Outlook, rebuilt as a native Linux app that wears your
-Omarchy theme.
+Omarchy theme. Mail, Calendar and People are tabs. Flagged and Snoozed sit
+in Favorites and reach across every folder and account. Join appears on a
+meeting ten minutes before it starts. Settings > Appearance holds the theme,
+zoom, density, preview lines and folder list.
 
 **All your accounts, one window.** Sign in to as many Microsoft 365,
 Outlook.com and Gmail accounts as you have. Group them into Work and
@@ -25,38 +28,31 @@ Personal, flip between the two, see every inbox at once with All, or put
 both calendars side by side.
 
 **Mail that reads properly.** Conversations, newest first, with your own
-replies in place. Quoted history and legal footers fold away. Designed
-newsletters turn dark with the rest of the app, colour by colour, and a sun
+replies in place. After you delete, archive or move, the next conversation
+opens. Quoted history and legal footers fold away. Designed
+newsletters turn dark from the colours they declare, and a sun
 button shows the original. PDFs open in a built-in viewer. Remote pictures
 stay blocked unless the sender is on your safe list, and the HTML is
-sanitised before it is ever shown.
+sanitised before it is ever shown. Dates follow this computer.
 
 **A calendar you can live in.** Work week, week and month, every calendar in
-its own colour. Answer invites, drag meetings to move them, edit one
-occurrence or the whole series, see who's free and when (Microsoft), and
-join Teams, Zoom, Google Meet or Webex from the reminder or the event itself.
+its own colour. Answer invites, drag a meeting to move it (Escape puts it
+back), and edit one occurrence or the whole series, which asks only when you
+save or delete. A full day shows how many more. See who's free and when
+(Microsoft), join Teams, Zoom, Google Meet or Webex from the reminder or the
+event itself, and search the server as well as this computer, so an event
+next spring is found. A Microsoft account can add a calendar, and Save
+makes just one.
 
 ![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/2-calendar.png)
 
-**New in 2.5.** Quick Steps do several things to a message at once, and one Undo puts them back. Quick Parts, quiet hours, @mentions and Translate are in, and a Microsoft account can add a calendar.
-
-**New in 2.1.** Flags take a due date (Today, Tomorrow, This week, Next
-week or any day), a note that Outlook shows too, and Mark complete; rows say
-when each is due and turn red when it's late. Always alert me for chosen
-senders and subject words, with a sound, wherever a rule files the mail.
-Report phishing to Microsoft, tick several categories at once or make a new
-one, and select several rules to switch on, off or delete together. An
-expired sign-in now asks you to sign in again instead of showing an error.
-
-**New in 2.0.** A pass over the whole interface. Mail, Calendar and People
-are tabs at the top of the sidebar, and the reading pane gets the old icon
-column's width back. Settings > Appearance holds the theme, zoom, density,
-preview lines and folder list. Flagged and Snoozed sit in Favorites and
-reach across every folder and account. Join appears on a meeting ten
-minutes before it starts. Calendar search asks the server too, so an event
-next spring is found, and Enter lists every match beside the calendar. Contact lists from Outlook work in To. Underneath,
-messages open with one call and the cache reads lists without wading
-through bodies.
+**New in 2.9.** Act on every conversation you selected. Undo is a stack, so a
+later notice does not eat it, and an error stays until you dismiss it.
+Delete, archive or move opens the next conversation. The search field and
+Ctrl+K are the same search. Dates follow this computer. Escape cancels a
+calendar drag, a series asks only when you save or delete, and a full day
+shows how many more. A Gmail message set to send later still goes if
+Mailroom was quit, the next time you open it.
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
@@ -88,14 +84,22 @@ answers are shown as plain text, never run as markup.
 type, templates, per-account signatures (pasted Outlook signatures keep
 their look), pictures inline at the size you pick, files dragged in from a
 file manager, pasted text in the message's own font or as it was
-copied, Markdown turned into formatting, spelling checked before it goes. Reply-all builds To and Cc the way Outlook does. Enter never sends.
+copied, Markdown turned into formatting, spelling checked before it goes.
+Reply-all builds To and Cc the way Outlook does. Enter never sends.
+Contact lists from Outlook work in To.
 
 ![Replying inline to everyone, with the original under it](screenshots/4-reply.png)
 
-**Organised your way.** Archive, move with Undo, pin, snooze, flag, and
-"remind me if nobody answers". Categories, rules, automatic replies and
-search folders on Microsoft accounts. One search box for mail, people and
-calendar that understands "3 march".
+**Organised your way.** Archive, move, pin, snooze, or flag with a due date,
+a note, Mark complete, and "remind me if nobody answers". A late flag turns
+red. Select several conversations and act on all of them. Quick Steps do
+several of those at once, and one Undo puts them back (Ctrl+Shift+1 to 9).
+Categories, rules, automatic replies and search folders on Microsoft
+accounts. @mentions, Quick Parts and quiet hours. Chosen senders and subject
+words can always alert you, with a sound. Report phishing on a Microsoft
+account. An expired sign-in asks you to sign in again. One search box for
+mail, people and calendar, also opened with Ctrl+K, that understands
+"3 march".
 
 **Built for Omarchy.** Mailroom follows your Omarchy theme, font and window
 corners, live. One click makes it the mail app: email links open here,
@@ -125,9 +129,10 @@ that Mailroom doesn't.
 [![CodeQL](https://github.com/jonspinks/mailroom/actions/workflows/codeql.yml/badge.svg)](https://github.com/jonspinks/mailroom/actions/workflows/codeql.yml)
 [![Weekly Outlook check](https://github.com/jonspinks/mailroom/actions/workflows/outlook-parity.yml/badge.svg)](https://github.com/jonspinks/mailroom/actions/workflows/outlook-parity.yml)
 
-- **Every change:** the Rust tests and the browser tests, including
-  hostile-mail cases (script, CSS tricks, tracking pixels) against the real
-  Content Security Policy.
+- **Every change:** the Rust tests, Clippy's correctness lints, a check that
+  a page script does not call a missing name, and the browser tests,
+  including hostile-mail cases (script, CSS tricks, tracking pixels) against
+  the real Content Security Policy.
 - **Weekly stability:** the full suites against the latest Rust and freshly
   updated dependencies, the browser tests three times over to catch flaky
   ones, and a release build.
@@ -203,7 +208,7 @@ Software says why. A new key only arrives in a release signed by the old one.
 To check a release by hand:
 
 ```
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v2.1.2
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v2.9.11
 ```
 
 Running your own fork? Put your own SSH key in `release-signers` and sign
