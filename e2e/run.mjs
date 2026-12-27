@@ -5420,6 +5420,18 @@ test("mail that mentions you: marked, filtered and alerted; without the marks wh
   same(await marks(), ["n4"], "and a mark on its row");
   await clear(); await p.evaluate(() => pollMail()); await wait(200);
   same((await calls("mentioned_mail")).length, 0, "no new mail, nothing to ask");
+  // A mentions lookup that never answers does not hold the new-mail alert.
+  await p.evaluate(() => { window.__mentionHang = true; notifyNewMail = true; document.hasFocus = () => false; saveAlertList([]); });
+  await clear();
+  const hung = await p.evaluate(async () => {
+    window.__inbox.push({ id: "n6", thread: "conv-n6", subject: "Plain", fromName: "Joy", fromEmail: "joy@example.org", received: new Date().toISOString(), preview: "Hi", bodyHtml: "<p>x</p>", unread: true, flagged: false, to: "", cc: "" });
+    const started = Date.now();
+    await pollMail();
+    return Date.now() - started;
+  });
+  expect(hung < 1000, "the check returns without the mentions lookup", hung);
+  same((await calls("notify_mail")).map(a => a.title), ["Joy"], "the new mail is announced anyway");
+  await p.evaluate(() => { delete window.__mentionHang; });
   await p.evaluate(() => { const f = document.getElementById("mail-filter"); f.value = "mentions"; f.onchange(); }); await wait(200);
   same(await p.$$eval(".list .row", l => l.map(x => x.dataset.id)), ["n4"], "Mentions me shows only those");
   // In Settings, with nothing to type.

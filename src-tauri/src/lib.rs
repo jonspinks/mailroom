@@ -671,8 +671,10 @@ async fn sync_inbox(email: Option<String>, since: Option<String>) -> Result<Inbo
         let key = requested.trim().to_lowercase();
         let shown = if requested.trim().is_empty() { key.clone() } else { requested.trim().to_string() };
         if let Some(inbox_id) = store::cached_inbox_id(&key)? {
-            refresh_folders_if_due(&key);
+            // New mail first. The folder tree is listed afterwards, so a due
+            // refresh does not stand in front of the delta (#294).
             let catchup = catch_up_folder(&key, &inbox_id, since.trim())?;
+            refresh_folders_if_due(&key);
             let folders = store::load_folders(&key)?;
             let delta = list_delta(&key, &inbox_id, catchup)?;
             return Ok(InboxResult {

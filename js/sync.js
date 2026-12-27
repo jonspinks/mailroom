@@ -952,8 +952,8 @@ async function retryReach() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
-        await loadMentions(id);
         noteNewMail(id);
+        loadMentions(id);
         await loadCachedDrafts(id);
       } catch (err) {
         if (couldNotReach(err)) missed = String(err && err.message || err);
@@ -1161,27 +1161,35 @@ async function bootLiveMail() {
     refreshOpenComposeFrom();
     authProblem = "";
     refreshAuthBanner();
-    // This webview shares the WebKit process with the main window. A mailbox sync here freezes the app.
-    // The reading window has the message it was handed and loads only its body.
+    // A reading window has the message it was handed and loads only its body.
     if (popCompose || readWindow) {
       setSyncNote("");
       return;
     }
-    let paintedCache = false;
-    for (const [id, acct] of Object.entries(accounts)) {
-      if (!acct.signedIn || !acct.email) continue;
+    const signed = Object.entries(accounts).filter(([, acct]) => acct.signedIn && acct.email);
+    const cached = await Promise.all(signed.map(async ([id, acct]) => {
       try {
-        const cached = await tauriInvoke("saved_inbox", { email: acct.email });
-        if (cached && Array.isArray(cached.folders) && cached.folders.length) {
-          fillAccountMail(id, cached);
-          await loadCachedDrafts(id);
-          paintedCache = true;
-          if (view === "mail") render();
-        }
-      } catch (err) {}
-    }
-    if (paintedCache) setSyncNote("");
-    else showStartupSync("Syncing your mail…");
+        return [id, await tauriInvoke("saved_inbox", { email: acct.email })];
+      } catch (err) {
+        return [id, null];
+      }
+    }));
+    let paintedCache = false;
+    cached.forEach(([id, saved]) => {
+      if (saved && Array.isArray(saved.folders) && saved.folders.length) {
+        fillAccountMail(id, saved);
+        paintedCache = true;
+      }
+    });
+    await Promise.all(signed.map(([id]) => loadCachedDrafts(id).catch(() => {})));
+    if (paintedCache) {
+      setSyncNote("");
+      if (view === "mail") render();
+    } else showStartupSync("Syncing your mail…");
+    // The cached inbox is on screen. A mailto, a file or a message link that
+    // started the app opens now, and reminders start, before the server sync (#294).
+    await takeLaunchRequest();
+    startMailPolling();
     const syncing = Object.entries(accounts).filter(([, acct]) => acct.signedIn);
     await Promise.all(syncing.map(async ([id, acct]) => {
       if (!(acct.liveFolders && acct.liveFolders.length)) {
@@ -1191,8 +1199,8 @@ async function bootLiveMail() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
-        await loadMentions(id);
         noteNewMail(id);
+        loadMentions(id);
         await loadCachedDrafts(id);
         if (view === "mail") render();
       } catch (err) {
@@ -1208,7 +1216,11 @@ async function bootLiveMail() {
     }
     backfillInboxes();
     if (!reachProblem) replayQueuedActions();
-    await syncAccountDirectory(null, true);
+    releasePendingLaunch();
+    syncAccountDirectory(null, true).catch(err => {
+      if (!noteUnreachable(err)) authProblem = String(err && err.message || err);
+      refreshAuthBanner();
+    });
     refreshAuthBanner();
   } catch (err) {
     if (noteUnreachable(err)) {
@@ -1295,8 +1307,10 @@ async function loadMentions(accountId) {
     asked.newest = newest;
     const before = mentionedIn(accountId);
     if (before.size === ids.length && ids.every(id => before.has(id))) return;
+    const fresh = ids.filter(id => !before.has(id));
     mentionSets[accountId] = new Set(ids);
     try { localStorage.setItem(MENTIONS_KEY, JSON.stringify(Object.fromEntries(Object.entries(mentionSets).map(([id, set]) => [id, [...set]])))); } catch (e) {}
+    noteMentionAlerts(accountId, fresh);
     if (view === "mail") renderList();
   }, err => {
     // Offline is not a refusal: the next check asks again.
@@ -1359,7 +1373,22 @@ function alertWanted(entry) {
   return entry.open || document.hidden || !document.hasFocus();
 }
 
+function noteMentionAlerts(accountId, ids) {
+  const own = ownAddresses();
+  (ids || []).forEach(id => {
+    const m = messages.find(item => item.id === id && item.account === accountId && item.live && messageBox(item) === "inbox" && item.unread);
+    if (!m || alertedIds.has(m.id) || own.has(String(m.email || "").toLowerCase())) return;
+    const entry = alertFor(m, accountId);
+    if (!entry || !alertWanted(entry)) return;
+    alertedIds.add(m.id);
+    sendAlert(m.from || m.email || "New mail", m.subject + (m.preview ? " — " + m.preview : ""), m.id, entry);
+  });
+}
+
+const alertedIds = new Set();
+
 function sendAlert(title, body, messageId, entry) {
+  alertedIds.add(messageId);
   const call = tauriInvoke("notify_mail", { title, body, messageId, sound: !!entry.sound });
   if (call && call.catch) call.catch(() => {});
 }
@@ -1605,6 +1634,7 @@ function noteNewMail(accountId) {
   if (quietNow()) return holdQuietMail(fresh);
   const shown = fresh.length > 3 ? [] : fresh;
   shown.forEach(m => {
+    alertedIds.add(m.id);
     const call = tauriInvoke("notify_mail", { title: m.from || m.email || "New mail", body: m.subject + (m.preview ? " — " + m.preview : ""), messageId: m.id });
     if (call && call.catch) call.catch(() => {});
   });
@@ -1694,8 +1724,8 @@ async function pollMail() {
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
         fillAccountMail(id, inbox);
-        await loadMentions(id);
         noteNewMail(id);
+        loadMentions(id);
         await checkAlertFolders(id);
       } catch (err) {
         // A failed check waits for the next one. A dropped connection is
@@ -1738,8 +1768,11 @@ async function checkMailNow() {
   toast(fresh ? (fresh === 1 ? "1 new message" : fresh + " new messages") : "Up to date");
 }
 
+let mailTimersStarted = false;
+
 function startMailPolling() {
-  if (!inDesktop() || sideWindow) return;
+  if (!inDesktop() || sideWindow || mailTimersStarted) return;
+  mailTimersStarted = true;
   armMailPolling();
   setInterval(checkSnoozes, 60 * 1000);
   checkSnoozes();

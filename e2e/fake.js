@@ -237,7 +237,7 @@
     mail_tips: (a) => { (window.__tipAsks = window.__tipAsks || []).push(a.addresses.slice()); return (window.__mailTips || []).filter(t => a.addresses.map(x => x.toLowerCase()).includes(t.address.toLowerCase())); },
     save_draft: (a) => { const id = a.draftId || ("srv-draft-" + (++window.__draftSerial)); return window.__slowSave ? new Promise(r => setTimeout(() => r(id), 1200)) : id; },
     forget_mail: () => null,
-    mentioned_mail: () => window.__mentionFail ? Promise.reject(window.__mentionFail) : window.__mentions || [],
+    mentioned_mail: () => window.__mentionFail ? Promise.reject(window.__mentionFail) : window.__mentionHang ? new Promise(() => {}) : window.__mentions || [],
     discard_draft: () => null, send_mail: () => (window.__sendHang ? new Promise(() => {}) : window.__sendError ? Promise.reject(window.__sendError) : window.__failSend ? (window.__failSend--, Promise.reject("Microsoft refused that message while listing attachments: Could not find a property named 'contentId'.")) : null), apply_mail: () => (window.__applyFail ? Promise.reject(window.__applyFail) : []), notify_mail: () => null, recent_mail: () => window.__recent || [],
     // Flags (#173): __flagNotes holds Outlook's flag text by message id; __flagFail refuses set_flag.
     flag_note: (a) => (window.__flagNotes || {})[a.messageId] || "",
