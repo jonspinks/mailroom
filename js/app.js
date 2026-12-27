@@ -4124,7 +4124,7 @@ function pendingLeft(message) {
 // What a waiting message says: a countdown for the send delay, or the day
 // and time for a Gmail message Mailroom is holding (#69).
 function holdText(message, left) {
-  if (message.heldUntil) return "Scheduled for " + scheduledWhen(new Date(message.heldUntil).toISOString()) + ". Mailroom sends it then, if it is open.";
+  if (message.heldUntil) return "Scheduled for " + scheduledWhen(new Date(message.heldUntil).toISOString()) + ". Mailroom sends it then, as long as it is running. If it was quit, it sends when you next open it.";
   return "Sending in " + delayPhrase(left) + ".";
 }
 
@@ -8066,7 +8066,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.6.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
