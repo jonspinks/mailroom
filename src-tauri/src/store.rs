@@ -51,6 +51,10 @@ create table if not exists message_bodies (
     body_html text not null,
     primary key (email, id)
 );
+create table if not exists cache_state (
+    name text primary key,
+    value text not null
+);
 create table if not exists folder_delta (
     email text not null,
     folder_id text not null,
@@ -256,7 +260,17 @@ const BODY_BATCH_ROWS: usize = 200;
 /// A row's body, wherever it is: the new table first, then the old column.
 const BODY_OF: &str = "coalesce((select mb.body_html from message_bodies mb where mb.email = fm.email and mb.id = fm.id), fm.body_html)";
 
+fn bodies_settled(conn: &Connection) -> Result<bool, String> {
+    let n: i64 = conn
+        .query_row("select count(*) from cache_state where name = 'bodies-moved'", [], |row| row.get(0))
+        .map_err(|err| err.to_string())?;
+    Ok(n > 0)
+}
+
 fn move_bodies_batch(conn: &mut Connection) -> Result<bool, String> {
+    if bodies_settled(conn)? {
+        return Ok(false);
+    }
     let tx = conn.transaction().map_err(|err| err.to_string())?;
     let rows = {
         let mut stmt = tx
@@ -286,12 +300,30 @@ fn move_bodies_batch(conn: &mut Connection) -> Result<bool, String> {
             [],
         )
         .map_err(|err| err.to_string())?;
+        tx.execute("insert or ignore into cache_state (name, value) values ('bodies-moved', '1')", [])
+            .map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())?;
     Ok(more)
 }
 
-/// Keep (or, with an empty body, forget) a message's body in message_bodies.
+fn drop_body(tx: &Connection, email: &str, id: &str) -> Result<(), String> {
+    tx.execute("delete from message_bodies where email = ?1 and id = ?2", params![email, id])
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// Bodies whose message is no longer in any cached folder.
+fn drop_orphan_bodies(tx: &Connection, email: &str) -> Result<(), String> {
+    tx.execute(
+        "delete from message_bodies where email = ?1 and not exists (
+            select 1 from folder_messages fm where fm.email = message_bodies.email and fm.id = message_bodies.id
+         )",
+        [email],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
 fn put_body(tx: &Connection, email: &str, id: &str, html: &str) -> Result<(), String> {
     if html.is_empty() {
         tx.prepare_cached("delete from message_bodies where email = ?1 and id = ?2")
@@ -838,6 +870,7 @@ fn record_mail_action_on(conn: &mut Connection, email: &str, kind: &str, ids: &[
                 } else {
                     tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
                         .map_err(|err| err.to_string())?;
+                    drop_body(&tx, email, id)?;
                 }
                 if kind != "inbox" {
                     tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
@@ -884,6 +917,7 @@ fn forget_messages_on(conn: &mut Connection, email: &str, ids: &[String]) -> Res
         }
         tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
             .map_err(|err| err.to_string())?;
+        drop_body(&tx, email, id)?;
         tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())?;
@@ -909,7 +943,7 @@ fn forget_account_on(conn: &mut Connection, email: &str) -> Result<(), String> {
     let tx = conn.transaction().map_err(|err| err.to_string())?;
     tx.execute("delete from messages where id in (select id from folder_messages where email = ?1)", [email])
         .map_err(|err| err.to_string())?;
-    for table in ["folder_messages", "folders", "folder_delta"] {
+    for table in ["folder_messages", "folders", "folder_delta", "message_bodies"] {
         tx.execute(&format!("delete from {table} where email = ?1"), [email]).map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())
@@ -942,6 +976,7 @@ fn record_move_on(conn: &mut Connection, email: &str, folder_id: &str, ids: &[St
         } else {
             tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
                 .map_err(|err| err.to_string())?;
+            drop_body(&tx, email, id)?;
         }
         if key != "inbox" {
             tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
@@ -981,6 +1016,20 @@ fn rename_moved_on(conn: &mut Connection, email: &str, moved: &[crate::graph::Mo
             )
             .map_err(|err| err.to_string())?;
         }
+        // The cached body is keyed by the same id. Keep one that already
+        // arrived under the new id; otherwise the old body follows the row.
+        tx.execute(
+            "delete from message_bodies where email = ?1 and id = ?2 and exists (
+                select 1 from message_bodies kept where kept.email = ?1 and kept.id = ?3
+             )",
+            params![email, pair.from, pair.to],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.execute(
+            "update message_bodies set id = ?1 where email = ?2 and id = ?3",
+            params![pair.to, email, pair.from],
+        )
+        .map_err(|err| err.to_string())?;
         tx.execute("delete from messages where id = ?1", params![pair.to])
             .map_err(|err| err.to_string())?;
         tx.execute("update messages set id = ?1 where id = ?2", params![pair.to, pair.from])
@@ -1193,6 +1242,7 @@ pub fn folder_changed(email: &str, folder_id: &str, emptied: bool) -> Result<(),
     if emptied {
         tx.execute("delete from folder_messages where email = ?1 and folder_id = ?2", params![email, folder_id.trim()])
             .map_err(|err| err.to_string())?;
+        drop_orphan_bodies(&tx, &email)?;
     } else {
         tx.execute("update folder_messages set unread = 0 where email = ?1 and folder_id = ?2", params![email, folder_id.trim()])
             .map_err(|err| err.to_string())?;
@@ -1319,6 +1369,7 @@ fn replace_folders_on(conn: &mut Connection, email: &str, folders: &[LiveFolder]
         [email],
     )
     .map_err(|err| err.to_string())?;
+    drop_orphan_bodies(&tx, email)?;
     tx.commit().map_err(|err| err.to_string())?;
     Ok(())
 }
@@ -1370,6 +1421,7 @@ fn replace_folder_messages_on(
         put_body(&tx, email, &item.id, &item.body_html)?;
     }
     drop(insert);
+    drop_orphan_bodies(&tx, email)?;
     tx.commit().map_err(|err| err.to_string())?;
     Ok(())
 }
@@ -2614,6 +2666,14 @@ mod tests {
             .unwrap();
         assert_eq!(folder_id, "in");
         assert_eq!(count, 0);
+        let body: String = conn
+            .query_row("select body_html from message_bodies where email = 'jon@example.com' and id = 'new'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(body, "<p>Hi</p>", "the cached body follows the new id");
+        let old_body: i64 = conn
+            .query_row("select count(*) from message_bodies where id = 'old'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(old_body, 0);
 
         // A sync that already stored the new id leaves one row, not two.
         replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[message("new"), message("twice-new")]).unwrap();
@@ -3062,6 +3122,16 @@ mod tests {
         assert_eq!(left, 0);
         let moved: i64 = conn.query_row("select count(*) from message_bodies", [], |r| r.get(0)).unwrap();
         assert_eq!(moved, 450, "every body moved and the orphan is gone");
+        // The move is finished. A later write does not scan the tables again,
+        // so an orphan left behind on purpose stays until its message is removed.
+        conn.execute("insert into message_bodies (email, id, body_html) values ('jon@example.com', 'later', '<p>x</p>')", [])
+            .unwrap();
+        assert!(!move_bodies_batch(&mut conn).unwrap());
+        let later: i64 = conn.query_row("select count(*) from message_bodies where id = 'later'", [], |r| r.get(0)).unwrap();
+        assert_eq!(later, 1);
+        forget_messages_on(&mut conn, "jon@example.com", &["m000".into()]).unwrap();
+        let gone: i64 = conn.query_row("select count(*) from message_bodies where id = 'm000'", [], |r| r.get(0)).unwrap();
+        assert_eq!(gone, 0, "removing the message removes its body");
         // A header-only sync keeps the body; a body save replaces it.
         let mut header = items[5].clone();
         header.body_html.clear();
