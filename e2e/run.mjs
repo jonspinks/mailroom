@@ -4,6 +4,8 @@
 //
 //   cd e2e && npm install && node run.mjs [filter]
 //
+// SHARD=2/4 runs one piece. The pieces are packed so the slowest one is as
+// short as possible: a test weighs its startup plus every wait() it asks for.
 // CHROME may point at a Chrome or Chromium binary.
 import fs from "node:fs";
 import path from "node:path";
@@ -6987,7 +6989,69 @@ if (orderProblems.length) {
   process.exit(1);
 }
 
+function waitCost(src) {
+  const loops = /for\s*\([^)]*?\b\w+\s*<\s*(\d+)[^)]*\)\s*\{([^{}]*)\}/g;
+  let repeated = 0;
+  const once = src.replace(loops, (_, bound, body) => {
+    let inner = 0;
+    for (const m of body.matchAll(/wait\((\d+)\)/g)) inner += Number(m[1]);
+    repeated += Number(bound) * inner;
+    return "";
+  });
+  let single = 0;
+  for (const m of once.matchAll(/wait\((\d+)\)/g)) single += Number(m[1]);
+  return repeated + single;
+}
+
+function testWeight(t) {
+  const setup = t.opts && t.opts.setup;
+  const src = String(t.fn) + String(setup == null ? "" : setup);
+  return (t.opts && t.opts.fake ? 1600 : 700) + 250 + waitCost(src);
+}
+
+// Longest tests first, each onto the lightest piece. Ties keep the lower number.
+function packShards(items, total) {
+  const load = Array.from({ length: total }, () => 0);
+  const bucket = new Array(items.length);
+  const order = items.map((t, i) => ({ i, w: testWeight(t) })).sort((a, b) => b.w - a.w || a.i - b.i);
+  for (const item of order) {
+    let best = 0;
+    for (let s = 1; s < total; s++) if (load[s] < load[best]) best = s;
+    bucket[item.i] = best;
+    load[best] += item.w;
+  }
+  return { bucket, load };
+}
+
 const { server, url } = await serve();
+const named = tests.filter(t => t.name.includes(filter));
+const shardSpec = process.env.SHARD || "";
+const shardMatch = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shardSpec);
+let chosen = named;
+if (shardSpec) {
+  if (!shardMatch) {
+    console.error("SHARD must look like 2/4, not " + JSON.stringify(shardSpec));
+    server.close();
+    process.exit(1);
+  }
+  const part = Number(shardMatch[1]);
+  const total = Number(shardMatch[2]);
+  if (part > total) {
+    console.error("SHARD " + shardSpec + " is not a piece of the run");
+    server.close();
+    process.exit(1);
+  }
+  const packed = packShards(named, total);
+  chosen = named.filter((_, i) => packed.bucket[i] === part - 1);
+  const mine = packed.load[part - 1];
+  const slowest = Math.max(...packed.load);
+  console.log("Shard " + part + "/" + total + ": " + chosen.length + " of " + named.length + ", estimated " + Math.round(mine / 1000) + "s (slowest " + Math.round(slowest / 1000) + "s)");
+}
+if (!chosen.length) {
+  console.log("\n0 passed, 0 failed");
+  server.close();
+  process.exit(0);
+}
 // A cold CI runner can take more than puppeteer's 30 s to start Chrome
 // (2026-12-03: "Timed out ... waiting for the WS endpoint URL"). Give it
 // longer, and one more go, before calling the run a failure.
@@ -7002,7 +7066,7 @@ async function launchBrowser() {
 }
 const browser = await launchBrowser();
 let passed = 0, failed = 0;
-for (const t of tests.filter(t => t.name.includes(filter))) {
+for (const t of chosen) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1400, height: 900 });
   // An action kept under the toolbar's More is reached the way a person
