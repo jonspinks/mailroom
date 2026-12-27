@@ -3556,12 +3556,14 @@ function currentConversation() {
   return selected ? conversationFor(selected) : null;
 }
 
-function stepConversation(dir) {
+function stepConversation(dir, extend) {
   const order = listedThreads();
   if (!order.length) return;
   const current = messages.find(m => m.id === selected);
   let at = current ? order.indexOf(current.thread) : -1;
-  at = at < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + dir));
+  if (dir === "first") at = 0;
+  else if (dir === "last") at = order.length - 1;
+  else at = at < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + dir));
   const lineOf = () => threadLines().find(el => el.dataset.thread === order[at]);
   if (!lineOf() && at >= listDrawn) {
     listDrawn = at + 1;
@@ -3569,10 +3571,14 @@ function stepConversation(dir) {
   }
   const row = lineOf();
   if (!row) return;
-  picked.clear();
+  if (extend) pickRange(order[at]);
+  else if (picked.size) { picked.clear(); pickAnchor = null; }
   selectListedMessage(row.dataset.id);
   const again = lineOf();
-  if (again) again.scrollIntoView({ block: "nearest" });
+  if (again) {
+    again.focus({ preventScroll: true });
+    again.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function showShortcuts() {
@@ -3706,6 +3712,9 @@ document.addEventListener("keydown", (ev) => {
     }
   }
   if (view !== "mail") return;
+  const target = ev.target;
+  const inReading = !!(target && target.closest && target.closest("#reading"));
+  const inList = !target || target === document.body || target === document.documentElement || !!(target.closest && target.closest(".list"));
   const conv = currentConversation();
   const several = picked.size > 0;
   const lower = key.length === 1 ? key.toLowerCase() : key;
@@ -3713,8 +3722,29 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && lower === "a") { ev.preventDefault(); pickAll(); return; }
   if (key === "Escape" && picked.size) { picked.clear(); render(); return; }
   if (key === "Escape" && onePaneReading()) { ev.preventDefault(); backToList(); return; }
-  if (key === "ArrowDown" || (!ctrl && lower === "j")) { ev.preventDefault(); stepConversation(1); return; }
-  if (key === "ArrowUp" || (!ctrl && lower === "k")) { ev.preventDefault(); stepConversation(-1); return; }
+  const listMove = !ctrl && (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End" || key === "PageDown" || key === "PageUp" || key === " " || lower === "j" || lower === "k");
+  const listAct = !ctrl && (key === "Delete" || key === "Insert" || lower === "e" || lower === "v");
+  // Keys for the list do not fire while you are reading the message, or
+  // while a folder has focus. Arrows and paging scroll the message instead.
+  if ((listMove || listAct) && inReading) {
+    const pane = document.querySelector("#reading .read-body");
+    if (pane && (key === "ArrowDown" || key === "ArrowUp" || key === "PageDown" || key === "PageUp" || key === " " || key === "Home" || key === "End")) {
+      ev.preventDefault();
+      if (key === "Home") pane.scrollTop = 0;
+      else if (key === "End") pane.scrollTop = pane.scrollHeight;
+      else {
+        const page = Math.max(40, pane.clientHeight - 24);
+        const step = key === "PageDown" || key === " " ? page : key === "PageUp" ? -page : key === "ArrowDown" ? 48 : -48;
+        pane.scrollTop += step;
+      }
+    }
+    return;
+  }
+  if ((listMove || listAct) && !inList) return;
+  if (key === "Home") { ev.preventDefault(); stepConversation("first", ev.shiftKey); return; }
+  if (key === "End") { ev.preventDefault(); stepConversation("last", ev.shiftKey); return; }
+  if (key === "ArrowDown" || (!ctrl && lower === "j")) { ev.preventDefault(); stepConversation(1, ev.shiftKey); return; }
+  if (key === "ArrowUp" || (!ctrl && lower === "k")) { ev.preventDefault(); stepConversation(-1, ev.shiftKey); return; }
   // Ctrl+Shift+1 to 9, as Outlook. Shift changes the key, not the code.
   const digit = ctrl && ev.shiftKey && /^Digit[1-9]$/.exec(ev.code || "");
   if (digit) {
@@ -5099,6 +5129,16 @@ function flagLocal() {
   try { const map = JSON.parse(localStorage.getItem(FLAG_LOCAL_KEY) || "{}"); return map && typeof map === "object" ? map : {}; } catch (e) { return {}; }
 }
 
+function keepFlagsLocal(list) {
+  const map = flagLocal();
+  (list || []).forEach(m => {
+    const key = m.account + "\n" + m.id;
+    if (m.flagged && (m.due || m.flagNote)) map[key] = { due: m.due || "", note: m.flagNote || "" };
+    else delete map[key];
+  });
+  try { localStorage.setItem(FLAG_LOCAL_KEY, JSON.stringify(map)); } catch (e) {}
+}
+
 function keepFlagLocal(list, entry) {
   const map = flagLocal();
   list.forEach(m => {
@@ -5199,33 +5239,52 @@ async function setFlag(targets, choice) {
     }
     if (choice.note !== undefined) m.flagNote = choice.note;
   });
+  keepFlagsLocal(list);
   render();
   const today = flagDays(new Date()).today;
+  const zone = flagZone();
+  const restore = ms => {
+    ms.forEach(m => {
+      const was = before.find(b => b.m === m);
+      if (!was) return;
+      m.flagged = was.flagged;
+      m.due = was.due;
+      m.flagNote = was.note;
+      m.flagDone = was.done;
+    });
+    keepFlagsLocal(list);
+    render();
+  };
   const byAccount = new Map();
   list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
-  try {
-    for (const [accountId, group] of byAccount) {
-      const acct = accounts[accountId];
-      const live = group.filter(serverMessage);
-      if (isGoogleAccount(accountId)) {
-        group.forEach(m => keepFlagLocal([m], m.flagged ? { due: m.due, note: m.flagNote } : null));
-        if (live.length) pushMailAction(live, choice.status === "flagged" ? "flag" : "unflag", () => {}, rememberMessages(live));
-        continue;
-      }
-      if (!live.length || !acct || !acct.email) continue;
-      // The flag is sent whole, so messages with different due dates go apart.
-      const byDue = new Map();
-      live.forEach(m => { const k = choice.status === "flagged" ? (m.due || "") : ""; if (!byDue.has(k)) byDue.set(k, []); byDue.get(k).push(m); });
-      for (const [due, ms] of byDue) {
-        await tauriInvoke("set_flag", { email: acct.email, messageIds: ms.map(m => m.id), status: choice.status, start: today, due, zone: flagZone(), note: choice.note === undefined ? null : choice.note });
-      }
+  const queuedBefore = actionQueue.length;
+  let failed = false;
+  for (const [accountId, group] of byAccount) {
+    const live = group.filter(serverMessage);
+    if (!live.length) continue;
+    if (isGoogleAccount(accountId)) {
+      const sent = await pushMailAction(live, choice.status === "flagged" ? "flag" : "unflag", () => restore(live), rememberMessages(live));
+      if (sent === false) failed = true;
+      continue;
     }
-  } catch (err) {
-    before.forEach(b => { b.m.flagged = b.flagged; b.m.due = b.due; b.m.flagNote = b.note; b.m.flagDone = b.done; });
-    render();
-    toast(String(err && err.message || err));
-    return false;
+    const byDue = new Map();
+    live.forEach(m => {
+      const k = choice.status === "flagged" ? (m.due || "") : "";
+      if (!byDue.has(k)) byDue.set(k, []);
+      byDue.get(k).push(m);
+    });
+    for (const [due, ms] of byDue) {
+      const sent = await pushMailAction(ms, "setflag", () => restore(ms), rememberMessages(ms), {
+        status: choice.status,
+        start: today,
+        due,
+        zone,
+        note: choice.note === undefined ? null : choice.note
+      });
+      if (sent === false) failed = true;
+    }
   }
+  if (failed || actionQueue.length !== queuedBefore) return !failed;
   const n = list.length === 1 ? "" : " " + list.length + " messages";
   if (choice.status === "complete") toast("Marked" + n + " complete");
   else if (choice.status === "notFlagged") toast("Flag cleared" + (n ? " on" + n : ""));
@@ -6026,7 +6085,16 @@ function queueMailAction(kind, batch, destination, prior) {
     email: batch.email,
     account,
     source: batch.source || "",
-    destination: destination ? { id: destination.id || "", key: destination.key || "", categories: destination.categories } : null,
+    destination: destination ? {
+      id: destination.id || "",
+      key: destination.key || "",
+      categories: destination.categories,
+      status: destination.status,
+      start: destination.start,
+      due: destination.due,
+      zone: destination.zone,
+      note: destination.note
+    } : null,
     messageIds: batch.messageIds.slice(),
     prior
   });
@@ -6058,6 +6126,17 @@ function applyQueuedActions() {
       else if (entry.kind === "unread") m.unread = true;
       else if (entry.kind === "flag") m.flagged = true;
       else if (entry.kind === "unflag") m.flagged = false;
+      else if (entry.kind === "setflag") {
+        const flag = entry.destination || {};
+        if (flag.status === "complete") { m.flagged = false; m.due = ""; m.flagDone = true; }
+        else if (flag.status === "notFlagged") { m.flagged = false; m.due = ""; m.flagDone = false; }
+        else {
+          m.flagged = true;
+          m.flagDone = false;
+          if (typeof flag.due === "string") m.due = flag.due;
+        }
+        if (typeof flag.note === "string") m.flagNote = flag.note;
+      }
       else if (entry.kind === "categorize") m.categories = ((entry.destination || {}).categories || []).slice();
       else if (dest && messageBox(m) !== dest) {
         if (dest === "trash") m.previousBox = messageBox(m);
@@ -6074,6 +6153,18 @@ function applyQueuedActions() {
 // Categories have a command of their own; everything else is apply_mail.
 function sendMailAction(kind, { email, source, messageIds }, destination) {
   if (kind === "categorize") return tauriInvoke("set_categories", { email, messageIds, categories: (destination && destination.categories) || [] });
+  if (kind === "setflag") {
+    const flag = destination || {};
+    return tauriInvoke("set_flag", {
+      email,
+      messageIds,
+      status: flag.status || "flagged",
+      start: flag.start || "",
+      due: flag.due || "",
+      zone: flag.zone || "",
+      note: flag.note === undefined ? null : flag.note
+    });
+  }
   return tauriInvoke("apply_mail", { kind, messageIds, email, destination: destination ? destination.id || null : null, source: source || null });
 }
 
@@ -8099,7 +8190,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.8.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

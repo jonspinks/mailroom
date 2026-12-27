@@ -2751,6 +2751,8 @@
   #event-times[hidden] { display: none; }
   .cc-links { display: flex; gap: 8px; margin: -4px 0 8px; }
   .cc-links [hidden] { display: none; }
+  .reading-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+  .compose-save { color: var(--muted); font-size: var(--text-label); }
   .file-picker {
     position: absolute;
     width: 1px;
