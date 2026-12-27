@@ -4839,7 +4839,7 @@ function meetingFromThread(msg) {
     if (day == null || day < 0) day = 3;
     return {
       title: titled.meeting.title || cleanSubject(msg.subject),
-      where: titled.meeting.where || whereFromText(when),
+      where: titled.meeting.where || whereFromText(),
       day,
       start: timed.start,
       end: timed.end,
@@ -8233,7 +8233,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.11";
+const APP_VERSION = "2.9.12";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
