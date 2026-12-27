@@ -184,6 +184,7 @@ async function runQuickStep(step, targets) {
     }
     const to = step.to === "folder" ? step.folder : step.to;
     const pending = [];
+    const mark = undoDepth();
     if (to) {
       const groups = new Map();
       items.forEach(({ message }) => {
@@ -198,7 +199,7 @@ async function runQuickStep(step, targets) {
         if (wanted) group.forEach(m => { m.unread = true; });
       });
     }
-    lastMove = { at: Date.now(), pending: Promise.all(pending), serverKind: ["archive", "trash"].includes(step.to) ? step.to : "move", items };
+    collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), serverKind: ["archive", "trash"].includes(step.to) ? step.to : "move", items });
     picked.clear();
     pickAnchor = null;
     render();

@@ -193,7 +193,7 @@ async function deleteContact(person) {
     try {
       await tauriInvoke("delete_contact", { email: acct.email, contactId: person.id });
     } catch (err) {
-      return toast(String(err && err.message || err));
+      return toast(String(err && err.message || err), { error: true });
     }
   }
   const at = contacts.indexOf(person);

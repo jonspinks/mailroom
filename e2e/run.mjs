@@ -2938,6 +2938,36 @@ test("undoing a Gmail archive from a view that isn't a label puts the Inbox labe
   same(await p.evaluate(() => messageBox(messages.find(x => x.id === "m1"))), "starred", "and it shows where it was");
 });
 
+test("undo is a stack, and an error stays until it is dismissed (#286)", { fake: true }, async ({ p }) => {
+  await p.evaluate(() => {
+    moveConversation({ messages: [messages.find(m => m.id === "m1")] }, "trash");
+    toastMove("Moved to Trash");
+    moveConversation({ messages: [messages.find(m => m.id === "m3")] }, "archive");
+    toastMove("Archived");
+    toast("Flagged");
+  });
+  await wait(200);
+  const kept = await p.evaluate(() => ({
+    latest: document.getElementById("toast").textContent,
+    undos: [...document.querySelectorAll(".toast")].filter(el => el.textContent.includes("Undo")).map(el => el.textContent.replace("Undo", "").trim()),
+    stack: undoStack.length
+  }));
+  same([kept.latest, kept.undos, kept.stack], ["Flagged", ["Moved to Trash", "Archived"], 2], "a later notice leaves both Undos");
+  await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(300);
+  await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(300);
+  same(await p.evaluate(() => [messageBox(messages.find(m => m.id === "m3")), messageBox(messages.find(m => m.id === "m1"))]), ["inbox", "inbox"], "Ctrl+Z walks back both");
+  await p.evaluate(() => toast("The folder could not be made."));
+  const err = await p.evaluate(() => {
+    const el = document.getElementById("toast");
+    return { role: el.getAttribute("role"), text: el.textContent, dismiss: !!el.querySelector("[aria-label=Dismiss]") };
+  });
+  same([err.role, err.text, err.dismiss], ["alert", "The folder could not be made.", true], "an error is announced and can be dismissed");
+  await wait(2500);
+  same(await p.$$eval(".toast-error", els => els.map(el => el.textContent)), ["The folder could not be made."], "and it stays");
+  await p.click(".toast-error .toast-dismiss"); await wait(100);
+  same(await p.$$eval(".toast-error", els => els.length), 0, "Dismiss removes it");
+});
+
 test("Send later on Gmail: Mailroom holds it in Outbox until the time (#69)", { fake: true, setup: () => { window.__google = true; } }, async ({ p, calls, clear }) => {
   await wait(600);
   const acct = await p.evaluate(() => Object.keys(accounts)[0]);
