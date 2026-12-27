@@ -34,4 +34,20 @@ ignore = [
     # chrono unmaintained. Not compiled: serde_with (through tauri-utils) lists
     # it as an optional dependency, and nothing turns that feature on.
     "RUSTSEC-2026-0543",
+
+    # zbus stops reading the bus when a message header has a field it does
+    # not know (RUSTSEC-2026-0724, patched only in zbus >= 6.9.0).
+    # - 6.x is compiled, through notify-rust 4.19.1, and Cargo.lock has 6.9.0.
+    # - 5.19 is compiled, through ksni 0.3 (the tray) and
+    #   tauri-plugin-single-instance 2. Newest releases still require zbus 5,
+    #   and 5 has no patched release. A peer that can put a message on the
+    #   session bus can silence the tray icon and the single-instance service
+    #   until Mailroom is started again. Tracked in #316 until those crates
+    #   move.
+    # - 4.4 is not compiled. keyring 3's optional async backend
+    #   (secret-service 4) lists it; Mailroom builds the dbus-secret-service
+    #   backend.
+    # cargo audit ignores by advisory id, so this line also covers the patched
+    # 6.9 copy. Drop it when 5.x is gone from `cargo tree -i zbus`.
+    "RUSTSEC-2026-0724",
 ]
