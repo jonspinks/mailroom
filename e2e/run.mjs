@@ -127,6 +127,21 @@ test("offline: archive and read are kept, stay shown through a sync, and reach t
   expect(/could not be made on the server/.test(await p.$eval("#toast", t => t.textContent)), "says it was given up");
 });
 
+test("archiving or deleting the open conversation opens the next one, not the newest (#278)", { fake: true }, async ({ p }) => {
+  await wait(500);
+  const order = () => p.evaluate(() => listOrder.slice());
+  const open = (id) => p.evaluate(id => { const row = document.querySelector('.row[data-id="' + id + '"]'); if (row) row.click(); }, id);
+  await open("m2"); await wait(200);
+  same(await order(), ["conv-m3", "conv-m2", "conv-m1"], "newest first");
+  await p.evaluate(() => moveConversation(conversationFor(selected), "archive")); await wait(250);
+  same(await p.evaluate(() => selected), "m1", "the row below m2 stays open");
+  await open("m1"); await wait(150);
+  await p.evaluate(() => moveConversation(conversationFor(selected), "trash")); await wait(250);
+  same(await p.evaluate(() => selected), "m3", "the last row steps back to the one above");
+  await p.evaluate(() => moveConversation(conversationFor(selected), "archive")); await wait(250);
+  same(await p.evaluate(() => selected), null, "an empty list leaves nothing open");
+});
+
 test("mail HTML cannot run code, through the real reading pane", { fake: true, setup: () => {
   const payload = [
     `<p>Hello</p><img src=x onerror="window.__pwned='img'">`,

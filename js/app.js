@@ -4024,9 +4024,14 @@ function captureReplyDraft() {
 }
 
 function removeDraft(id) {
+  const msg = messages.find(m => m.id === id);
+  const thread = msg && msg.thread;
+  const wasOpen = selected === id;
   const i = messages.findIndex(m => m.id === id);
   if (i >= 0) messages.splice(i, 1);
-  if (selected === id) selected = conversations()[0]?.latest.id || null;
+  if (!wasOpen) return;
+  const still = thread && messages.some(m => m.thread === thread && messageBox(m) === box);
+  selectListedThread(still ? thread : nextAfterThreads(thread ? [thread] : []));
 }
 
 function recordSent(fields) {
@@ -5785,6 +5790,9 @@ function rowTargets(id, child) {
 }
 
 function moveConversation(conv, next, serverKind) {
+  const threads = [...new Set((conv.messages || []).map(m => m.thread).filter(Boolean))];
+  const openThread = (messages.find(m => m.id === selected) || {}).thread;
+  const follow = threads.includes(openThread) ? nextAfterThreads(threads) : null;
   const prior = rememberMessages(conv.messages);
   const fromBox = new Map(conv.messages.map(m => [m, messageBox(m)]));
   conv.messages.forEach(m => {
@@ -5802,10 +5810,10 @@ function moveConversation(conv, next, serverKind) {
   });
   if (replyDraft && conv.messages.some(m => m.id === replyDraft.draftId)) replyDraft = null;
   stopPendingTimerIfIdle();
-  selected = conversations()[0]?.latest.id || null;
-  expanded.clear();
-      folded.clear();
+  let shown = "";
+  if (follow !== null) shown = selectListedThread(follow);
   render();
+  if (shown) revealThread(shown);
   const kind = serverKind || (next === "trash" || next === "archive" || next === "inbox" ? next : "move");
   const owner = conv.messages[0] && accounts[conv.messages[0].account];
   const folder = owner && (owner.liveFolders || []).find(item => item.key === next);
@@ -5859,13 +5867,46 @@ function discardInlineReply() {
   const draft = id && messages.find(m => m.id === id);
   replyDraft = null;
   replyView = "reply";
+  let shown = "";
   if (draft) {
     draft.previousBox = "drafts";
     draft.box = "trash";
-    if (selected === id) selected = (conversations()[0] && conversations()[0].latest.id) || null;
+    if (selected === id) {
+      const still = draft.thread && messages.some(m => m.thread === draft.thread && messageBox(m) === box);
+      shown = selectListedThread(still ? draft.thread : nextAfterThreads(draft.thread ? [draft.thread] : []));
+    }
   }
   render();
+  if (shown) revealThread(shown);
   toast("Draft discarded");
+}
+
+// The thread to open after these leave the list: the row below the last one
+// that left, or the row above it when the last row of the list left (#278).
+function nextAfterThreads(gone) {
+  const order = (typeof listOrder !== "undefined" && listOrder) ? listOrder.slice() : [];
+  const drop = new Set(gone || []);
+  let last = -1;
+  order.forEach((id, i) => { if (drop.has(id)) last = i; });
+  if (last < 0) return "";
+  const rest = order.filter(id => !drop.has(id));
+  const removed = order.slice(0, last + 1).filter(id => drop.has(id)).length;
+  const at = last - removed + 1;
+  return rest[at] || rest[at - 1] || "";
+}
+
+function selectListedThread(thread) {
+  const conv = thread && conversations().find(c => c.id === thread);
+  selected = conv ? conv.latest.id : ((conversations()[0] && conversations()[0].latest.id) || null);
+  expanded.clear();
+  folded.clear();
+  return (messages.find(m => m.id === selected) || {}).thread || "";
+}
+
+function revealThread(thread) {
+  if (!thread || typeof threadLines !== "function") return;
+  const row = threadLines().find(el => el.dataset.thread === thread);
+  if (row) row.scrollIntoView({ block: "nearest" });
 }
 
 function serverMessage(message) {
@@ -8025,7 +8066,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.5.1";
+const APP_VERSION = "2.6.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
