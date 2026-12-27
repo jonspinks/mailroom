@@ -101,6 +101,7 @@ compares them with this list, and opens an issue for anything new.
 | Create, rename, delete folders | ✅ from the folder right-click menu, subfolders too; Outlook's own folders stay put (Gmail: labels) |
 | Sort subfolders A to Z | ✅ from a parent folder's right-click menu, with Undo |
 | Collapse or expand all accounts | ✅ right-click an account heading, or Alt+click it |
+| Quick Steps | ✅ mark, flag, categorize (**M**) and file in one go, from the right-click menu, More, the toolbar, Ctrl+K or Ctrl+Shift+1 to 9; one Undo for all of it |
 | Sweep | ✅ delete a sender's mail in a folder: all, all and later ones (**M** rule), all but the latest, or older than 10 days; one Undo |
 
 ## Calendar
