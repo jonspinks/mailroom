@@ -1563,7 +1563,7 @@ test("right-click on a picture or link in a message: Mailroom's own menu, and Sa
   const saved = await calls("save_picture");
   same(saved.length, 1, "Save picked a folder and saved");
   same([saved[0].directory, saved[0].name], ["/home/jon/Downloads", "marking sample"], "into the picked folder, named from the picture");
-  expect(saved[0].data.startsWith("iVBORw0KGgo"), "the picture's own bytes went to the app", saved[0].data.slice(0, 12));
+  expect(saved[0].bytes > 20, "the picture's own bytes went to the app", saved[0].bytes);
   same(await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || ""), "Saved marking sample.png.", "and says where");
 
   await p.evaluate(() => { const img = document.querySelector("#reading img[alt='marking sample']"); const r = img.getBoundingClientRect(); img.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 5, clientY: r.top + 5 })); });

@@ -4,8 +4,6 @@
 //! an id. Sending refers to files by that id only, so the page can never
 //! name a path on disk.
 
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::PathBuf;
@@ -64,21 +62,14 @@ fn too_large() -> String {
     "That file is too large to send. Microsoft accepts up to 35 MB in one message.".into()
 }
 
-pub fn stage(data_b64: &str) -> Result<Staged, String> {
-    // Base64 is four characters for every three bytes.
-    if (data_b64.len() as u64) / 4 * 3 > MAX_TOTAL_BYTES + 3 {
-        return Err(too_large());
-    }
-    let bytes = STANDARD
-        .decode(data_b64.trim())
-        .map_err(|_| "That file could not be read.".to_string())?;
+pub fn stage_bytes(bytes: &[u8]) -> Result<Staged, String> {
     if bytes.len() as u64 > MAX_TOTAL_BYTES {
         return Err(too_large());
     }
     let dir = private_dir()?;
     sweep(&dir);
     let id = new_id();
-    write_private(&dir.join(&id), &bytes)?;
+    write_private(&dir.join(&id), bytes)?;
     Ok(Staged { id, size: bytes.len() as u64 })
 }
 
@@ -178,6 +169,5 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(write_private(&path, b"again").is_err());
         let _ = std::fs::remove_dir_all(&home);
-        assert!(stage("not base64!!").is_err());
     }
 }

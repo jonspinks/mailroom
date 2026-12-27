@@ -276,7 +276,7 @@ async function runMediaAction(act) {
   const data = await pictureData(t.img, t.src);
   if (!data) { toast("That picture could not be read. Show blocked content first if it is from the web."); return; }
   if (act === "copy-picture") {
-    try { await tauriInvoke("copy_picture", { data: data.base64 }); toast("Picture copied."); }
+    try { await tauriInvoke("copy_picture", bytesFromBase64(data.base64)); toast("Picture copied."); }
     catch (err) { toast(String(err && err.message || err || "The picture could not be copied.")); }
     return;
   }
@@ -285,7 +285,9 @@ async function runMediaAction(act) {
   catch (err) { toast(String(err && err.message || err || "The folder picker could not be opened.")); return; }
   if (!directory) return;
   try {
-    const path = await tauriInvoke("save_picture", { directory, name: pictureName(t), data: data.base64 });
+    const path = await tauriInvoke("save_picture", bytesFromBase64(data.base64), {
+      headers: { directory: encodeURIComponent(directory), name: encodeURIComponent(pictureName(t)) }
+    });
     toast("Saved " + String(path).split("/").pop() + ".");
   } catch (err) {
     toast(String(err && err.message || err || "That picture could not be saved."));

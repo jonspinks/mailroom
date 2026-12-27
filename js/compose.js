@@ -1826,17 +1826,13 @@ async function popOutCompose(form, ctx) {
 const ATTACH_LIMIT = 35 * 1024 * 1024;
 
 function stageComposeFile(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("That file could not be read."));
-    reader.onload = () => {
-      const url = String(reader.result || "");
-      const data = url.slice(url.indexOf(",") + 1);
-      tauriInvoke("stage_file", { data })
-        .then(result => resolve({ id: result.id, size: result.size, type: file.type || "" }))
-        .catch(reject);
-    };
-    reader.readAsDataURL(file);
+  return file.arrayBuffer().then(buf => {
+    const pending = tauriInvoke("stage_file", new Uint8Array(buf));
+    if (!pending || !pending.then) return Promise.reject(new Error("That file could not be read."));
+    return pending.then(result => {
+      if (!result || !result.id) throw new Error("That file could not be read.");
+      return { id: result.id, size: result.size, type: file.type || "" };
+    });
   });
 }
 

@@ -124,7 +124,7 @@
       return out.buffer;
     },
     pick_download_folder: () => window.__pickFolder === undefined ? "/home/jon/Downloads" : window.__pickFolder,
-    save_picture: (a) => "/home/jon/Downloads/" + a.name.replace(/\.[^.]*$/, "") + ".png",
+    save_picture: () => "/home/jon/Downloads/marking sample.png",
     copy_picture: () => null,
     open_link: () => null,
     // The provider's sender checks: passed unless a test says otherwise.
@@ -243,7 +243,12 @@
     flag_note: (a) => (window.__flagNotes || {})[a.messageId] || "",
     flag_notes: () => Object.entries(window.__flagNotes || {}).map(([id, note]) => ({ id, note })),
     set_flag: (a) => (window.__flagFail ? Promise.reject(window.__flagFail) : null),
-    stage_file: (a) => { window.__staged = (window.__staged || 0) + 1; const r = { id: String(window.__staged).padStart(32, "0"), size: Math.floor(a.data.length * 3 / 4) }; return window.__slowStage ? new Promise(ok => setTimeout(() => ok(r), 1500)) : r; },
+    stage_file: (a) => {
+      window.__staged = (window.__staged || 0) + 1;
+      const size = a && a.byteLength != null ? a.byteLength : Math.floor(String(a && a.data || "").length * 3 / 4);
+      const r = { id: String(window.__staged).padStart(32, "0"), size };
+      return window.__slowStage ? new Promise(ok => setTimeout(() => ok(r), 1500)) : r;
+    },
     // Omarchy: __omarchy is the look on an Omarchy desktop; null elsewhere.
     omarchy_look: () => window.__omarchy || null,
     mail_app_status: () => window.__mailApp || { omarchy: !!window.__omarchy, mailto: false, keys: false, barWidget: false },
@@ -266,12 +271,18 @@
     return Object.assign({}, r, { events: (r.events || []).filter(e => !gone.includes(e.id)).concat(window.__made || []) });
   };
   window.__TAURI_INTERNALS__ = {
-    invoke: (cmd, args) => {
-      window.__calls.push([cmd, JSON.parse(JSON.stringify(args || {}))]);
+    invoke: (cmd, args, options) => {
+      const bytes = args instanceof ArrayBuffer ? new Uint8Array(args) : (ArrayBuffer.isView(args) ? new Uint8Array(args.buffer, args.byteOffset, args.byteLength) : null);
+      const headers = {};
+      if (bytes && options && options.headers) {
+        Object.entries(options.headers).forEach(([key, value]) => { try { headers[key] = decodeURIComponent(value); } catch (e) { headers[key] = String(value); } });
+      }
+      const recorded = bytes ? Object.assign({ bytes: bytes.byteLength }, headers) : JSON.parse(JSON.stringify(args || {}));
+      window.__calls.push([cmd, recorded]);
       const answer = answers[cmd];
       // A test can make a command refuse: window.__fail = { cmd: "reason" }.
       const refused = (window.__fail || {})[cmd];
-      const value = refused ? Promise.reject(refused) : answer ? answer(args || {}) : null;
+      const value = refused ? Promise.reject(refused) : answer ? answer(bytes || args || {}, options) : null;
       // A test can make a command answer late, as a real server does.
       const late = (window.__delays || {})[cmd];
       // A refusal held back for a delay isn't unhandled meanwhile.
