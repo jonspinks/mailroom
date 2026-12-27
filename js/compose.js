@@ -1728,6 +1728,16 @@ function popQuery(snapshot) {
   return parts.join("&");
 }
 
+function writeMailEvent(payload) {
+  try {
+    localStorage.setItem("outlook-mock-mail-event", JSON.stringify(payload));
+    return true;
+  } catch (e) {
+    toast("Could not hand this message to the main window. It is still open here.");
+    return false;
+  }
+}
+
 function closeComposeWindow() {
   window.__composeClosing = true;
   if (inDesktop()) {
@@ -3477,18 +3487,25 @@ function bindCompose(root, ctx) {
     };
   }
   const discardNow = () => {
+    if (ctx.mode === "pop") {
+      const draftId = ctx.draft && ctx.draft.draftId;
+      if (!writeMailEvent({ type: "discard", draftId })) return;
+      if (ctx.draft) {
+        clearTimeout(ctx.draft._saveTimer);
+        ctx.draft._closed = true;
+        ctx.draft._sentWith = "";
+      }
+      discardServerDraft(ctx.draft);
+      localStorage.removeItem("outlook-mock-reply");
+      closeComposeWindow();
+      return;
+    }
     if (ctx.draft) {
       clearTimeout(ctx.draft._saveTimer);
       ctx.draft._closed = true;
       ctx.draft._sentWith = "";
     }
     discardServerDraft(ctx.draft);
-    if (ctx.mode === "pop") {
-      localStorage.setItem("outlook-mock-mail-event", JSON.stringify({ type: "discard", draftId: ctx.draft && ctx.draft.draftId }));
-      localStorage.removeItem("outlook-mock-reply");
-      closeComposeWindow();
-      return;
-    }
     if (ctx.mode === "pane") {
       paneCompose = null;
       render();
@@ -3778,8 +3795,8 @@ function bindCompose(root, ctx) {
       ctx.draft._sentWith = fields.serverDraftId || "";
     };
     if (ctx.mode === "pop") {
+      if (!writeMailEvent({ type: "queued", delay: sendDelay, ...fields })) return;
       closeDraft();
-      localStorage.setItem("outlook-mock-mail-event", JSON.stringify({ type: "queued", delay: sendDelay, ...fields }));
       localStorage.removeItem("outlook-mock-reply");
       closeComposeWindow();
       return;

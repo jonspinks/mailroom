@@ -4242,8 +4242,9 @@ function ownsOutbox() {
   return inDesktop() && !sideWindow;
 }
 
+let outboxSaveWarned = false;
 function rememberOutbox() {
-  if (!ownsOutbox()) return;
+  if (!ownsOutbox()) return true;
   const rows = messages.filter(m => m.pendingSend && String(m.id || "").startsWith("out-")).map(m => ({
     id: m.id,
     account: m.account,
@@ -4276,7 +4277,20 @@ function rememberOutbox() {
     files: m.files || [],
     sendFrom: m.sendFrom || ""
   }));
-  try { localStorage.setItem("mailroom-outbox", JSON.stringify(rows)); } catch (e) {}
+  try {
+    localStorage.setItem("mailroom-outbox", JSON.stringify(rows));
+    outboxSaveWarned = false;
+    return true;
+  } catch (e) {
+    // A photo in the body can fill localStorage. Saying nothing used to drop
+    // the message on the next start, and also drop the "already sending"
+    // mark that stops a second send (#285).
+    if (!outboxSaveWarned) {
+      outboxSaveWarned = true;
+      toast("The Outbox could not be saved on this computer. It stays here, and it will not be sent until it can be saved.");
+    }
+    return false;
+  }
 }
 
 function restoreOutbox() {
@@ -4495,7 +4509,14 @@ function deliverPending(message) {
   message.sendStarted = Date.now();
   message.time = "Sending";
   // Saved before the call, so a quit mid-send is known on the next start.
-  rememberOutbox();
+  // If it could not be saved, do not send: the next start would not know,
+  // and a retry could send it twice.
+  if (!rememberOutbox()) {
+    message.sending = false;
+    message.sendStarted = 0;
+    message.time = "Outbox";
+    return;
+  }
   const when = document.querySelector('.row[data-id="' + CSS.escape(message.id) + '"] .when');
   if (when) when.textContent = "Sending";
   const holdText = document.getElementById("send-hold-text");
@@ -6071,11 +6092,15 @@ var actionQueue = (() => {
 var actionReplaying = false;
 
 function rememberActionQueue() {
-  if (!ownsOutbox()) return;
+  if (!ownsOutbox()) return true;
   try {
     if (actionQueue.length) localStorage.setItem(ACTION_QUEUE_KEY, JSON.stringify(actionQueue));
     else localStorage.removeItem(ACTION_QUEUE_KEY);
-  } catch (e) {}
+    return true;
+  } catch (e) {
+    toast("A change made offline could not be saved on this computer.");
+    return false;
+  }
 }
 
 function queueMailAction(kind, batch, destination, prior) {
@@ -8198,7 +8223,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.8.1";
+const APP_VERSION = "2.8.2";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

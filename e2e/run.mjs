@@ -274,6 +274,26 @@ test("list keys stay in the list, and a message scrolls instead (#281)", { fake:
   same(next.focused, next.selected, "and focus follows that row");
 });
 
+test("an Outbox that cannot be saved is not sent, and a pop-out hand-off that cannot be saved leaves the draft (#285)", { fake: true }, async ({ p, calls }) => {
+  await wait(300);
+  const held = await p.evaluate(() => {
+    const real = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "mailroom-outbox" || key === "outlook-mock-mail-event") throw new Error("quota");
+      return real(key, value);
+    };
+    const id = Object.keys(accounts)[0];
+    const message = { id: "out-quota", pendingSend: true, account: id, accountEmail: String(accounts[id].email || "").toLowerCase(), subject: "Photo", bodyHtml: "<p>x</p>", to: "ada@example.org", box: "outbox" };
+    messages.push(message);
+    deliverPending(message);
+    const handed = writeMailEvent({ type: "queued", draftId: "d1" });
+    return { sending: !!message.sending, started: message.sendStarted || 0, handed, toast: document.getElementById("toast").textContent };
+  });
+  same([held.sending, held.started, held.handed], [false, 0, false], "neither the send nor the hand-off went ahead");
+  expect(/could not be saved|still open here/.test(held.toast), "it says why", held.toast);
+  same((await calls("send_mail")).length, 0, "the server was not asked");
+});
+
 test("a button-styled link keeps white text when Theme is System on a dark desktop (#289)", { fake: true }, async ({ p }) => {
   await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await p.evaluate(() => { document.documentElement.dataset.theme = "system"; });
