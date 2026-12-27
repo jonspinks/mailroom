@@ -3924,11 +3924,21 @@
     color: var(--ink);
   }
   .pop-form .format-bar button:hover { background: var(--hover); }
-  .toast {
+  .toasts {
     position: fixed;
-    bottom: 16px;
+    z-index: 7;
     left: 50%;
+    bottom: 16px;
     transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    max-width: min(560px, calc(100vw - 32px));
+    pointer-events: none;
+  }
+  .toast {
+    position: static;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -3937,8 +3947,15 @@
     padding: 8px 14px;
     border-radius: min(4px, var(--r-max));
     font-size: var(--text-ui);
-    z-index: 7;
+    pointer-events: auto;
   }
+  .toast-dismiss {
+    width: 16px;
+    height: 16px;
+    margin-left: 4px;
+    background: transparent;
+  }
+  .toast-dismiss::before { content: "×"; }
   .toast button {
     border: 0;
     background: transparent;

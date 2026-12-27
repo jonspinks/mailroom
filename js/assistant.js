@@ -408,10 +408,10 @@ async function askAboutMail() {
     if (pdfs.unreadable) bits.push(pdfs.unreadable + " PDF" + (pdfs.unreadable === 1 ? "" : "s") + " couldn't be read (scanned or locked)");
     if (omitted) bits.push(omitted + " older matches not read (" + ASK_LIMIT + " at most)");
     askAnswer = text ? text + "\n\nFrom " + bits.join(" · ") + "." : "";
-    if (!askAnswer) toast("No answer came back.");
+    if (!askAnswer) toast("No answer came back.", { error: true });
   } catch (err) {
     if (serial !== askSerial) return;
-    toast(String(err && (err.message || err) || "Ask did not finish."));
+    toast(String(err && (err.message || err) || "Ask did not finish."), { error: true });
   } finally {
     if (serial === askSerial) {
       askBusy = false;
@@ -741,7 +741,7 @@ async function sendAssistTurn(text) {
     if (serial !== assistSerial) return;
     const reply = String(result && result.text || "").trim();
     if (!reply) {
-      toast("No answer came back.");
+      toast("No answer came back.", { error: true });
       return;
     }
     assistTurns.push({ role: "assistant", text: reply });
@@ -749,7 +749,7 @@ async function sendAssistTurn(text) {
     saveAssistTurns();
   } catch (err) {
     if (serial !== assistSerial) return;
-    toast(String(err && (err.message || err) || "Help me write did not finish."));
+    toast(String(err && (err.message || err) || "Help me write did not finish."), { error: true });
   } finally {
     if (serial === assistSerial) {
       assistBusy = false;

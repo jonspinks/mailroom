@@ -182,7 +182,7 @@ function renderCalendarSettings(body) {
     const start = Number(workStart.value);
     const end = Number(workEnd.value);
     if (end <= start) {
-      toast("The working day has to end after it starts");
+      toast("The working day has to end after it starts", { error: true });
       workStart.value = String(workHours().start);
       workEnd.value = String(workHours().end);
       return;
@@ -223,7 +223,7 @@ function renderCalendarSettings(body) {
         toast("Mailbox time zone updated");
       } catch (err) {
         paint(previous);
-        toast(String(err && err.message || err || "The time zone could not be saved."));
+        toast(String(err && err.message || err || "The time zone could not be saved."), { error: true });
       }
     };
     use.onclick = async () => {
@@ -741,7 +741,7 @@ function renderRules(body) {
         const rule = Object.assign({}, current[Number(box.dataset.ruleOn)], { enabled: box.checked });
         word.textContent = box.checked ? "On" : "Off";
         try { current[Number(box.dataset.ruleOn)] = Object.assign({}, rule, await tauriInvoke("save_rule", { email: email(), rule })); noteForwardRules(accountSelect.value, current); toast(rule.enabled ? "Rule on" : "Rule off"); }
-        catch (err) { box.checked = !box.checked; word.textContent = box.checked ? "On" : "Off"; toast(String(err && err.message || err)); }
+        catch (err) { box.checked = !box.checked; word.textContent = box.checked ? "On" : "Off"; toast(String(err && err.message || err), { error: true }); }
       };
     });
     list.querySelectorAll("[data-rule-delete]").forEach(btn => {
@@ -750,7 +750,7 @@ function renderRules(body) {
         const sure = await chooseDialog("Delete the rule " + rule.name + "?", "", [{ value: "yes", label: "Delete", danger: true }]);
         if (sure !== "yes") return;
         try { await tauriInvoke("delete_rule", { email: email(), id: rule.id }); current = current.filter(r => r !== rule); noteForwardRules(accountSelect.value, current); paintList(); toast("Rule deleted"); }
-        catch (err) { toast(String(err && err.message || err)); }
+        catch (err) { toast(String(err && err.message || err), { error: true }); }
       };
     });
   };

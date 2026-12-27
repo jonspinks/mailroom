@@ -1907,10 +1907,11 @@ function bulkAction(act) {
   const from = new Map(list.map(m => [m, messageBox(m)]));
   const byAccount = new Map();
   list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
+  const mark = undoDepth();
   const pending = [];
   byAccount.forEach(group => pending.push(moveConversation({ messages: group }, next)));
   // One undo for the lot.
-  lastMove = { at: Date.now(), pending: Promise.all(pending), items: list.map(message => ({ message, id: message.id, box: from.get(message) })) };
+  collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), items: list.map(message => ({ message, id: message.id, box: from.get(message) })) });
   done();
   toastMove((next === "archive" ? "Archived " : "Deleted ") + count + " conversations");
 }

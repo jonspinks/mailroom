@@ -536,25 +536,75 @@ function htmlFragment(raw) {
 }
 
 let toastTimer;
-function toast(text, action) {
-  let el = document.getElementById("toast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "toast";
-    el.className = "toast";
-    document.body.appendChild(el);
+function toastHost() {
+  let host = document.getElementById("toasts");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "toasts";
+    host.className = "toasts";
+    host.setAttribute("aria-live", "polite");
+    document.body.appendChild(host);
   }
+  return host;
+}
+
+function toastIsError(text, action) {
+  if (action && action.error) return true;
+  if (action && action.label) return false;
+  return /\b(could not|couldn't|cannot|can't|wasn't|was not|did not|didn't|failed|unable|no network)\b|already (a|been)|isn't (one|in)\b/i.test(String(text || ""));
+}
+
+// A notice with Undo, or an error, stays when the next one arrives (#286).
+function parkToast(el) {
+  if (!el || !el.isConnected) return;
+  const keep = el.classList.contains("toast-error") || el.querySelector(".toast-action, #toast-undo");
+  if (!keep) {
+    clearTimeout(el._toastTimer);
+    el.remove();
+    return;
+  }
+  el.removeAttribute("id");
+  el.classList.add("toast-kept");
+}
+
+function holdToast(el, ms) {
+  clearTimeout(el._toastTimer);
+  el._toastTimer = setTimeout(() => { if (el.isConnected) el.remove(); }, ms);
+}
+
+function toast(text, action) {
+  const host = toastHost();
+  const error = toastIsError(text, action);
+  parkToast(document.getElementById("toast"));
+  const el = document.createElement("div");
+  el.id = "toast";
+  el.className = "toast" + (error ? " toast-error" : "");
+  if (error) el.setAttribute("role", "alert");
   el.textContent = text;
-  if (action) {
+  if (action && action.label) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "toast-action";
     btn.textContent = action.label;
-    btn.onclick = () => { el.remove(); action.run(); };
+    btn.onclick = () => { clearTimeout(el._toastTimer); el.remove(); action.run(); };
     el.appendChild(btn);
   }
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.remove(), action ? 6000 : 2200);
+  if (error) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-dismiss";
+    btn.setAttribute("aria-label", "Dismiss");
+    btn.onclick = () => el.remove();
+    el.appendChild(btn);
+  }
+  host.appendChild(el);
+  if (!error) {
+    const words = String(text || "").length;
+    const ms = action && action.label
+      ? Math.max(6000, Math.min(12000, words * 40))
+      : Math.max(2200, Math.min(8000, words * 50));
+    holdToast(el, ms);
+  }
 }
 
 function tauriInvoke(cmd, args) {

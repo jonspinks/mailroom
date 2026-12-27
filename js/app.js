@@ -3534,7 +3534,7 @@ const SHORTCUTS = [
   ["Delete", "Delete"], ["E", "Archive"], ["V", "Move to a folder"], ["Ctrl+Y", "Go to a folder"], ["Ctrl+K", "Search or run a command"],
   ["Ctrl+Shift+1 to 9", "Run a Quick Step"], ["Ctrl+Q", "Mark as read"], ["Ctrl+U", "Mark as unread"], ["Insert", "Flag or unflag"],
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
-  ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last move"],
+  ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last change"],
   ["Ctrl+= / Ctrl+-", "Make everything larger or smaller"], ["Ctrl+0", "Back to normal size"],
   ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"],
   ["Arrows, Page Up/Down", "Move around the calendar grid; Enter opens or creates"],
@@ -5457,9 +5457,10 @@ function reportJunk(targets) {
   const byAccount = new Map();
   list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
   const from = new Map(list.map(m => [m, messageBox(m)]));
+  const mark = undoDepth();
   const pending = [];
   byAccount.forEach((group, accountId) => pending.push(moveConversation({ messages: group }, junkKey(accountId), "junk")));
-  lastMove = { at: Date.now(), pending: Promise.all(pending), serverKind: "junk", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) };
+  collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), serverKind: "junk", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) });
   toastMove(list.length === 1 ? "Reported as junk" : "Reported " + list.length + " messages as junk");
   return true;
 }
@@ -5484,9 +5485,10 @@ async function reportPhish(targets) {
   const byAccount = new Map();
   list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
   const from = new Map(list.map(m => [m, messageBox(m)]));
+  const mark = undoDepth();
   const pending = [];
   byAccount.forEach((group, accountId) => pending.push(moveConversation({ messages: group }, junkKey(accountId), "phish")));
-  lastMove = { at: Date.now(), pending: Promise.all(pending), serverKind: "phish", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) };
+  collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), serverKind: "phish", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) });
   toastMove(one ? "Reported as phishing" : "Reported " + list.length + " messages as phishing");
   return true;
 }
@@ -5498,9 +5500,10 @@ function notJunk(targets) {
   const byAccount = new Map();
   list.forEach(m => { if (!byAccount.has(m.account)) byAccount.set(m.account, []); byAccount.get(m.account).push(m); });
   const from = new Map(list.map(m => [m, messageBox(m)]));
+  const mark = undoDepth();
   const pending = [];
   byAccount.forEach(group => pending.push(moveConversation({ messages: group }, "inbox", "notjunk")));
-  lastMove = { at: Date.now(), pending: Promise.all(pending), serverKind: "notjunk", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) };
+  collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), serverKind: "notjunk", items: list.map(message => ({ message, id: message.id, box: from.get(message) })) });
   toastMove(list.length === 1 ? "Not junk · moved to Inbox" : list.length + " messages moved to Inbox as not junk");
   return true;
 }
@@ -5937,7 +5940,7 @@ function moveConversation(conv, next, serverKind) {
     });
   }, prior, kind === "move" || kind === "junk" || kind === "phish" ? { id: folder ? folder.id : (kind === "junk" || kind === "phish" ? "" : next), key: next } : null);
   if (!undoing) {
-    lastMove = { at: Date.now(), pending, serverKind: kind, items: moving.map(message => ({ message, id: message.id, box: fromBox.get(message) || "inbox" })) };
+    rememberUndo({ at: Date.now(), pending, serverKind: kind, items: moving.map(message => ({ message, id: message.id, box: fromBox.get(message) || "inbox" })) });
   }
   return pending;
 }
@@ -6069,7 +6072,7 @@ function followMovedIds(moved) {
     });
     [replyDraft, paneCompose].forEach(draft => { if (draft && draft.msgId === from) draft.msgId = to; });
     document.querySelectorAll("[data-msg]").forEach(el => { if (el.dataset.msg === from) el.dataset.msg = to; });
-    if (lastMove) lastMove.items.forEach(item => { if (item.id === from) item.id = to; });
+    if (lastMove) undoStack.forEach(move => move.items.forEach(item => { if (item.id === from) item.id = to; }));
     if (forwardFilesUnknown.delete(from)) forwardFilesUnknown.add(to);
     if (selected === from) selected = to;
   });
@@ -7266,9 +7269,29 @@ async function saveInBackground(say, work, fail) {
   }
 }
 
-// The last move, so it can be undone: the messages and where each was.
+// The moves that can still be undone, newest last. A later notice does not
+// drop the one before it (#286).
+let undoStack = [];
 let lastMove = null;
 let undoing = false;
+
+function rememberUndo(move) {
+  if (!move) return;
+  undoStack.push(move);
+  if (undoStack.length > 20) undoStack.shift();
+  lastMove = move;
+}
+
+function undoDepth() {
+  return undoStack.length;
+}
+
+// One undo for several moves just recorded, such as a report across accounts.
+function collapseUndo(from, move) {
+  if (undoStack.length > from) undoStack.length = from;
+  lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
+  if (move) rememberUndo(move);
+}
 
 // ---- Sweep (#60), after Outlook's ----
 // From one message: clear out a sender's mail in this folder. The deletes go
@@ -7329,13 +7352,21 @@ async function sweep(msg) {
 }
 
 function toastMove(text) {
-  toast(text, lastMove ? { label: "Undo", run: undoLastMove } : null);
+  const move = lastMove;
+  toast(text, move ? { label: "Undo", run: () => undoMove(move) } : null);
 }
 
 async function undoLastMove() {
-  const move = lastMove;
+  const move = undoStack[undoStack.length - 1];
+  if (move) return undoMove(move);
+}
+
+async function undoMove(move) {
   if (!move || Date.now() - move.at > 5 * 60 * 1000) return;
-  lastMove = null;
+  const at = undoStack.indexOf(move);
+  if (at < 0) return;
+  undoStack.splice(at, 1);
+  lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
   // A server move must finish first: it gives the message a new id.
   try { await move.pending; } catch (e) {}
   const byBox = new Map();
@@ -7383,14 +7414,11 @@ async function undoLastMove() {
 }
 
 function toastPending(message) {
-  let el = document.getElementById("toast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "toast";
-    el.className = "toast";
-    document.body.appendChild(el);
-  }
-  el.replaceChildren();
+  parkToast(document.getElementById("toast"));
+  const el = document.createElement("div");
+  el.id = "toast";
+  el.className = "toast";
+  toastHost().appendChild(el);
   const label = document.createElement("span");
   label.textContent = "Sending";
   const undo = document.createElement("button");
@@ -7399,9 +7427,8 @@ function toastPending(message) {
   undo.textContent = "Undo";
   undo.onclick = () => undoPending(message.id);
   el.append(label, undo);
-  clearTimeout(toastTimer);
   const left = Math.max(0, (message.sendAt || Date.now()) - Date.now());
-  toastTimer = setTimeout(() => { if (el.isConnected) el.remove(); }, left + 400);
+  holdToast(el, left + 400);
 }
 
 function setView(next) {
@@ -8249,7 +8276,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "2.9.4";
+const APP_VERSION = "2.9.5";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
