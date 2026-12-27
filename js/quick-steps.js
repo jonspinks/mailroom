@@ -209,7 +209,7 @@ async function runQuickStep(step, targets) {
 }
 
 function stepTargets() {
-  if (picked.size > 1) return pickedMessages();
+  if (picked.size) return pickedMessages();
   const conv = currentConversation();
   return conv ? conv.messages.filter(m => messageBox(m) === messageBox(conv.latest)) : [];
 }

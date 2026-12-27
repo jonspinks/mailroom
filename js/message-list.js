@@ -1650,6 +1650,8 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
+      const msg = messages.find(m => m.id === btn.dataset.rowFlag);
+      if (msg && picked.has(msg.thread) && picked.size > 1) { bulkAction("flag"); return; }
       toggleFlag(btn.dataset.rowFlag);
     };
   });
@@ -1676,6 +1678,8 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
+      const msg = messages.find(m => m.id === btn.dataset.rowArchive);
+      if (msg && picked.has(msg.thread)) { bulkAction("archive"); return; }
       const conv = conversationFor(btn.dataset.rowArchive);
       if (!conv) return;
       moveConversation(conv, "archive");
@@ -1686,6 +1690,8 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
+      const msg = messages.find(m => m.id === btn.dataset.rowDelete);
+      if (msg && picked.has(msg.thread)) { bulkAction("delete"); return; }
       deleteListed(btn.dataset.rowDelete, btn.dataset.rowOnly === "1");
     };
   });
