@@ -56,6 +56,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.0.** The list is scanned by subject, and the type is large enough for a day of reading. A subject is 15px, the letter is 16px, and an unread subject is the full colour of the text. The open row is a quiet wash of the accent. The message, the reply and the address chips have more room. Compact and roomy stay a choice.
 
+**New in 3.1.** A folder catches up through one mail provider. When the server has forgotten the sync link, Mailroom clears it and fills the folder again.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
