@@ -4762,7 +4762,7 @@ test("an old opened letter is dropped and the one on screen stays", { fake: true
   same(got.first, false, "the letter on screen stays");
   same(got.early, "dropped", "an older letter is dropped");
   same(got.last, false, "the newest letter stays");
-  same(got.held, BODY_KEPT, "only a few letters stay");
+  same(got.held, 24, "only a few letters stay");
   same(got.asked, 0, "dropping it does not read it");
   same(got.again, 1, "opening it reads it again");
 });
