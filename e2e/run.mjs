@@ -904,6 +904,28 @@ test("list groups fold, show a count, stay folded after a restart, and unfold fo
   expect(all.every(([id, e]) => id === "older" || e === "false"), "Fold all folds every group but Older", all);
 });
 
+test("a calendar paint puts each event on its day in one pass", { fake: true }, async ({ p }) => {
+  const painted = await p.evaluate(() => {
+    view = "calendar";
+    calView = "week";
+    let passes = 0;
+    const orig = bucketEventDays;
+    bucketEventDays = function () { passes += 1; return orig(); };
+    render();
+    bucketEventDays = orig;
+    const week = document.querySelectorAll("#cal [data-event]").length;
+    calView = "month";
+    passes = 0;
+    bucketEventDays = function () { passes += 1; return orig(); };
+    render();
+    bucketEventDays = orig;
+    const month = document.querySelectorAll("#cal [data-event]").length;
+    return { week, month, passes };
+  });
+  expect(painted.week > 0 && painted.month > 0, "the week and the month still show their events", painted);
+  same(painted.passes, 1, "the month is one pass, not one per day");
+});
+
 test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
   await p.evaluate(() => {
     calendarCursor = null; calFocus = new Date(2026, 9, 1); setView("calendar"); calView = "month"; render();
