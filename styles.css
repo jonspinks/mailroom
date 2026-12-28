@@ -1154,7 +1154,7 @@
   .check-mail.spinning svg { animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .conv-title { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; padding: 13px 14px 9px 4px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-ui); font-weight: var(--weight-semibold); text-align: left; cursor: pointer; }
-  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 70%, transparent); }
+  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 70%, transparent); }
   .conv-title .conv-count { flex: none; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); }
   .conv-title.unread .conv-subject { color: var(--ink); }
   .conv-title.picked { box-shadow: inset 3px 0 0 var(--blue); }
@@ -1360,7 +1360,7 @@
   .row[data-thread] .who-line { align-items: center; }
   .row[data-thread] .who-line .when { margin-left: 0; }
   .row > span:last-child { min-width: 0; }
-  .who { font-size: 14px; font-weight: var(--weight-medium); color: color-mix(in srgb, var(--ink) 62%, transparent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { font-size: 13.5px; font-weight: var(--weight-medium); color: color-mix(in srgb, var(--ink) 62%, transparent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row[data-thread] .who {
     display: flex;
     flex: 1 1 auto;
@@ -1373,9 +1373,9 @@
   .pill { flex: none; }
   /* The subject is what a scan lands on. A read one is a step quieter; an
      unread one is the full ink. The accent stays on the unread dot. */
-  .subject { font-size: 17px; font-weight: var(--weight-semibold); line-height: 22px; color: color-mix(in srgb, var(--ink) 70%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subject { font-size: 14.5px; font-weight: var(--weight-semibold); line-height: 20px; color: color-mix(in srgb, var(--ink) 70%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub-line:has(.clip) { align-items: center; }
-  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 48%, transparent); font-size: 13px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 48%, transparent); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .alpha { padding: 12px 14px 2px; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); }
   .thread-n { margin-left: 6px; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); flex: none; }
   .thread-meta { margin: 2px 0 0; font-size: var(--text-label); font-weight: var(--weight-regular); line-height: 16px; color: var(--muted); }
