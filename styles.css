@@ -12,6 +12,7 @@
     --text-body: 15px;
     --text-title: 18px;
     --weight-regular: 400;
+    --weight-medium: 500;
     --weight-semibold: 600;
     --weight-bold: 700;
     color-scheme: light;
@@ -1023,6 +1024,7 @@
     align-items: center;
     column-gap: 0;
     row-gap: 2px;
+    padding: 8px 14px;
   }
   .list-head .list-titles { display: contents; }
   .list-head h1 { grid-column: 2 / 4; grid-row: 1; }
@@ -1085,10 +1087,10 @@
     align-items: stretch;
   }
   .conv-line:hover { background: var(--hover); }
-  .conv-line:has(.row[aria-current="true"]) { background: var(--row-on); }
+  .conv-line:has(.row[aria-current="true"]) { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
   /* Rows off screen are not laid out (#80). A row keeps its element when it
      is selected or read (morphListNode), so double-click still finds it. */
-  #rows > .conv { content-visibility: auto; contain-intrinsic-size: auto 62px; }
+  #rows > .conv { content-visibility: auto; contain-intrinsic-size: auto 66px; }
   .conv-line .row,
   .conv-line .row:hover { background: transparent; }
   .twist, .twist-gap {
@@ -1112,9 +1114,9 @@
   .check-mail.spinning svg { animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .conv-title { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; padding: 13px 14px 9px 4px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-ui); font-weight: var(--weight-semibold); text-align: left; cursor: pointer; }
-  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); }
   .conv-title .conv-count { flex: none; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); }
-  .conv-title.unread .conv-subject { color: var(--blue-ink, var(--ink)); }
+  .conv-title.unread .conv-subject { color: var(--ink); }
   .conv-title.picked { box-shadow: inset 3px 0 0 var(--blue); }
   .conv.open .conv-line { border-bottom: 1px solid var(--line); }
   .twist svg { display: block; transform-origin: center; transition: transform .12s ease; }
@@ -1126,7 +1128,7 @@
     border: 0;
     border-bottom: 1px solid var(--line);
     background: var(--panel);
-    padding: 10px 14px 12px;
+    padding: 12px 14px 14px;
     display: grid;
     grid-template-columns: 8px minmax(0, 1fr);
     gap: 10px;
@@ -1145,7 +1147,7 @@
   body[data-list-density="compact"] .row .preview,
   body[data-list-density="compact"] .row-files { display: none; }
   body[data-list-density="compact"] .row-clip { display: inline-flex; align-items: center; }
-  .row[aria-current="true"] { background: var(--row-on); }
+  .row[aria-current="true"] { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
   .row-wrap { position: relative; min-width: 0; }
   .mail-ghost { position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none; opacity: 0.9; border-radius: min(4px, var(--r-max)); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 18px rgba(0, 0, 0, 0.18); }
   .mail-ghost-count { position: absolute; top: 6px; right: 8px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #0f6cbd; color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
@@ -1171,7 +1173,7 @@
   .row-wrap:hover .flag,
   .row-wrap:has(.row:focus-visible) .flag,
   .row-wrap:has(.row-act:focus-visible) .flag { visibility: hidden; }
-  .row-wrap:has(.row[aria-current="true"]) .row-actions { background: var(--row-on); }
+  .row-wrap:has(.row[aria-current="true"]) .row-actions { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
   .row-wrap.child-wrap .row-actions { top: 2px; }
   .row-act {
     width: 28px;
@@ -1189,7 +1191,7 @@
   .row-act.pin[aria-pressed="true"] { color: var(--blue-ink); }
   .row-act[data-row-flag][aria-pressed="true"] svg path,
   .row-act.pin[aria-pressed="true"] svg path { fill: currentColor; }
-  .row.unread .who, .row.unread .subject { font-weight: var(--weight-bold); }
+  .row.unread .subject { color: var(--ink); font-weight: var(--weight-semibold); }
   /* Unread is a dot in the accent colour, where the eye starts each line.
      The accent means "act here" and nothing else in the list uses it. */
   .unread-dot {
@@ -1266,7 +1268,7 @@
   .row[data-thread] .who-line { align-items: center; }
   .row[data-thread] .who-line .when { margin-left: 0; }
   .row > span:last-child { min-width: 0; }
-  .who { font-size: var(--text-ui); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { font-size: 13px; font-weight: var(--weight-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row[data-thread] .who {
     display: flex;
     flex: 1 1 auto;
@@ -1277,9 +1279,11 @@
   .who-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { margin-left: auto; color: var(--faint); font-size: var(--text-label); white-space: nowrap; flex: none; }
   .pill { flex: none; }
-  .subject { font-size: var(--text-ui); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The subject is what a scan lands on. A read one is a step quieter; an
+     unread one is the full ink. The accent stays on the unread dot. */
+  .subject { font-size: 14px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub-line:has(.clip) { align-items: center; }
-  .preview { display: block; max-width: 100%; color: var(--muted); font-size: var(--text-label); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 70%, transparent); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .alpha { padding: 12px 14px 2px; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); }
   .thread-n { margin-left: 6px; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); flex: none; }
   .thread-meta { margin: 2px 0 0; font-size: var(--text-label); font-weight: var(--weight-regular); line-height: 16px; color: var(--muted); }
@@ -1559,7 +1563,7 @@
   .read-subject {
     flex: none;
     min-width: 0;
-    padding: 0 14px 8px;
+    padding: 0 14px 16px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
@@ -1622,7 +1626,7 @@
   /* A draft's remote pictures, parked while on screen (#72). */
   #compose-body { contain: paint; }
   #compose-body img[data-mr-parked] { display: inline-block; min-width: 28px; min-height: 20px; outline: 1px dashed var(--line); background: var(--hover); vertical-align: middle; }
-  .letter { margin-top: 18px; line-height: 20px; font-size: var(--text-body); font-weight: var(--weight-regular); }
+  .letter { margin-top: 18px; line-height: 1.5; font-size: var(--text-body); font-weight: var(--weight-regular); }
   body[data-read-size="compact"] .letter { margin-top: 12px; line-height: 19px; font-size: var(--text-ui); }
   body[data-read-size="compact"] .letter-fit p { margin-block: 0 8px; }
   .letter.mail-fit, .history-body.mail-fit {
@@ -2007,7 +2011,7 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    font-size: var(--text-label);
+    font-size: 13px;
     font-weight: var(--weight-semibold);
     line-height: 16px;
     overflow: hidden;
@@ -2046,7 +2050,7 @@
     flex: 1 1 auto;
     min-width: 0;
     -webkit-line-clamp: unset;
-    font-size: var(--text-label);
+    font-size: 13px;
     line-height: 16px;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -2130,7 +2134,7 @@
     border-radius: min(4px, var(--r-max));
     text-align: left;
     padding: 3px 6px;
-    font-size: var(--text-label);
+    font-size: 13px;
     font-weight: var(--weight-semibold);
   }
   .settings-body { padding: 8px 28px 48px; max-width: 720px; }
@@ -3128,7 +3132,7 @@
     min-height: 120px;
     background: var(--field);
     border: 1px solid var(--line-strong);
-    padding: 8px 10px;
+    padding: 10px 10px;
     margin-bottom: 10px;
     outline: none;
   }
@@ -3368,13 +3372,13 @@
   .who-line-row { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
   .who-line-row > b { flex: none; padding-top: 2px; }
   .recip-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .recip-chip { display: inline-block; max-width: 100%; padding: 2px 10px; border-radius: min(12px, var(--r-max)); background: var(--hover); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+  .recip-chip { display: inline-block; max-width: 100%; padding: 4px 10px; border-radius: min(12px, var(--r-max)); background: var(--hover); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
   .recip-chip.empty { color: var(--muted); background: transparent; padding-left: 0; }
   /* To, Cc and Bcc as chips (1.7.1). The box takes the look the bare input
      had in each layout; the input inside it only holds what is being typed. */
   .recip-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; box-sizing: border-box; }
   .recip-box > input { flex: 1 1 8ch !important; width: auto !important; min-width: 8ch !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; padding: 2px 0 !important; margin: 0; }
-  .field .recip-box { border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--field); padding: 4px 8px; min-height: 34px; }
+  .field .recip-box { border: 1px solid var(--line-strong); border-radius: min(4px, var(--r-max)); background: var(--field); padding: 6px 8px; min-height: 34px; }
   .field .recip-box:focus-within { border-color: var(--blue); }
   .pop-form .recip-box { padding: 3px 0; }
   .inline-reply .field .recip-box { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 2px 0 3px; min-height: 0; }
@@ -3382,7 +3386,7 @@
   .pane-compose .field .recip-box,
   .read-body > .inline-reply .field .recip-box { border: 0; border-radius: 0; background: transparent; padding: 3px 0; min-height: 0; }
   .recip-box.drop-into { outline: 2px dashed var(--blue); outline-offset: 1px; border-radius: min(4px, var(--r-max)); }
-  .recip-token { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; padding: 0 2px 0 8px; border-radius: min(11px, var(--r-max)); background: var(--hover); color: var(--ink); font-size: var(--text-ui); font-weight: var(--weight-regular); line-height: 22px; white-space: nowrap; cursor: grab; user-select: none; -webkit-user-select: none; position: relative; }
+  .recip-token { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; padding: 2px 2px 2px 8px; border-radius: min(11px, var(--r-max)); background: var(--hover); color: var(--ink); font-size: var(--text-ui); font-weight: var(--weight-regular); line-height: 22px; white-space: nowrap; cursor: grab; user-select: none; -webkit-user-select: none; position: relative; }
   .recip-token:hover { background: var(--line); }
   .recip-token-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .recip-token-x { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
@@ -3619,7 +3623,7 @@
   }
   .inline-reply .html-body {
     min-height: 240px;
-    padding: 18px 18px 16px;
+    padding: 20px 18px 18px;
   }
   .inline-reply .body-write { min-height: 156px; }
   body[data-view="mail"] .read-body:has(> .inline-reply) {
@@ -3633,7 +3637,7 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    margin: 0;
+    margin: 12px 0 0;
     border: 0;
     border-radius: 0;
     padding: 0 14px 16px;
@@ -3656,7 +3660,7 @@
   .read-body > .inline-reply .html-body {
     min-height: 100%;
     box-sizing: border-box;
-    padding: 8px 10px;
+    padding: 10px 10px;
   }
   /* A reply opened from Drafts, including one put back by Undo, keeps the
      message being answered on screen. A full-height editor pushed that
