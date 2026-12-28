@@ -164,12 +164,22 @@ pub struct Outcome {
     pub url: String,
 }
 
+/// An https URL. One-click never posts to plain http, including after a redirect.
+fn https_url(target: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(target).ok()?;
+    if url.scheme() == "https" { Some(url) } else { None }
+}
+
 /// The RFC 8058 POST: no cookies and no Graph token. Every hop's host is
 /// resolved, checked to be public and pinned, as for remote pictures, so a
 /// name that points at this machine or the local network is refused too.
+/// A redirect onto http is refused before the next POST.
 fn one_click_post(target: &str) -> bool {
-    let Ok(mut url) = reqwest::Url::parse(target) else { return false };
+    let Some(mut url) = https_url(target) else { return false };
     for _ in 0..=3 {
+        if url.scheme() != "https" {
+            return false;
+        }
         let Ok((host, addr)) = crate::remoteimg::public_target(&url) else { return false };
         let Ok(client) = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
@@ -193,7 +203,8 @@ fn one_click_post(target: &str) -> bool {
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
-                .and_then(|value| url.join(value).ok());
+                .and_then(|value| url.join(value).ok())
+                .filter(|next| next.scheme() == "https");
             match next {
                 Some(next) => url = next,
                 None => return false,
@@ -265,8 +276,16 @@ mod tests {
     }
 
     #[test]
+    fn plain_http_is_not_a_one_click_target() {
+        let plain = format!("{}://news.example.com/u", "http");
+        assert!(https_url(&plain).is_none());
+        assert!(https_url("https://news.example.com/u").is_some());
+        assert!(!one_click_post(&plain));
+    }
+
+    #[test]
     fn the_post_is_refused_before_connecting_to_a_private_or_plain_target() {
-        for target in ["https://127.0.0.1/u", "https://[::1]/u", "https://10.0.0.8/u", "http://news.example.com/u", "https://printer.local/u", "not a url"] {
+        for target in ["https://127.0.0.1/u", "https://[::1]/u", "https://10.0.0.8/u", "https://printer.local/u", "not a url"] {
             assert!(!one_click_post(target), "{target}");
         }
     }

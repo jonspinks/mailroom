@@ -1596,7 +1596,7 @@ function mdBlock(node) {
   }
   if (tag === "ul" || tag === "ol") return "\n\n" + mdList(node) + "\n\n";
   if (tag === "table") {
-    const rows = [...node.querySelectorAll("tr")].map(tr => [...tr.children].map(cell => tidyMarkdown(mdInline(cell)).replace(/\|/g, "\\|").replace(/\n+/g, " ")).join(" | "));
+    const rows = [...node.querySelectorAll("tr")].map(tr => [...tr.children].map(cell => tidyMarkdown(mdInline(cell)).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n+/g, " ")).join(" | "));
     return rows.length ? "\n\n" + rows.join("\n") + "\n\n" : "";
   }
   if (tag === "p") return "\n\n" + mdInline(node).trim() + "\n\n";
