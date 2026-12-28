@@ -74,6 +74,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.5.1.** Mailroom's own theme is rounder: cards at 12px, controls at 8px. Following Omarchy still stops at the window's own corners.
 
+**New in 3.6.** A question focuses Cancel, not the button that deletes. Tab stays inside the question, and Escape closes it and puts the focus back. A menu moves with the arrow keys the same way.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
