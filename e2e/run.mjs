@@ -926,6 +926,31 @@ test("a calendar paint puts each event on its day in one pass", { fake: true }, 
   same(painted.passes, 1, "the month is one pass, not one per day");
 });
 
+test("a calendar paint does not bind the events again", { fake: true }, async ({ p }) => {
+  const bound = await p.evaluate(() => {
+    view = "calendar";
+    calView = "week";
+    render();
+    const cal = document.getElementById("cal");
+    let added = 0;
+    const orig = cal.addEventListener.bind(cal);
+    cal.addEventListener = function (type) {
+      if (type === "click" || type === "contextmenu" || type === "keydown") added += 1;
+      return orig.apply(cal, arguments);
+    };
+    render();
+    cal.addEventListener = orig;
+    return { added, clicks: cal.dataset.clicks, events: cal.querySelectorAll("[data-event]").length };
+  });
+  same(bound.added, 0, "painting again adds no click, key or menu listener");
+  same(bound.clicks, "1", "the calendar was bound once");
+  expect(bound.events > 0, "the events are still there", bound);
+  await p.click("#cal [data-event]");
+  await wait(300);
+  const open = await p.evaluate(() => !!document.getElementById("event-layer") || !!document.querySelector(".event-dialog, #event-form"));
+  expect(open, "clicking an event still opens it");
+});
+
 test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
   await p.evaluate(() => {
     calendarCursor = null; calFocus = new Date(2026, 9, 1); setView("calendar"); calView = "month"; render();

@@ -970,77 +970,89 @@ async function pasteCalendarEvent(withPeople) {
 
 function bindCalendarClicks(root) {
   bindNoteLinks(root);
-  root.querySelectorAll("[data-event]").forEach(btn => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      if (ev.target.closest("[data-join]")) {
-        ev.preventDefault();
-        joinMeeting(findCalendarEvent(btn.dataset.event, btn.dataset.kind));
-        return;
-      }
-      const link = ev.target.closest("a.note-link");
-      if (link) {
-        ev.preventDefault();
-        openNoteLink(link.getAttribute("href"));
-        return;
-      }
-      if (ev.detail > 1 || calDragged) return;
-      openEventEditor(btn.dataset.event, btn.dataset.kind);
-    });
-    btn.addEventListener("keydown", (ev) => {
-      if (ev.target.closest("[data-join]") && (ev.key === "Enter" || ev.key === " ")) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        joinMeeting(findCalendarEvent(btn.dataset.event, btn.dataset.kind));
-        return;
-      }
-      const link = ev.target.closest("a.note-link");
-      if (!link || (ev.key !== "Enter" && ev.key !== " ")) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      openNoteLink(link.getAttribute("href"));
-    });
-    btn.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      showEventMenu(ev.clientX, ev.clientY, btn.dataset.event, btn.dataset.kind);
-    });
-  });
   bindCalendarDrag(root);
-  root.querySelectorAll("[data-slot]").forEach(cell => {
-    cell.addEventListener("contextmenu", (ev) => {
-      if (ev.target.closest("[data-event], [data-allday-toggle], [data-month-more]")) return;
+}
+
+// Clicks, keys and menus sit on the calendar once. A paint replaces the
+// events inside it and does not bind them again (#299).
+function onCalendarClick(ev) {
+  if (ev.target.closest && ev.target.closest("[data-allday-toggle]")) {
+    ev.stopPropagation();
+    allDayOpen = !allDayOpen;
+    try { localStorage.setItem("mailroom-allday-open", allDayOpen ? "1" : "0"); } catch (e) {}
+    renderCalendar();
+    return;
+  }
+  const btn = ev.target.closest && ev.target.closest("[data-event]");
+  if (btn) {
+    ev.stopPropagation();
+    if (ev.target.closest("[data-join]")) {
       ev.preventDefault();
-      const day = Number(cell.dataset.day);
-      let minute = calendarCursor ? calendarCursor.minute : null;
-      if (cell.dataset.slot === "time") {
-        const rect = cell.getBoundingClientRect();
-        minute = Math.max(0, Math.min(23 * 60 + 30, Math.floor(((ev.clientY - rect.top) / rect.height) * 48) * 30));
-      }
-      calendarCursor = { day, minute };
-      renderCalendar();
-      showSlotMenu(ev.clientX, ev.clientY);
-    });
-    cell.addEventListener("click", (ev) => {
-      if (ev.target.closest("[data-event], [data-allday-toggle], [data-month-more]") || calDragged) return;
-      const day = Number(cell.dataset.day);
-      calendarCursor = { day, minute: calendarCursor ? calendarCursor.minute : null };
-      if (cell.dataset.slot === "all") {
-        openEventForm({ day, allDay: true });
-        return;
-      }
-      if (cell.dataset.slot === "month") {
-        openEventForm({ day, start: 9 * 60, end: 9 * 60 + meetingLength() });
-        return;
-      }
-      const rect = cell.getBoundingClientRect();
-      let minutes = ((ev.clientY - rect.top) / rect.height) * (24 * 60);
-      minutes = Math.round(minutes / 30) * 30;
-      minutes = Math.max(0, Math.min(23 * 60, minutes));
-      calendarCursor = { day, minute: Math.min(minutes, 23 * 60 + 30) };
-      openEventForm({ day, start: minutes, end: Math.min(minutes + meetingLength(), 24 * 60) });
-    });
-  });
+      joinMeeting(findCalendarEvent(btn.dataset.event, btn.dataset.kind));
+      return;
+    }
+    if (ev.target.closest("a.note-link") || ev.detail > 1 || calDragged) return;
+    openEventEditor(btn.dataset.event, btn.dataset.kind);
+    return;
+  }
+  const cell = ev.target.closest && ev.target.closest("[data-slot]");
+  if (!cell || ev.target.closest("[data-month-more]") || calDragged) return;
+  const day = Number(cell.dataset.day);
+  calendarCursor = { day, minute: calendarCursor ? calendarCursor.minute : null };
+  if (cell.dataset.slot === "all") {
+    openEventForm({ day, allDay: true });
+    return;
+  }
+  if (cell.dataset.slot === "month") {
+    openEventForm({ day, start: 9 * 60, end: 9 * 60 + meetingLength() });
+    return;
+  }
+  const rect = cell.getBoundingClientRect();
+  let minutes = ((ev.clientY - rect.top) / rect.height) * (24 * 60);
+  minutes = Math.round(minutes / 30) * 30;
+  minutes = Math.max(0, Math.min(23 * 60, minutes));
+  calendarCursor = { day, minute: Math.min(minutes, 23 * 60 + 30) };
+  openEventForm({ day, start: minutes, end: Math.min(minutes + meetingLength(), 24 * 60) });
+}
+
+function onCalendarKey(ev) {
+  const join = ev.target.closest && ev.target.closest("[data-join]");
+  const btn = join && ev.target.closest("[data-event]");
+  if (!btn || (ev.key !== "Enter" && ev.key !== " ")) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  joinMeeting(findCalendarEvent(btn.dataset.event, btn.dataset.kind));
+}
+
+function onCalendarMenu(ev) {
+  const btn = ev.target.closest && ev.target.closest("[data-event]");
+  if (btn) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    showEventMenu(ev.clientX, ev.clientY, btn.dataset.event, btn.dataset.kind);
+    return;
+  }
+  const cell = ev.target.closest && ev.target.closest("[data-slot]");
+  if (!cell || ev.target.closest("[data-allday-toggle], [data-month-more]")) return;
+  ev.preventDefault();
+  const day = Number(cell.dataset.day);
+  let minute = calendarCursor ? calendarCursor.minute : null;
+  if (cell.dataset.slot === "time") {
+    const rect = cell.getBoundingClientRect();
+    minute = Math.max(0, Math.min(23 * 60 + 30, Math.floor(((ev.clientY - rect.top) / rect.height) * 48) * 30));
+  }
+  calendarCursor = { day, minute };
+  renderCalendar();
+  showSlotMenu(ev.clientX, ev.clientY);
+}
+
+function bindCalendarGrid() {
+  const cal = document.getElementById("cal");
+  if (!cal || cal.dataset.clicks === "1") return;
+  cal.dataset.clicks = "1";
+  cal.addEventListener("click", onCalendarClick);
+  cal.addEventListener("keydown", onCalendarKey);
+  cal.addEventListener("contextmenu", onCalendarMenu);
 }
 
 // ---- Arrow keys in the calendar grid (#200) ----
@@ -1146,6 +1158,7 @@ function openAtCalendarCursor() {
   openEventForm({ day: cur.day, start: cur.minute, end: Math.min(cur.minute + meetingLength(), 24 * 60) });
 }
 
+bindCalendarGrid();
 document.getElementById("cal").addEventListener("keydown", ev => {
   if (!ev.target.matches || !ev.target.matches(".month-day.cal-cursor, .slot-cursor")) return;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -1363,14 +1376,6 @@ function renderCalendarGrid() {
     <div class="week timegrid" role="grid" aria-label="${esc(rangeTitle(dates))}"><div class="times">${times}</div>${dayCols}</div>
   `;
   bindCalendarClicks(cal);
-  cal.querySelectorAll("[data-allday-toggle]").forEach(btn => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      allDayOpen = !allDayOpen;
-      try { localStorage.setItem("mailroom-allday-open", allDayOpen ? "1" : "0"); } catch (e) {}
-      renderCalendar();
-    });
-  });
   applyHourScale();
 }
 
