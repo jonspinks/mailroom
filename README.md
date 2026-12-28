@@ -76,6 +76,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.6.** A question focuses Cancel, not the button that deletes. Tab stays inside the question, and Escape closes it and puts the focus back. A menu moves with the arrow keys the same way.
 
+**New in 3.7.** An assistant answer appears as it is written. Stop keeps what has arrived. A failure stays in the chat with Try again.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

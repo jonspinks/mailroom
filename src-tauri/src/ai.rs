@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const GROK_URL: &str = "https://api.x.ai/v1/responses";
 const GROK_MODEL: &str = "grok-4.7";
@@ -42,6 +44,13 @@ pub struct AiStatus {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiText {
+    pub text: String,
+}
+
+/// Words so far, sent while an answer is still being written.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChunk {
     pub text: String,
 }
 
@@ -138,9 +147,9 @@ pub fn clear_key(provider: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn ask(provider: &str, question: &str, notes: &[MailNote], omitted: usize) -> Result<AiText, String> {
+pub fn ask(provider: &str, question: &str, notes: &[MailNote], omitted: usize, on_text: &dyn Fn(&str)) -> Result<AiText, String> {
     let prompt = ask_wide_prompt(question, notes, omitted)?;
-    let text = complete_sized(provider, &prompt, ASK_ANSWER_TOKENS, ASK_SECS)?;
+    let text = complete_live(provider, &prompt, ASK_ANSWER_TOKENS, ASK_SECS, on_text)?;
     Ok(AiText { text })
 }
 
@@ -254,9 +263,10 @@ pub fn assist(
     subject: &str,
     draft: &str,
     notes: &[MailNote],
+    on_text: &dyn Fn(&str),
 ) -> Result<AiText, String> {
     let prompt = assist_prompt(turns, to, subject, draft, &excerpts(notes))?;
-    let text = complete(provider, &prompt)?;
+    let text = complete_live(provider, &prompt, 1200, 90, on_text)?;
     Ok(AiText { text })
 }
 
@@ -294,6 +304,183 @@ fn complete_whole(provider: &str, prompt: &str, max_tokens: u32, secs: u64) -> R
         return Err("No answer came back.".into());
     }
     Ok((text.to_string(), ran_out(&value)))
+}
+
+static AI_TICKET: AtomicU64 = AtomicU64::new(1);
+
+/// Stop the answer that is being written. The next one keeps going.
+pub fn cancel_stream() {
+    AI_TICKET.fetch_add(1, Ordering::SeqCst);
+}
+
+fn stream_ticket() -> u64 {
+    AI_TICKET.load(Ordering::SeqCst)
+}
+
+fn still_writing(ticket: u64) -> bool {
+    AI_TICKET.load(Ordering::SeqCst) == ticket
+}
+
+/// The new words in one server event, or nothing if the event is not text.
+pub(crate) fn take_delta(value: &Value) -> Option<String> {
+    let kind = value.get("type").and_then(|item| item.as_str()).unwrap_or("");
+    if kind == "content_block_delta" {
+        return value
+            .get("delta")
+            .and_then(|delta| delta.get("text"))
+            .and_then(|text| text.as_str())
+            .map(|text| text.to_string());
+    }
+    if kind == "response.output_text.delta" || kind == "response.text.delta" {
+        return value.get("delta").and_then(|text| text.as_str()).map(|text| text.to_string());
+    }
+    None
+}
+
+fn stream_failure(value: &Value) -> Option<String> {
+    let kind = value.get("type").and_then(|item| item.as_str()).unwrap_or("");
+    if kind == "error" {
+        let message = value.pointer("/error/message").and_then(|item| item.as_str()).unwrap_or("The assistant stopped.");
+        return Some(message.to_string());
+    }
+    if kind == "response.failed" || kind == "response.error" {
+        let message = value.pointer("/response/error/message").and_then(|item| item.as_str()).unwrap_or("The assistant stopped.");
+        return Some(message.to_string());
+    }
+    None
+}
+
+fn with_stream(mut request: AiRequest) -> AiRequest {
+    if let Some(body) = request.body.as_object_mut() {
+        body.insert("stream".into(), serde_json::json!(true));
+    }
+    request
+}
+
+fn retry_wait(headers: &reqwest::header::HeaderMap) -> std::time::Duration {
+    let secs = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(2)
+        .clamp(1, 8);
+    std::time::Duration::from_secs(secs)
+}
+
+fn wait_or_stop(ticket: u64, total: std::time::Duration) -> bool {
+    let step = std::time::Duration::from_millis(200);
+    let mut left = total;
+    while !left.is_zero() {
+        if !still_writing(ticket) {
+            return false;
+        }
+        let pause = if left < step { left } else { step };
+        std::thread::sleep(pause);
+        left = left.saturating_sub(pause);
+    }
+    still_writing(ticket)
+}
+
+/// The answer as it is written. `on_text` is given the whole answer so far.
+/// A stop between chunks returns what was already written.
+fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_text: &dyn Fn(&str)) -> Result<String, String> {
+    let user = provider_user(provider)?;
+    let key = load_key(user, provider)?;
+    let claude = user == "claude-api-key";
+    let mut request = match user {
+        "claude-api-key" => claude_request(&key, prompt),
+        _ => grok_request(&key, prompt),
+    };
+    if claude {
+        request.body["max_tokens"] = serde_json::json!(max_tokens);
+    }
+    let request = with_stream(request);
+    let ticket = stream_ticket();
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(secs))
+        .build()
+        .map_err(|err| scrub(&err.to_string(), &key))?;
+    let mut response = None;
+    for attempt in 0..2 {
+        if !still_writing(ticket) {
+            return Ok(String::new());
+        }
+        let mut builder = client.post(request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(*name, value);
+        }
+        let sent = builder.json(&request.body).send().map_err(|err| {
+            let who = if claude { "Claude" } else { "Grok" };
+            format!("Could not reach {who}. {}", scrub(&err.to_string(), &key))
+        })?;
+        let status = sent.status();
+        if status.as_u16() == 429 || status.as_u16() == 529 {
+            let wait = retry_wait(sent.headers());
+            let text = sent.text().unwrap_or_default();
+            if attempt == 1 {
+                return Err(failure_message(status.as_u16(), &text, &key, claude));
+            }
+            if !wait_or_stop(ticket, wait) {
+                return Ok(String::new());
+            }
+            continue;
+        }
+        if !status.is_success() {
+            let text = sent.text().unwrap_or_default();
+            return Err(failure_message(status.as_u16(), &text, &key, claude));
+        }
+        response = Some(sent);
+        break;
+    }
+    let response = response.ok_or_else(|| "No answer came back.".to_string())?;
+    let mut full = String::new();
+    let mut raw = String::new();
+    let mut saw_delta = false;
+    for line in BufReader::new(response).lines() {
+        if !still_writing(ticket) {
+            break;
+        }
+        let line = line.map_err(|err| scrub(&err.to_string(), &key))?;
+        raw.push_str(&line);
+        raw.push('\n');
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&scrub(data, &key)) else {
+            continue;
+        };
+        if let Some(message) = stream_failure(&value) {
+            return Err(scrub(&message, &key));
+        }
+        if let Some(piece) = take_delta(&value) {
+            if piece.is_empty() {
+                continue;
+            }
+            saw_delta = true;
+            full.push_str(&piece);
+            on_text(&full);
+        }
+    }
+    if !saw_delta && still_writing(ticket) {
+        if let Ok(value) = serde_json::from_str::<Value>(raw.trim()) {
+            full = if claude { claude_text(&value)? } else { grok_text(&value)? };
+            if !full.is_empty() {
+                on_text(&full);
+            }
+        }
+    }
+    let text = full.trim().to_string();
+    if text.is_empty() {
+        if !still_writing(ticket) {
+            return Ok(String::new());
+        }
+        return Err("No answer came back.".into());
+    }
+    Ok(text)
 }
 
 fn provider_id(name: &str) -> Result<&'static str, String> {
@@ -560,14 +747,16 @@ pub(crate) fn read_key_file(path: &Path) -> Option<String> {
 
 fn clean_field(value: &str, max: usize) -> String {
     let mut out = String::new();
+    let mut count = 0;
     for ch in value.chars() {
         if ch == '\0' {
             continue;
         }
-        if out.chars().count() >= max {
+        if count >= max {
             break;
         }
         out.push(ch);
+        count += 1;
     }
     out.trim().to_string()
 }
@@ -929,6 +1118,18 @@ mod wide_tests {
         assert!(translate_prompt("", "Hi").is_err());
         assert!(ran_out(&serde_json::json!({ "stop_reason": "max_tokens" })) && ran_out(&serde_json::json!({ "status": "incomplete" })));
         assert!(!ran_out(&serde_json::json!({ "stop_reason": "end_turn" })) && !ran_out(&serde_json::json!({ "status": "completed" })));
+    }
+
+    #[test]
+    fn a_stream_event_is_only_the_new_words() {
+        assert_eq!(
+            take_delta(&serde_json::json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}})).as_deref(),
+            Some("Hi")
+        );
+        assert_eq!(take_delta(&serde_json::json!({"type":"response.output_text.delta","delta":" there"})).as_deref(), Some(" there"));
+        assert!(take_delta(&serde_json::json!({"type":"response.output_text.done","text":"Hi there"})).is_none());
+        assert!(take_delta(&serde_json::json!({"type":"message_stop"})).is_none());
+        assert_eq!(stream_failure(&serde_json::json!({"type":"error","error":{"message":"busy"}})).as_deref(), Some("busy"));
     }
 
     #[test]

@@ -65,6 +65,7 @@ let askedQuery = "";
 let assistTurns = [];
 let assistBusy = false;
 let assistSerial = 0;
+let assistLive = "";
 
 function loadAiProvider() {
   try {
@@ -173,7 +174,7 @@ function askBarHtml() {
     : "Ask about the mail already on this computer.";
   const pick = provider => aiKeys[provider] || !(aiKeys.grok || aiKeys.claude);
   const options = ["claude", "grok"].filter(pick).map(p => `<option value="${p}"${aiProvider === p ? " selected" : ""}>${assistantName(p)}</option>`).join("");
-  return `<div class="deeper ask-bar" id="ask-bar"><p id="ask-note">${esc(note)}</p><div class="ask-row"><input id="ask-question" type="text" autocomplete="off" placeholder="Your question — e.g. How much did I spend in total?" value="${esc(askQuestion)}"${askBusy ? " disabled" : ""} aria-label="Question about these results"><select id="ask-provider" aria-label="Assistant"${askBusy ? " disabled" : ""}>${options}</select><button type="button" id="ask-mail"${askBusy ? " disabled" : ""}>Ask</button></div></div>`;
+  return `<div class="deeper ask-bar" id="ask-bar"><p id="ask-note">${esc(note)}</p><div class="ask-row"><input id="ask-question" type="text" autocomplete="off" placeholder="Your question — e.g. How much did I spend in total?" value="${esc(askQuestion)}"${askBusy ? " disabled" : ""} aria-label="Question about these results"><select id="ask-provider" aria-label="Assistant"${askBusy ? " disabled" : ""}>${options}</select><button type="button" id="ask-mail">${askBusy ? "Stop" : "Ask"}</button></div></div>`;
 }
 
 function paintAsk() {
@@ -186,7 +187,7 @@ function paintAsk() {
   const select = document.getElementById("ask-provider");
   if (select) select.onchange = () => rememberAiProvider(select.value);
   const btn = document.getElementById("ask-mail");
-  if (btn) btn.onclick = () => askAboutMail();
+  if (btn) btn.onclick = () => { if (askBusy) stopAsk(); else askAboutMail(); };
   const field = document.getElementById("ask-question");
   if (field) {
     field.oninput = () => { askQuestion = field.value; };
@@ -358,6 +359,58 @@ async function refreshAiKeys() {
   } catch (e) {}
 }
 
+function aiChannel(onText) {
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals || !internals.transformCallback) return null;
+  let next = 0;
+  const waiting = {};
+  let ended = null;
+  const id = internals.transformCallback((event) => {
+    if (!event || typeof event.index !== "number") return;
+    if (Object.prototype.hasOwnProperty.call(event, "end")) {
+      ended = event.index;
+      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
+      return;
+    }
+    const give = (message) => {
+      const text = message && message.text;
+      if (typeof text === "string") onText(text);
+    };
+    if (event.index === next) {
+      give(event.message);
+      next += 1;
+      while (Object.prototype.hasOwnProperty.call(waiting, next)) {
+        give(waiting[next]);
+        delete waiting[next];
+        next += 1;
+      }
+      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
+    } else waiting[event.index] = event.message;
+  });
+  return { toJSON() { return "__CHANNEL__:" + id; } };
+}
+
+function cancelAi() {
+  const call = tauriInvoke("cancel_ai");
+  if (call && typeof call.catch === "function") call.catch(() => {});
+}
+
+function showAskLive(text) {
+  askAnswer = text;
+  const copy = document.querySelector("#ask-card .ask-copy");
+  if (copy) copy.textContent = text;
+  else if (view === "mail") render();
+}
+
+function stopAsk() {
+  if (!askBusy) return;
+  askSerial += 1;
+  askBusy = false;
+  askStatus = "";
+  cancelAi();
+  if (view === "mail") render();
+}
+
 async function askAboutMail() {
   if (!query.trim()) return;
   if (!inDesktop()) {
@@ -400,7 +453,13 @@ async function askAboutMail() {
       notes = sources.map(mailExcerpt);
     }
     setAskStatus("Asking " + assistantName(provider) + " about " + notes.length + (notes.length === 1 ? " message" : " messages") + "…");
-    const result = await tauriInvoke("ask_mail", { provider, question, messages: notes, omitted });
+    const result = await tauriInvoke("ask_mail", {
+      provider,
+      question,
+      messages: notes,
+      omitted,
+      onChunk: aiChannel((text) => { if (serial === askSerial) showAskLive(text); })
+    });
     if (serial !== askSerial) return;
     const text = String(result && result.text || "").trim();
     const bits = [notes.length + (notes.length === 1 ? " message" : " messages")];
@@ -437,7 +496,8 @@ function loadAssistTurns() {
     if (!saved || !Array.isArray(saved.turns)) return;
     assistTurns = saved.turns.filter(turn => turn && (turn.role === "user" || turn.role === "assistant") && String(turn.text || "").trim()).slice(-24).map(turn => ({
       role: turn.role,
-      text: String(turn.text)
+      text: String(turn.text),
+      failed: !!turn.failed
     }));
   } catch (e) {}
 }
@@ -495,9 +555,12 @@ function assistLogHtml() {
   }
   const turns = assistTurns.map((turn, index) => {
     if (turn.role === "user") return `<div class="assist-turn user">${esc(turn.text)}</div>`;
-    return `<div class="assist-turn assistant"><div>${esc(turn.text)}</div><button type="button" class="assist-insert" data-assist-insert="${index}">Insert</button></div>`;
+    return `<div class="assist-turn assistant"><div>${esc(turn.text)}</div>${turn.failed ? `<button type="button" class="assist-insert" data-assist-retry="${index}">Try again</button>` : `<button type="button" class="assist-insert" data-assist-insert="${index}">Insert</button>`}</div>`;
   }).join("");
-  return turns + (assistBusy ? `<div class="assist-turn assistant pending">Writing…</div>` : "");
+  const live = !assistBusy ? "" : assistLive
+    ? `<div class="assist-turn assistant"><div>${esc(assistLive)}</div></div>`
+    : `<div class="assist-turn assistant pending">Writing…</div>`;
+  return turns + live;
 }
 
 function paintAssistChrome() {
@@ -508,7 +571,13 @@ function paintAssistChrome() {
   const panel = document.getElementById("assist");
   if (panel) panel.setAttribute("aria-busy", assistBusy ? "true" : "false");
   const send = document.getElementById("assist-send");
-  if (send) send.disabled = assistBusy;
+  if (send) {
+    send.disabled = false;
+    send.textContent = assistBusy ? "Stop" : "Send";
+    send.setAttribute("aria-label", assistBusy ? "Stop" : "Send to the assistant");
+  }
+  const fresh = document.getElementById("assist-new");
+  if (fresh) fresh.hidden = assistBusy || !assistTurns.length;
 }
 
 function paintAssistLog() {
@@ -713,6 +782,7 @@ async function sendAssistTurn(text) {
   const provider = aiProvider === "claude" ? "claude" : "grok";
   const serial = ++assistSerial;
   assistBusy = true;
+  assistLive = "";
   paintAssist();
   try {
     const status = await tauriInvoke("ai_status");
@@ -728,20 +798,94 @@ async function sendAssistTurn(text) {
     const field = document.getElementById("assist-input");
     if (field) field.value = "";
     paintAssist();
-    publishAssistContext();
-    const ctx = assistContext();
+    await runAssist(serial, provider);
+  } finally {
+    if (serial === assistSerial) {
+      assistBusy = false;
+      assistLive = "";
+      paintAssist();
+    }
+  }
+}
+
+async function retryAssist() {
+  if (assistBusy) return;
+  const last = assistTurns[assistTurns.length - 1];
+  if (!last || !last.failed) return;
+  assistTurns.pop();
+  saveAssistTurns();
+  const provider = aiProvider === "claude" ? "claude" : "grok";
+  const serial = ++assistSerial;
+  assistBusy = true;
+  assistLive = "";
+  paintAssist();
+  try {
+    await runAssist(serial, provider);
+  } finally {
+    if (serial === assistSerial) {
+      assistBusy = false;
+      assistLive = "";
+      paintAssist();
+    }
+  }
+}
+
+function stopAssist() {
+  if (!assistBusy) return;
+  const partial = String(assistLive || "").trim();
+  assistSerial += 1;
+  assistBusy = false;
+  assistLive = "";
+  cancelAi();
+  if (partial) {
+    assistTurns.push({ role: "assistant", text: partial });
+    if (assistTurns.length > 24) assistTurns = assistTurns.slice(-24);
+    saveAssistTurns();
+  }
+  paintAssist();
+}
+
+function clearAssist() {
+  if (assistBusy) stopAssist();
+  assistTurns = [];
+  assistLive = "";
+  saveAssistTurns();
+  paintAssist();
+}
+
+let assistPaint = 0;
+function showAssistLive(text) {
+  const first = !assistLive;
+  assistLive = text;
+  if (first) {
+    paintAssist();
+    return;
+  }
+  if (assistPaint) return;
+  assistPaint = setTimeout(() => {
+    assistPaint = 0;
+    if (assistBusy) paintAssist();
+  }, 60);
+}
+
+async function runAssist(serial, provider) {
+  publishAssistContext();
+  const ctx = assistContext();
+  try {
     const result = await tauriInvoke("assist_mail", {
       provider,
-      turns: assistTurns.map(turn => ({ role: turn.role, text: turn.text })),
+      turns: assistTurns.filter(turn => !turn.failed).map(turn => ({ role: turn.role, text: turn.text })),
       to: ctx.to || "",
       subject: ctx.subject || "",
       draft: ctx.draft || "",
-      thread: Array.isArray(ctx.thread) ? ctx.thread : []
+      thread: Array.isArray(ctx.thread) ? ctx.thread : [],
+      onChunk: aiChannel((text) => { if (serial === assistSerial) showAssistLive(text); })
     });
     if (serial !== assistSerial) return;
-    const reply = String(result && result.text || "").trim();
+    const reply = String((result && result.text) || assistLive || "").trim();
     if (!reply) {
-      toast("No answer came back.", { error: true });
+      assistTurns.push({ role: "assistant", failed: true, text: "No answer came back." });
+      saveAssistTurns();
       return;
     }
     assistTurns.push({ role: "assistant", text: reply });
@@ -749,12 +893,8 @@ async function sendAssistTurn(text) {
     saveAssistTurns();
   } catch (err) {
     if (serial !== assistSerial) return;
-    toast(String(err && (err.message || err) || "Help me write did not finish."), { error: true });
-  } finally {
-    if (serial === assistSerial) {
-      assistBusy = false;
-      paintAssist();
-    }
+    assistTurns.push({ role: "assistant", failed: true, text: String(err && (err.message || err) || "Help me write did not finish.") });
+    saveAssistTurns();
   }
 }
 
@@ -772,6 +912,7 @@ function bindAssist() {
   };
   if (form) form.onsubmit = (ev) => {
     ev.preventDefault();
+    if (assistBusy) { stopAssist(); return; }
     const field = document.getElementById("assist-input");
     sendAssistTurn(field ? field.value : "");
   };
@@ -781,8 +922,11 @@ function bindAssist() {
       if (form) form.requestSubmit();
     }
   });
+  const fresh = document.getElementById("assist-new");
+  if (fresh) fresh.onclick = () => clearAssist();
   const log = document.getElementById("assist-log");
   if (log) log.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-assist-retry]")) { retryAssist(); return; }
     const btn = ev.target.closest("[data-assist-insert]");
     if (!btn) return;
     const turn = assistTurns[Number(btn.dataset.assistInsert)];
