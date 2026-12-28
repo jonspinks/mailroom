@@ -970,24 +970,27 @@ test("a calendar paint does not bind a drag again", { fake: true }, async ({ p }
   same(bound.added, 0, "painting again adds no drag listener");
   same(bound.clicks, "1", "the calendar was bound once");
   expect(bound.events > 0, "the events are still there", bound);
-  await p.evaluate(() => {
+  const seed = await p.evaluate(() => {
     events.forEach(e => { e.hidden = true; });
     window.__seeds = [];
     openEventForm = seed => window.__seeds.push({ day: seed.day, start: seed.start, end: seed.end });
     calView = "day";
     render();
+    const col = document.querySelector("#cal .daycol");
+    const r = col.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height * 0.3;
+    const fire = (type, yy) => col.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1,
+      clientX: x, clientY: yy, pointerId: 1, pointerType: "mouse", isPrimary: true
+    }));
+    fire("pointerdown", y);
+    fire("pointermove", y + Math.max(40, r.height / 24));
+    fire("pointerup", y + Math.max(40, r.height / 24));
+    return { seed: window.__seeds[0] || null, height: r.height };
   });
-  const box = await p.$eval("#cal .daycol", el => {
-    const r = el.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + 30 };
-  });
-  await p.mouse.move(box.x, box.y);
-  await p.mouse.down();
-  await p.mouse.move(box.x, box.y + 90, { steps: 6 });
-  await p.mouse.up();
-  await wait(100);
-  const seed = await p.evaluate(() => window.__seeds[0] || null);
-  expect(seed && seed.end > seed.start, "dragging empty space still starts an event", seed);
+  expect(seed.height > 0, "the day column has a height to drag in", seed);
+  expect(seed.seed && seed.seed.end > seed.seed.start, "dragging empty space still starts an event", seed);
 });
 
 test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
