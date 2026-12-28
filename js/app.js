@@ -2175,6 +2175,7 @@ async function applyMailEvent() {
 
 function render() {
   if (settleLeftRead()) return; // it rendered
+  invalidateConversations();
   closeCalendarColour();
   capturePaneCompose();
   if (view === "mail") captureReplyDraft();
@@ -2195,8 +2196,10 @@ function render() {
     delete reading.dataset.paint;
     renderCalendar();
   } else {
-    renderList();
-    renderReading();
+    withListMemo(() => {
+      renderList();
+      renderReading();
+    });
   }
   paintFollowUps();
   paintSearchExtras();
@@ -2505,7 +2508,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.7.0";
+const APP_VERSION = "3.8.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

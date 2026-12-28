@@ -66,6 +66,7 @@ function queuedBox(entry) {
 // A folder or cache load can bring the old state back while a change waits:
 // put the change on again, and mark the rows.
 function applyQueuedActions() {
+  invalidateConversations();
   if (!actionQueue || !actionQueue.length) {
     messages.forEach(m => { if (m.pendingAction) m.pendingAction = false; });
     return;
@@ -301,11 +302,13 @@ function setUnread(targets, unread, announce) {
   const changed = (targets || []).filter(message => !!message.unread !== unread);
   if (!changed.length) return;
   const prior = rememberMessages(changed);
+  invalidateConversations();
   if (!unread && mailFilter === "unread") changed.forEach(message => keptReadIds().add(message.id));
   changed.forEach(message => { message.unread = unread; });
   if (announce) toast(unread ? "Marked as unread" : "Marked as read");
   render();
   pushMailAction(changed, unread ? "unread" : "read", () => {
+    invalidateConversations();
     prior.forEach(item => {
       const msg = messages.find(message => message.id === item.id);
       if (msg) msg.unread = item.unread;

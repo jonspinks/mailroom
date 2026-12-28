@@ -718,6 +718,7 @@ function moveConversation(conv, next, serverKind) {
   const follow = threads.includes(openThread) ? nextAfterThreads(threads) : null;
   const prior = rememberMessages(conv.messages);
   const fromBox = new Map(conv.messages.map(m => [m, messageBox(m)]));
+  invalidateConversations();
   conv.messages.forEach(m => {
     const onServer = serverMessage(m);
     if (m.pendingSend && next !== "outbox") {
@@ -742,6 +743,7 @@ function moveConversation(conv, next, serverKind) {
   const folder = owner && (owner.liveFolders || []).find(item => item.key === next);
   const moving = conv.messages.slice();
   const pending = pushMailAction(conv.messages, kind, () => {
+    invalidateConversations();
     prior.forEach(item => {
       const msg = messages.find(m => m.id === item.id);
       if (!msg) return;
