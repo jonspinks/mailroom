@@ -314,6 +314,20 @@ fn pages(client: &reqwest::blocking::Client, token: &str, first: &str, key: &str
     Ok(out)
 }
 
+/// What the grid asks Google for. The description stays out: it is the
+/// event's letter, and it is read when the event is opened.
+const LIST_FIELDS: &str = "items(id,summary,status,start,end,location,transparency,organizer(displayName,email,self),attendees(email,displayName,responseStatus,self,resource),reminders,hangoutLink,conferenceData(entryPoints),recurringEventId),nextPageToken";
+
+pub fn events_list_url(calendar_id: &str, from: &str, to: &str) -> String {
+    format!(
+        "{CAL}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}&fields={}",
+        seg(calendar_id),
+        seg(from),
+        seg(to),
+        seg(LIST_FIELDS)
+    )
+}
+
 pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCalendar>, Vec<LiveEvent>), String> {
     let (from, to) = (utc(start).ok_or("Choose a date.")?, utc(end).ok_or("Choose a date.")?);
     let token = auth::access_token_for(email)?;
@@ -325,12 +339,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
     let jobs: Vec<(String, i64, String)> = entries
         .iter()
         .map(|(calendar, fallback)| {
-            let url = format!(
-                "{CAL}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}",
-                seg(&calendar.id),
-                seg(&from),
-                seg(&to)
-            );
+            let url = events_list_url(&calendar.id, &from, &to);
             (calendar.id.clone(), *fallback, url)
         })
         .collect();
@@ -342,6 +351,23 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
         events.extend(items.iter().filter_map(|item| event_from(item, id, *fallback)));
     }
     Ok((entries.into_iter().map(|(calendar, _)| calendar).collect(), events))
+}
+
+/// The description, for the editor. The list left it out.
+pub fn read_event_notes(email: &str, event_id: &str) -> Result<String, String> {
+    let (calendar, id) = split_key(event_id)?;
+    let token = auth::access_token_for(email)?;
+    let client = graph::http_client()?;
+    let url = format!("{CAL}/calendars/{}/events/{}?fields=description", seg(&calendar), seg(&id));
+    let value = call(&client, &token, "GET", &url, None).map_err(|failure| match failure.0 {
+        401 | 403 => "Sign in again to see the event.".to_string(),
+        0 => "Could not reach Google.".to_string(),
+        404 => "That event is no longer on the server.".to_string(),
+        status => format!("Google refused the request ({status}). {}", failure.1),
+    })?;
+    let description = value["description"].as_str().unwrap_or("");
+    let notes = if description.contains('<') { graph::html_to_text(description) } else { description.to_string() };
+    Ok(notes.trim().chars().take(4000).collect())
 }
 
 /// Search every calendar of a Google account for events whose text matches,
@@ -1659,6 +1685,9 @@ mod tests {
         let url = search_url("me@x.example", "launch & review", "2025-11-26T00:00:00Z", "2028-11-26T00:00:00Z", graph::search_limit(false)).unwrap();
         assert!(url.contains("/calendars/me%40x.example/events?singleEvents=true&orderBy=startTime&maxResults=25&q=launch%20%26%20review&timeMin=2025-11-26T00%3A00%3A00Z"));
         assert!(search_url("c", " a ", "x", "y", 25).is_err());
+        let list = events_list_url("me@x.example", "2026-10-19T00:00:00Z", "2026-10-26T00:00:00Z");
+        assert!(list.contains("fields="));
+        assert!(!list.contains("description"), "the list does not ask for the letter");
     }
 
     use super::*;

@@ -1056,8 +1056,44 @@ function moveCalendarCursor(days, minutes) {
     calFocus = calView === "month" ? new Date(date.getFullYear(), date.getMonth(), 1) : date;
     render();
     refreshLiveCalendar();
-  } else renderCalendar();
+  } else if (!placeCalendarCursor()) renderCalendar();
   focusCalendarCursor();
+}
+
+// Arrow keys only move the cursor. The grid stays, so the hour lines,
+// events and their listeners are not built again.
+function placeCalendarCursor() {
+  const cal = document.getElementById("cal");
+  if (!cal || !calendarCursor) return false;
+  if (calView === "month") {
+    const days = cal.querySelectorAll(".month-day");
+    if (!days.length) return false;
+    days.forEach(cell => {
+      const here = Number(cell.dataset.day) === calendarCursor.day;
+      cell.classList.toggle("cal-cursor", here);
+      cell.tabIndex = here ? 0 : -1;
+      cell.setAttribute("aria-selected", here ? "true" : "false");
+    });
+    return true;
+  }
+  const cols = cal.querySelectorAll(".daycol");
+  if (!cols.length) return false;
+  const span = 24 * 60;
+  cols.forEach(col => {
+    const old = col.querySelector(".slot-cursor");
+    if (old) old.remove();
+    if (Number(col.dataset.day) !== calendarCursor.day) return;
+    const slot = document.createElement("div");
+    slot.className = "slot-cursor";
+    slot.setAttribute("role", "gridcell");
+    slot.tabIndex = 0;
+    slot.setAttribute("aria-selected", "true");
+    slot.setAttribute("aria-label", formatDayLong(calendarCursor.day) + ", " + fmt(calendarCursor.minute));
+    slot.style.top = (calendarCursor.minute / span) * 100 + "%";
+    slot.style.height = (30 / span) * 100 + "%";
+    col.appendChild(slot);
+  });
+  return true;
 }
 
 function focusCalendarCursor() {
@@ -2010,6 +2046,14 @@ function mergeAttendees(previous, next) {
 async function openEventEditor(id, kind) {
   const ev = findCalendarEvent(id, kind);
   if (!ev || eventBusySaving(ev)) return;
+  // The grid kept the short preview. The editor needs the letter, and a
+  // save sends whatever notes it was given, so load them first.
+  if (ev.live && ev.eventId && accounts[ev.account] && accounts[ev.account].signedIn) {
+    try {
+      const notes = await tauriInvoke("event_notes", { email: accounts[ev.account].email, eventId: ev.eventId });
+      if (typeof notes === "string") ev.notes = notes;
+    } catch (err) {}
+  }
   const options = {};
   // How it repeats is shown in the editor. Whether a save changes this event
   // or the series is asked when you save, not before you have changed anything (#291).
