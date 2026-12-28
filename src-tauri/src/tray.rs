@@ -56,17 +56,17 @@ impl ksni::Tray for MailTray {
     }
 
     /// A left click opens Mailroom.
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         show_main(&self.app);
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
         vec![
-            StandardItem { label: "Open Mailroom".into(), activate: Box::new(|t: &mut Self| show_main(&t.app)), ..Default::default() }.into(),
+            StandardItem { label: "Open Mailroom".into(), activate: Box::new(|t: &mut Self, _token: Option<String>| show_main(&t.app)), ..Default::default() }.into(),
             StandardItem {
                 label: "Check for new mail".into(),
-                activate: Box::new(|t: &mut Self| {
+                activate: Box::new(|t: &mut Self, _token: Option<String>| {
                     if let Some(window) = t.app.get_webview_window("main") {
                         let _ = window.eval("window.checkMailNow && window.checkMailNow();");
                     }
@@ -75,7 +75,7 @@ impl ksni::Tray for MailTray {
             }
             .into(),
             ksni::MenuItem::Separator,
-            StandardItem { label: "Quit Mailroom".into(), activate: Box::new(|t: &mut Self| t.app.exit(0)), ..Default::default() }.into(),
+            StandardItem { label: "Quit Mailroom".into(), activate: Box::new(|t: &mut Self, _token: Option<String>| t.app.exit(0)), ..Default::default() }.into(),
         ]
     }
 }
