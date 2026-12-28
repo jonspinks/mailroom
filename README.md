@@ -98,6 +98,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.6.** A message is found by its id. Opening, flagging and replying no longer walk the whole list to find it.
 
+**New in 3.10.7.** A calendar paint no longer binds a click on every event. The calendar listens once.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
