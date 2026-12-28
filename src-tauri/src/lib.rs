@@ -706,7 +706,6 @@ async fn sync_inbox(email: Option<String>, since: Option<String>) -> Result<Inbo
             graph::fetch_mailbox(requested.trim(), since.trim())?
         };
         let email = reported_email(&email, &requested, &signed_in_emails());
-        store::replace_inbox(&messages)?;
         if let Some(inbox) = folders.iter().find(|folder| folder.key == "inbox") {
             let inbox_id = inbox.id.clone();
             for key in cache_keys(&email, requested.trim()) {
@@ -2975,18 +2974,15 @@ async fn saved_inbox(email: Option<String>) -> Result<InboxResult, String> {
                 more: page.more,
             });
         }
-        let mut messages = store::load_inbox()?;
-        omit_message_bodies(&mut messages);
-        let more = newest_page(&mut messages);
         Ok(InboxResult {
             name: status.name,
             email: status.email,
-            messages,
+            messages: Vec::new(),
             folders: Vec::new(),
             from_cache: true,
             removed: Vec::new(),
             merged: false,
-            more,
+            more: false,
         })
     })
     .await

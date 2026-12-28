@@ -85,6 +85,9 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     add_body_text(conn)?;
     repair_latin1_bodies(conn)?;
     forget_plain_stand_ins(conn)?;
+    // The old inbox table is no longer written. Empty it once. The table
+    // stays, so an older Mailroom can still open this file (#302).
+    drop_old_messages(conn)?;
     // Newest-page reads are email + folder + received. The list asks for that
     // slice on every open, so keep it an index seek as the mailbox grows.
     conn.execute_batch(
@@ -431,6 +434,45 @@ fn forget_plain_stand_ins(conn: &Connection) -> Result<(), String> {
     tx.commit().map_err(|err| err.to_string())
 }
 
+/// The old `messages` table was a second copy of the inbox. Nothing reads it.
+/// Empty it once (user_version 3).
+fn drop_old_messages(conn: &Connection) -> Result<(), String> {
+    let done: i64 = conn.query_row("pragma user_version", [], |row| row.get(0)).map_err(|err| err.to_string())?;
+    if done >= 3 {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|err| err.to_string())?;
+    let done: i64 = tx.query_row("pragma user_version", [], |row| row.get(0)).map_err(|err| err.to_string())?;
+    if done >= 3 {
+        return Ok(());
+    }
+    tx.execute("delete from messages", []).map_err(|err| err.to_string())?;
+    tx.execute_batch("pragma user_version = 3").map_err(|err| err.to_string())?;
+    tx.commit().map_err(|err| err.to_string())
+}
+
+fn cache_file_unreadable(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("database disk image is malformed") || lower.contains("file is not a database") || lower.contains("not a database")
+}
+
+/// A cache that will not open is set aside and a fresh one is started. The
+/// mail comes back from the server. The raw SQLite text is logged, not shown.
+fn park_bad_cache(path: &std::path::Path, raw: &str) {
+    crate::google::log(&format!("mail cache: {raw}"));
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("mail.db");
+    let dest = path.with_file_name(format!("{name}.bad-{stamp}"));
+    let _ = std::fs::rename(path, &dest);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let side = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+        if side.exists() {
+            let _ = std::fs::rename(&side, std::path::PathBuf::from(format!("{}{suffix}", dest.display())));
+        }
+    }
+}
+
 fn add_people(conn: &Connection, table: &str) -> Result<(), String> {
     for name in ["to_json", "cc_json", "bcc_json"] {
         let count: i64 = conn
@@ -675,6 +717,17 @@ fn store_at(path: std::path::PathBuf) -> Result<&'static Store, String> {
 }
 
 fn open_store(path: &std::path::Path) -> Result<Store, String> {
+    match open_store_once(path) {
+        Ok(store) => Ok(store),
+        Err(err) if cache_file_unreadable(&err) => {
+            park_bad_cache(path, &err);
+            open_store_once(path)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn open_store_once(path: &std::path::Path) -> Result<Store, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     }
@@ -801,22 +854,6 @@ fn keep_private(db: &std::path::Path) {
     }
 }
 
-pub fn replace_inbox(items: &[LiveMessage]) -> Result<(), String> {
-    let mut conn = writing()?;
-    let tx = conn.transaction().map_err(|err| err.to_string())?;
-    tx.execute("delete from messages", []).map_err(|err| err.to_string())?;
-    for item in items {
-        insert_legacy(&tx, item)?;
-    }
-    tx.commit().map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-pub fn load_inbox() -> Result<Vec<LiveMessage>, String> {
-    let conn = reading()?;
-    load_legacy(&conn)
-}
-
 pub fn replace_folders(email: &str, folders: &[LiveFolder]) -> Result<(), String> {
     let mut conn = writing()?;
     replace_folders_on(&mut conn, email, folders)
@@ -838,8 +875,6 @@ fn record_mail_action_on(conn: &mut Connection, email: &str, kind: &str, ids: &[
         match kind {
             "read" | "unread" => {
                 let unread: i64 = if kind == "unread" { 1 } else { 0 };
-                tx.execute("update messages set unread = ?1 where id = ?2", params![unread, id])
-                    .map_err(|err| err.to_string())?;
                 tx.execute(
                     "update folder_messages set unread = ?1 where email = ?2 and id = ?3",
                     params![unread, email, id],
@@ -848,8 +883,6 @@ fn record_mail_action_on(conn: &mut Connection, email: &str, kind: &str, ids: &[
             }
             "flag" | "unflag" => {
                 let flagged: i64 = if kind == "flag" { 1 } else { 0 };
-                tx.execute("update messages set flagged = ?1 where id = ?2", params![flagged, id])
-                    .map_err(|err| err.to_string())?;
                 tx.execute(
                     "update folder_messages set flagged = ?1 where email = ?2 and id = ?3",
                     params![flagged, email, id],
@@ -879,9 +912,6 @@ fn record_mail_action_on(conn: &mut Connection, email: &str, kind: &str, ids: &[
                     tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
                         .map_err(|err| err.to_string())?;
                     drop_body(&tx, email, id)?;
-                }
-                if kind != "inbox" {
-                    tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
                 }
             }
             _ => return Err("That mail action is not available.".into()),
@@ -926,7 +956,6 @@ fn forget_messages_on(conn: &mut Connection, email: &str, ids: &[String]) -> Res
         tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
             .map_err(|err| err.to_string())?;
         drop_body(&tx, email, id)?;
-        tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())?;
     Ok(folders)
@@ -934,10 +963,8 @@ fn forget_messages_on(conn: &mut Connection, email: &str, ids: &[String]) -> Res
 
 /// Everything cached for one account, for when it signs out. Nothing called
 /// this before 2026-11, so a signed-out account's mail stayed in the file.
-/// The old single-inbox table has no account column, so it loses the rows
-/// this account also holds. The search index follows through its triggers.
-/// The file does not shrink (see add_search_index on VACUUM); the freed
-/// pages are used again.
+/// The search index follows through its triggers. The file does not shrink
+/// (see add_search_index on VACUUM); the freed pages are used again.
 pub fn forget_account(email: &str) -> Result<(), String> {
     let email = email.trim().to_lowercase();
     if email.is_empty() {
@@ -949,8 +976,6 @@ pub fn forget_account(email: &str) -> Result<(), String> {
 
 fn forget_account_on(conn: &mut Connection, email: &str) -> Result<(), String> {
     let tx = conn.transaction().map_err(|err| err.to_string())?;
-    tx.execute("delete from messages where id in (select id from folder_messages where email = ?1)", [email])
-        .map_err(|err| err.to_string())?;
     for table in ["folder_messages", "folders", "folder_delta", "message_bodies"] {
         tx.execute(&format!("delete from {table} where email = ?1"), [email]).map_err(|err| err.to_string())?;
     }
@@ -966,14 +991,9 @@ pub fn record_move(email: &str, folder_id: &str, ids: &[String]) -> Result<(), S
 
 fn record_move_on(conn: &mut Connection, email: &str, folder_id: &str, ids: &[String]) -> Result<(), String> {
     let tx = conn.transaction().map_err(|err| err.to_string())?;
-    let (known, key): (bool, String) = tx
-        .query_row(
-            "select box_key from folders where email = ?1 and id = ?2",
-            params![email, folder_id],
-            |row| row.get::<_, String>(0),
-        )
-        .map(|key| (true, key))
-        .unwrap_or((false, String::new()));
+    let known = tx
+        .query_row("select 1 from folders where email = ?1 and id = ?2", params![email, folder_id], |_| Ok(()))
+        .is_ok();
     for id in ids {
         if known {
             tx.execute(
@@ -985,9 +1005,6 @@ fn record_move_on(conn: &mut Connection, email: &str, folder_id: &str, ids: &[St
             tx.execute("delete from folder_messages where email = ?1 and id = ?2", params![email, id])
                 .map_err(|err| err.to_string())?;
             drop_body(&tx, email, id)?;
-        }
-        if key != "inbox" {
-            tx.execute("delete from messages where id = ?1", [id]).map_err(|err| err.to_string())?;
         }
     }
     tx.commit().map_err(|err| err.to_string())?;
@@ -1038,10 +1055,6 @@ fn rename_moved_on(conn: &mut Connection, email: &str, moved: &[crate::graph::Mo
             params![pair.to, email, pair.from],
         )
         .map_err(|err| err.to_string())?;
-        tx.execute("delete from messages where id = ?1", params![pair.to])
-            .map_err(|err| err.to_string())?;
-        tx.execute("update messages set id = ?1 where id = ?2", params![pair.to, pair.from])
-            .map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())?;
     Ok(())
@@ -1515,8 +1528,6 @@ fn load_mailbox_view(
     };
     let messages = if let Some(inbox) = folders.iter().find(|folder| folder.key == "inbox") {
         load_folder_messages(conn, email, &inbox.id, include_body)?
-    } else if include_body {
-        load_legacy(conn)?
     } else {
         Vec::new()
     };
@@ -1636,13 +1647,8 @@ fn apply_delta_on(
         }
         // Only from this folder: a Gmail message that left this label for
         // the Inbox must keep its Inbox row.
-        let gone = tx
-            .execute("delete from folder_messages where email = ?1 and id = ?2 and folder_id = ?3", params![email, id, folder_id])
+        tx.execute("delete from folder_messages where email = ?1 and id = ?2 and folder_id = ?3", params![email, id, folder_id])
             .map_err(|err| err.to_string())?;
-        if gone > 0 {
-            tx.execute("delete from messages where id = ?1", [id])
-                .map_err(|err| err.to_string())?;
-        }
     }
     for item in changed {
         upsert_message_tx(&tx, &email, folder_id, item)?;
@@ -1989,6 +1995,7 @@ fn load_folder_messages(
     Ok(items)
 }
 
+#[cfg(test)]
 fn load_legacy(conn: &Connection) -> Result<Vec<LiveMessage>, String> {
     let mut stmt = conn
         .prepare("select id, thread, subject, from_name, from_email, received, preview, body_html, unread, flagged, attached, files, to_json, cc_json, bcc_json, cats, extra from messages")
@@ -2051,7 +2058,6 @@ pub fn set_categories(email: &str, ids: &[String], cats: &[String]) -> Result<()
     for id in ids {
         tx.execute("update folder_messages set cats = ?1 where email = ?2 and id = ?3", params![text, email, id])
             .map_err(|err| err.to_string())?;
-        tx.execute("update messages set cats = ?1 where id = ?2", params![text, id]).map_err(|err| err.to_string())?;
     }
     tx.commit().map_err(|err| err.to_string())?;
     Ok(())
@@ -2090,41 +2096,8 @@ fn save_message_files_on(conn: &mut Connection, email: &str, message_id: &str, f
     let text = files_text(files);
     let attached: i64 = if files.is_empty() { 0 } else { 1 };
     conn.execute(
-        "update messages set files = ?1, attached = case when ?2 = 1 then 1 else attached end where id = ?3",
-        params![text, attached, message_id],
-    )
-    .map_err(|err| err.to_string())?;
-    conn.execute(
         "update folder_messages set files = ?1, attached = case when ?2 = 1 then 1 else attached end where email = ?3 and id = ?4",
         params![text, attached, email, message_id],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn insert_legacy(tx: &rusqlite::Transaction, item: &LiveMessage) -> Result<(), String> {
-    tx.execute(
-        "insert into messages (id, thread, subject, from_name, from_email, received, preview, body_html, unread, flagged, attached, files, to_json, cc_json, bcc_json, cats, extra)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-        params![
-            item.id,
-            item.thread,
-            item.subject,
-            item.from_name,
-            item.from_email,
-            item.received,
-            item.preview,
-            item.body_html,
-            item.unread as i64,
-            item.flagged as i64,
-            item.has_attachments as i64,
-            files_text(&item.files),
-            people_text(&item.to),
-            people_text(&item.cc),
-            people_text(&item.bcc),
-            cats_text(&item.categories),
-            extra_text(item)
-        ],
     )
     .map_err(|err| err.to_string())?;
     Ok(())
@@ -2699,12 +2672,6 @@ mod tests {
         )
         .unwrap();
         replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[message("keep")]).unwrap();
-        conn.execute(
-            "insert into messages (id, thread, subject, from_name, from_email, received, preview, body_html, unread, flagged)
-             values ('keep', 'keep', 'Subject', 'Ada', 'ada@example.com', '', '', '<p>Hi</p>', 1, 0)",
-            [],
-        )
-        .unwrap();
 
         record_mail_action_on(&mut conn, "jon@example.com", "read", &["keep".into()]).unwrap();
         let (_, read) = load_mailbox_on(&conn, "jon@example.com").unwrap().unwrap();
@@ -2721,10 +2688,6 @@ mod tests {
             .query_row("select folder_id from folder_messages where id = 'keep'", [], |row| row.get(0))
             .unwrap();
         assert_eq!(folder_id, "ar");
-        let legacy: i64 = conn
-            .query_row("select count(*) from messages where id = 'keep'", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(legacy, 0);
 
         record_mail_action_on(&mut conn, "jon@example.com", "trash", &["keep".into()]).unwrap();
         let trashed: String = conn
@@ -3554,7 +3517,7 @@ mod tests {
         replace_folders_on(&mut conn, "ada@example.com", &[folder("in", "root", "inbox")]).unwrap();
         let mut hers = message("hers");
         hers.body_html = "<p>Her etransfer</p>".into();
-        replace_folder_messages_on(&mut conn, "ada@example.com", "in", &[hers.clone()]).unwrap();
+        replace_folder_messages_on(&mut conn, "ada@example.com", "in", &[hers]).unwrap();
         for email in ["jon@example.com", "ada@example.com"] {
             conn.execute(
                 "insert into folder_delta (email, folder_id, delta_link) values (?1, 'in', 'link')",
@@ -3562,12 +3525,6 @@ mod tests {
             )
             .unwrap();
         }
-        let tx = conn.transaction().unwrap();
-        let mut bill = message("bill");
-        bill.subject = "Kiln INVOICE".into();
-        insert_legacy(&tx, &bill).unwrap();
-        insert_legacy(&tx, &hers).unwrap();
-        tx.commit().unwrap();
         caught_up(&mut conn);
 
         forget_account_on(&mut conn, "jon@example.com").unwrap();
@@ -3576,10 +3533,59 @@ mod tests {
             assert_eq!(count(&format!("select count(*) from {table} where email = 'jon@example.com'")), 0, "{table}");
             assert_eq!(count(&format!("select count(*) from {table} where email = 'ada@example.com'")), 1, "{table}");
         }
-        assert_eq!(load_legacy(&conn).unwrap().into_iter().map(|item| item.id).collect::<Vec<_>>(), vec!["hers"]);
         caught_up(&mut conn);
         assert_eq!((waiting(&conn), named(&conn, "\"etr\"")), (0, 1));
         assert_eq!(search_ids(&conn, &["etransfer"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_old_messages_table_is_emptied_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        conn.execute_batch("pragma user_version = 2").unwrap();
+        conn.execute(
+            "insert into messages (id, thread, subject, from_name, from_email, received, preview, body_html, unread)
+             values ('old', 'old', 'Old', 'Ada', 'ada@example.com', '', '', '<p>Hi</p>', 0)",
+            [],
+        )
+        .unwrap();
+        ensure_schema(&conn).unwrap();
+        let left: i64 = conn.query_row("select count(*) from messages", [], |row| row.get(0)).unwrap();
+        let version: i64 = conn.query_row("pragma user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!((left, version), (0, 3));
+        conn.execute(
+            "insert into messages (id, thread, subject, from_name, from_email, received, preview, body_html, unread)
+             values ('later', 'later', 'Later', 'Ada', 'ada@example.com', '', '', '<p></p>', 0)",
+            [],
+        )
+        .unwrap();
+        ensure_schema(&conn).unwrap();
+        let kept: i64 = conn.query_row("select count(*) from messages where id = 'later'", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 1, "a later open does not wipe the table again");
+    }
+
+    #[test]
+    fn a_cache_that_will_not_open_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("mailroom-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mail.db");
+        std::fs::write(&path, b"this is not a database").unwrap();
+        let store = open_store(&path).unwrap();
+        {
+            let conn = hold(&store.writer);
+            let n: i64 = conn.query_row("select count(*) from folders", [], |row| row.get(0)).unwrap();
+            assert_eq!(n, 0);
+        }
+        drop(store);
+        let parked: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".bad-"))
+            .collect();
+        assert_eq!(parked.len(), 1, "{parked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

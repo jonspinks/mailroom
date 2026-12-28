@@ -66,6 +66,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.3.** A popped-out message, a compose window and the assistant cannot sign out or install an update. Only the main window can.
 
+**New in 3.4.** A saved mailbox that will not open is set aside, and Mailroom fills a fresh one from the server. The old second copy of the inbox is no longer written.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

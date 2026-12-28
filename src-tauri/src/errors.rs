@@ -7,11 +7,30 @@
 //! its raw JSON). The service's own error code and request id go to
 //! ~/.local/state/mailroom/mailroom.log instead, without any message text.
 
-/// The page's sentence for `raw`, or `raw` itself when it isn't a refusal.
+/// The page's sentence for `raw`, or `raw` itself when it isn't a refusal
+/// or a broken mail cache.
 pub fn friendly(raw: &str) -> String {
-    let Some(refusal) = Refusal::parse(raw) else { return raw.to_string() };
-    log(&refusal);
-    refusal.sentence()
+    if let Some(refusal) = Refusal::parse(raw) {
+        log(&refusal);
+        return refusal.sentence();
+    }
+    if let Some(sentence) = cache_sentence(raw) {
+        crate::google::log(&format!("mail cache: {raw}"));
+        return sentence;
+    }
+    raw.to_string()
+}
+
+/// A SQLite failure from the mail cache, as one sentence. The raw text is logged.
+fn cache_sentence(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("database disk image is malformed") || lower.contains("file is not a database") || lower.contains("not a database") {
+        return Some("The saved mail could not be read, so Mailroom will fill it in again from the server.".into());
+    }
+    if lower.contains("unable to open database") || lower.contains("disk i/o error") || lower.contains("database or disk is full") {
+        return Some("The saved mail could not be opened. Quit Mailroom and open it again.".into());
+    }
+    None
 }
 
 struct Refusal {
@@ -111,6 +130,19 @@ mod tests {
 
     fn sentence(raw: &str) -> String {
         Refusal::parse(raw).map(|r| r.sentence()).unwrap_or_else(|| raw.to_string())
+    }
+
+    #[test]
+    fn a_broken_cache_is_one_sentence() {
+        assert_eq!(
+            friendly("database disk image is malformed"),
+            "The saved mail could not be read, so Mailroom will fill it in again from the server."
+        );
+        assert_eq!(
+            friendly("unable to open database file"),
+            "The saved mail could not be opened. Quit Mailroom and open it again."
+        );
+        assert_eq!(friendly("Choose a sync window."), "Choose a sync window.");
     }
 
     #[test]
