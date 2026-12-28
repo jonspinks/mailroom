@@ -4581,7 +4581,7 @@ test("the message window shows just that message, polls nothing, and answers in 
     reading: Math.round(document.querySelector("#reading").getBoundingClientRect().width) === innerWidth
   }));
   same(shown, { list: "none", folders: "none", top: "none", reading: true }, "only the reading pane, the window's width");
-  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only actions that leave the mailbox alone");
+  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "copy-markdown", "print"], "only actions that leave the mailbox alone");
   same(await p.evaluate(async () => await storeRead("read-pop")), "", "the hand-off is not left in storage");
   await wait(1500);
   for (const cmd of ["sync_inbox", "saved_inbox", "backfill_mail", "sync_folder", "sync_calendar", "check_update", "take_launch_request", "report_unread", "apply_mail"]) {
@@ -6905,7 +6905,7 @@ test("a saved message (.eml) opens in a message window, with its files from the 
   await p.goto(p.url().split(/[?#]/)[0] + "?" + popped[0].query, { waitUntil: "load" }); await wait(1600);
   expect(await p.$eval("#reading", e => e.textContent.includes("Saved body text") && e.textContent.includes("Ada Stone")), "the message shows");
   same(await p.evaluate(() => window.__pwned || 0), 0, "its body is cleaned like any other");
-  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only Reply, Forward, files and Print");
+  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "copy-markdown", "print"], "only Reply, Forward, files, Copy as Markdown and Print");
   for (const cmd of ["open_message", "apply_mail", "sender_verified", "inline_images", "cached_body"]) {
     same((await calls(cmd)).length, 0, "nothing asks a server about it: " + cmd);
   }
