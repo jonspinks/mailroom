@@ -100,6 +100,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.7.** A calendar paint no longer binds a click on every event. The calendar listens once.
 
+**New in 3.10.8.** A list paint no longer binds a click on every row. The list listens once.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
