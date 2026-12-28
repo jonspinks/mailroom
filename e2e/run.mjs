@@ -951,6 +951,48 @@ test("a calendar paint does not bind the events again", { fake: true }, async ({
   expect(open, "clicking an event still opens it");
 });
 
+test("a calendar paint does not bind a drag again", { fake: true }, async ({ p }) => {
+  const bound = await p.evaluate(() => {
+    view = "calendar";
+    calView = "week";
+    render();
+    const cal = document.getElementById("cal");
+    let added = 0;
+    const orig = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type) {
+      if (type === "pointerdown") added += 1;
+      return orig.apply(this, arguments);
+    };
+    render();
+    EventTarget.prototype.addEventListener = orig;
+    return { added, clicks: cal.dataset.clicks, events: cal.querySelectorAll("[data-event]").length };
+  });
+  same(bound.added, 0, "painting again adds no drag listener");
+  same(bound.clicks, "1", "the calendar was bound once");
+  expect(bound.events > 0, "the events are still there", bound);
+  const seed = await p.evaluate(() => {
+    events.forEach(e => { e.hidden = true; });
+    window.__seeds = [];
+    openEventForm = seed => window.__seeds.push({ day: seed.day, start: seed.start, end: seed.end });
+    calView = "day";
+    render();
+    const col = document.querySelector("#cal .daycol");
+    const r = col.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height * 0.3;
+    const fire = (type, yy) => col.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1,
+      clientX: x, clientY: yy, pointerId: 1, pointerType: "mouse", isPrimary: true
+    }));
+    fire("pointerdown", y);
+    fire("pointermove", y + Math.max(40, r.height / 24));
+    fire("pointerup", y + Math.max(40, r.height / 24));
+    return { seed: window.__seeds[0] || null, height: r.height };
+  });
+  expect(seed.height > 0, "the day column has a height to drag in", seed);
+  expect(seed.seed && seed.seed.end > seed.seed.start, "dragging empty space still starts an event", seed);
+});
+
 test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
   await p.evaluate(() => {
     calendarCursor = null; calFocus = new Date(2026, 9, 1); setView("calendar"); calView = "month"; render();

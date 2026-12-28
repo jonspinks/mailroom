@@ -504,139 +504,150 @@ function followDrag(el, onFinish) {
   return () => finish(false);
 }
 
-function bindCalendarDrag(root) {
-  // Drag on empty space to create.
-  root.querySelectorAll('.daycol[data-slot="time"]').forEach(col => {
-    col.addEventListener("pointerdown", (down) => {
-      if (down.button !== 0 || down.target.closest("[data-event]")) return;
-      const from = minuteAt(col, down.clientY);
-      let to = from, moved = false;
-      const move = (ev) => {
-        if (!moved && Math.abs(ev.clientY - down.clientY) < 6) return;
-        moved = calDragged = true;
-        document.body.classList.add("is-cal-drag");
-        to = minuteAt(col, ev.clientY);
-        const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
-        paintGhost(col, a, b, "", "New event");
-      };
-      const up = followDrag(col, (dropped) => {
-        col.removeEventListener("pointermove", move);
-        col.removeEventListener("pointerup", up);
-        if (!moved) return;
-        const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
-        endDrag();
-        if (dropped) return;
-        openEventForm({ day: Number(col.dataset.day), start: a, end: Math.min(b, 24 * 60) });
-      });
-      col.setPointerCapture(down.pointerId);
-      col.addEventListener("pointermove", move);
-      col.addEventListener("pointerup", up);
-    });
+function dragNewEvent(col, down) {
+  const from = minuteAt(col, down.clientY);
+  let to = from, moved = false;
+  const move = (ev) => {
+    if (!moved && Math.abs(ev.clientY - down.clientY) < 6) return;
+    moved = calDragged = true;
+    document.body.classList.add("is-cal-drag");
+    to = minuteAt(col, ev.clientY);
+    const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
+    paintGhost(col, a, b, "", "New event");
+  };
+  const up = followDrag(col, (dropped) => {
+    col.removeEventListener("pointermove", move);
+    col.removeEventListener("pointerup", up);
+    if (!moved) return;
+    const [a, b] = to >= from ? [from, Math.max(to, from + SNAP)] : [to, from];
+    endDrag();
+    if (dropped) return;
+    openEventForm({ day: Number(col.dataset.day), start: a, end: Math.min(b, 24 * 60) });
   });
-  // Drag an event to move it; drag its bottom edge to change its length.
-  root.querySelectorAll('.event[data-event][data-kind="timed"]').forEach(btn => {
-    btn.addEventListener("pointerdown", (down) => {
-      if (down.button !== 0 || down.target.closest("a, [data-join]")) return;
-      const ev = findCalendarEvent(btn.dataset.event, "timed");
-      if (!ev) return;
-      // A read-only event can't move. Mark the drag, so the click that ends
-      // it on empty space doesn't start a new event either.
-      if (calendarReadOnly(ev.calendar)) {
-        let dragged = false;
-        const move = (pm) => {
-          if (Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
-          dragged = calDragged = true;
-        };
-        const up = followDrag(btn, (dropped) => {
-          btn.removeEventListener("pointermove", move);
-          btn.removeEventListener("pointerup", up);
-          if (!dragged) return;
-          endDrag();
-          if (!dropped) toast("This calendar is read-only.");
-        });
-        btn.setPointerCapture(down.pointerId);
-        btn.addEventListener("pointermove", move);
-        btn.addEventListener("pointerup", up);
-        return;
-      }
-      const resizing = !!down.target.closest("[data-resize]");
-      const col = btn.closest(".daycol");
-      const grab = minuteAt(col, down.clientY) - ev.start;
-      const length = ev.end - ev.start;
-      let target = null, moved = false;
-      const move = (pm) => {
-        if (!moved && Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
-        moved = calDragged = true;
-        document.body.classList.add("is-cal-drag");
-        btn.classList.add("dragging");
-        if (resizing) {
-          const end = Math.max(ev.start + SNAP, minuteAt(col, pm.clientY));
-          target = { day: ev.day, start: ev.start, end: Math.min(end, 24 * 60) };
-          paintGhost(col, target.start, target.end, eventFace(ev), ev.title);
-          return;
-        }
-        const over = columnAt(pm.clientX, pm.clientY) || col;
-        let start = minuteAt(over, pm.clientY) - grab;
-        start = Math.max(0, Math.min(24 * 60 - length, Math.round(start / SNAP) * SNAP));
-        target = { day: Number(over.dataset.day), start, end: start + length };
-        paintGhost(over, target.start, target.end, eventFace(ev), ev.title);
-      };
-      const up = followDrag(btn, (dropped) => {
-        btn.removeEventListener("pointermove", move);
-        btn.removeEventListener("pointerup", up);
-        btn.classList.remove("dragging");
-        if (!moved) return;
-        endDrag();
-        if (dropped) return;
-        if (target && (target.day !== ev.day || target.start !== ev.start || target.end !== ev.end)) moveCalendarEvent(ev, target);
-      });
-      btn.setPointerCapture(down.pointerId);
-      btn.addEventListener("pointermove", move);
-      btn.addEventListener("pointerup", up);
+  try { col.setPointerCapture(down.pointerId); } catch (e) {}
+  col.addEventListener("pointermove", move);
+  col.addEventListener("pointerup", up);
+}
+
+function dragTimedEvent(btn, down) {
+  const ev = findCalendarEvent(btn.dataset.event, "timed");
+  if (!ev) return;
+  // A read-only event can't move. Mark the drag, so the click that ends
+  // it on empty space doesn't start a new event either.
+  if (calendarReadOnly(ev.calendar)) {
+    let dragged = false;
+    const move = (pm) => {
+      if (Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
+      dragged = calDragged = true;
+    };
+    const up = followDrag(btn, (dropped) => {
+      btn.removeEventListener("pointermove", move);
+      btn.removeEventListener("pointerup", up);
+      if (!dragged) return;
+      endDrag();
+      if (!dropped) toast("This calendar is read-only.");
     });
+    try { btn.setPointerCapture(down.pointerId); } catch (e) {}
+    btn.addEventListener("pointermove", move);
+    btn.addEventListener("pointerup", up);
+    return;
+  }
+  const resizing = !!down.target.closest("[data-resize]");
+  const col = btn.closest(".daycol");
+  const grab = minuteAt(col, down.clientY) - ev.start;
+  const length = ev.end - ev.start;
+  let target = null, moved = false;
+  const move = (pm) => {
+    if (!moved && Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
+    moved = calDragged = true;
+    document.body.classList.add("is-cal-drag");
+    btn.classList.add("dragging");
+    if (resizing) {
+      const end = Math.max(ev.start + SNAP, minuteAt(col, pm.clientY));
+      target = { day: ev.day, start: ev.start, end: Math.min(end, 24 * 60) };
+      paintGhost(col, target.start, target.end, eventFace(ev), ev.title);
+      return;
+    }
+    const over = columnAt(pm.clientX, pm.clientY) || col;
+    let start = minuteAt(over, pm.clientY) - grab;
+    start = Math.max(0, Math.min(24 * 60 - length, Math.round(start / SNAP) * SNAP));
+    target = { day: Number(over.dataset.day), start, end: start + length };
+    paintGhost(over, target.start, target.end, eventFace(ev), ev.title);
+  };
+  const up = followDrag(btn, (dropped) => {
+    btn.removeEventListener("pointermove", move);
+    btn.removeEventListener("pointerup", up);
+    btn.classList.remove("dragging");
+    if (!moved) return;
+    endDrag();
+    if (dropped) return;
+    if (target && (target.day !== ev.day || target.start !== ev.start || target.end !== ev.end)) moveCalendarEvent(ev, target);
   });
-  // Drag a chip to another day (#101): all-day events in the week views'
-  // all-day row, and any event in Month. The time of day stays.
-  root.querySelectorAll(".chip[data-event]").forEach(chip => {
-    chip.addEventListener("pointerdown", (down) => {
-      if (down.button !== 0) return;
-      const kind = chip.dataset.kind === "all" ? "all" : "timed";
-      const ev = findCalendarEvent(chip.dataset.event, kind);
-      if (!ev) return;
-      const home = chip.closest("[data-day]");
-      let over = null, moved = false;
-      const mark = cell => {
-        root.querySelectorAll(".drop-target").forEach(el => { if (el !== cell) el.classList.remove("drop-target"); });
-        if (cell) cell.classList.add("drop-target");
-      };
-      const move = (pm) => {
-        if (!moved && Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
-        moved = calDragged = true;
-        document.body.classList.add("is-cal-drag");
-        chip.classList.add("dragging");
-        const el = document.elementFromPoint(pm.clientX, pm.clientY);
-        const cell = el && el.closest ? el.closest(".allday-cell[data-day], .month-day[data-day]") : null;
-        over = cell && root.contains(cell) ? cell : null;
-        mark(over);
-      };
-      const up = followDrag(chip, (dropped) => {
-        chip.removeEventListener("pointermove", move);
-        chip.removeEventListener("pointerup", up);
-        chip.classList.remove("dragging");
-        mark(null);
-        if (!moved) return;
-        endDrag();
-        if (dropped || !over || !home) return;
-        const days = Number(over.dataset.day) - Number(home.dataset.day);
-        if (!days) return;
-        if (calendarReadOnly(ev.calendar)) return toast("This calendar is read-only.");
-        shiftCalendarEvent(ev, kind, days, 0);
-      });
-      chip.setPointerCapture(down.pointerId);
-      chip.addEventListener("pointermove", move);
-      chip.addEventListener("pointerup", up);
-    });
+  try { btn.setPointerCapture(down.pointerId); } catch (e) {}
+  btn.addEventListener("pointermove", move);
+  btn.addEventListener("pointerup", up);
+}
+
+function dragChip(chip, down) {
+  const root = chip.closest("#cal");
+  const kind = chip.dataset.kind === "all" ? "all" : "timed";
+  const ev = findCalendarEvent(chip.dataset.event, kind);
+  if (!ev) return;
+  const home = chip.closest("[data-day]");
+  let over = null, moved = false;
+  const mark = cell => {
+    root.querySelectorAll(".drop-target").forEach(el => { if (el !== cell) el.classList.remove("drop-target"); });
+    if (cell) cell.classList.add("drop-target");
+  };
+  const move = (pm) => {
+    if (!moved && Math.abs(pm.clientY - down.clientY) < 6 && Math.abs(pm.clientX - down.clientX) < 6) return;
+    moved = calDragged = true;
+    document.body.classList.add("is-cal-drag");
+    chip.classList.add("dragging");
+    const el = document.elementFromPoint(pm.clientX, pm.clientY);
+    const cell = el && el.closest ? el.closest(".allday-cell[data-day], .month-day[data-day]") : null;
+    over = cell && root.contains(cell) ? cell : null;
+    mark(over);
+  };
+  const up = followDrag(chip, (dropped) => {
+    chip.removeEventListener("pointermove", move);
+    chip.removeEventListener("pointerup", up);
+    chip.classList.remove("dragging");
+    mark(null);
+    if (!moved) return;
+    endDrag();
+    if (dropped || !over || !home) return;
+    const days = Number(over.dataset.day) - Number(home.dataset.day);
+    if (!days) return;
+    if (calendarReadOnly(ev.calendar)) return toast("This calendar is read-only.");
+    shiftCalendarEvent(ev, kind, days, 0);
   });
+  try { chip.setPointerCapture(down.pointerId); } catch (e) {}
+  chip.addEventListener("pointermove", move);
+  chip.addEventListener("pointerup", up);
+}
+
+// A drag listens on the calendar once. A paint replaces the events and
+// does not bind them again (#299).
+function onCalendarPointerDown(down) {
+  if (down.button !== 0) return;
+  const root = down.currentTarget;
+  const hit = down.target;
+  if (!hit || !hit.closest) return;
+  const chip = hit.closest(".chip[data-event]");
+  if (chip && root.contains(chip)) {
+    dragChip(chip, down);
+    return;
+  }
+  const btn = hit.closest('.event[data-event][data-kind="timed"]');
+  if (btn && root.contains(btn)) {
+    if (hit.closest("a, [data-join]")) return;
+    dragTimedEvent(btn, down);
+    return;
+  }
+  const col = hit.closest('.daycol[data-slot="time"]');
+  if (!col || !root.contains(col) || hit.closest("[data-event]")) return;
+  dragNewEvent(col, down);
 }
 
 // A drag from the week grid: a new time for a timed event, or a new end.
@@ -970,7 +981,6 @@ async function pasteCalendarEvent(withPeople) {
 
 function bindCalendarClicks(root) {
   bindNoteLinks(root);
-  bindCalendarDrag(root);
 }
 
 // Clicks, keys and menus sit on the calendar once. A paint replaces the
@@ -1053,6 +1063,7 @@ function bindCalendarGrid() {
   cal.addEventListener("click", onCalendarClick);
   cal.addEventListener("keydown", onCalendarKey);
   cal.addEventListener("contextmenu", onCalendarMenu);
+  cal.addEventListener("pointerdown", onCalendarPointerDown);
 }
 
 // ---- Arrow keys in the calendar grid (#200) ----
