@@ -72,6 +72,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.5.** The calendar asks for the short preview, not the whole event, and loads the notes when you open it. Arrow keys move the cursor without redrawing the grid.
 
+**New in 3.5.1.** Mailroom's own theme is rounder: cards at 12px, controls at 8px. Following Omarchy still stops at the window's own corners.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
