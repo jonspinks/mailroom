@@ -407,7 +407,36 @@ function shiftCalendar(dir) {
   refreshLiveCalendar();
 }
 
+// One pass puts every visible event on its day. A paint asks for each day;
+// without this it would walk the whole list once per column.
+let eventDaysPaint = null;
+const NO_EVENTS = [];
+
+function bucketEventDays() {
+  const timed = new Map();
+  const whole = new Map();
+  events.forEach(e => {
+    if (e.hidden || e.start == null || !calendarShown(e)) return;
+    const list = timed.get(e.day);
+    if (list) list.push(e);
+    else timed.set(e.day, [e]);
+  });
+  allday.forEach(e => {
+    if (e.hidden || !calendarShown(e)) return;
+    const list = whole.get(e.day);
+    if (list) list.push(e);
+    else whole.set(e.day, [e]);
+  });
+  return { timed, whole };
+}
+
 function eventsOn(day) {
+  if (eventDaysPaint) {
+    return {
+      timed: eventDaysPaint.timed.get(day) || NO_EVENTS,
+      whole: eventDaysPaint.whole.get(day) || NO_EVENTS
+    };
+  }
   const timed = events.filter(e => e.day === day && !e.hidden && calendarShown(e) && e.start != null);
   const whole = allday.filter(e => e.day === day && !e.hidden && calendarShown(e));
   return { timed, whole };
@@ -1196,6 +1225,15 @@ document.addEventListener("keydown", ev => {
 });
 
 function renderCalendar() {
+  eventDaysPaint = bucketEventDays();
+  try {
+    renderCalendarGrid();
+  } finally {
+    eventDaysPaint = null;
+  }
+}
+
+function renderCalendarGrid() {
   const kept = shownHour();
   if (kept != null) calTopHour = kept;
   const dates = visibleDates();

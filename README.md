@@ -92,7 +92,9 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.3.** Choosing a message no longer groups the whole list again. A folder change or a mark-as-read still does, once.
 
-**New in 3.10.4.** Marking several conversations read looks each one up once. A mail check that changes a message already on screen updates that row.
+**New in 3.10.4.** Marking several conversations read looks each one up once.
+
+**New in 3.10.5.** A calendar paint puts every event on its day in one pass. A mail check that changes a message already on screen updates that row.
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
