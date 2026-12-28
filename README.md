@@ -58,6 +58,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.1.** A folder catches up through one mail provider. When the server has forgotten the sync link, Mailroom clears it and fills the folder again.
 
+**New in 3.2.** The folder list, signatures and account calendars are their own scripts. The window still calls the app in one place.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
