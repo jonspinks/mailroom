@@ -123,7 +123,7 @@ async function applyMailState(changes) {
   });
   [true, false].forEach(on => {
     const rows = list.filter(c => c.unread === on && !!c.m.unread !== on);
-    push(rows, on ? "unread" : "read", () => rows.forEach(c => { c.m.unread = !on; }));
+    push(rows, on ? "unread" : "read", () => rows.forEach(c => { c.m.unread = !on; noteUnread(); }));
     if (!on && mailFilter === "unread") rows.forEach(c => keptReadIds().add(c.m.id));
   });
   list.forEach(c => {
@@ -134,7 +134,7 @@ async function applyMailState(changes) {
       c.m.flagDone = false;
       if (isGoogleAccount(c.m.account)) keepFlagLocal([c.m], null);
     }
-    if (c.unread !== undefined) c.m.unread = c.unread;
+    if (c.unread !== undefined) { c.m.unread = c.unread; noteUnread(); }
   });
   if (!jobs.length) return true;
   render();
@@ -196,7 +196,7 @@ async function runQuickStep(step, targets) {
         pending.push(moveConversation({ messages: group }, to));
         if (step.to === "folder") noteMove(accountId, to);
         // Archive and Delete show mail as read; a step can say otherwise.
-        if (wanted) group.forEach(m => { m.unread = true; });
+        if (wanted) group.forEach(m => { m.unread = true; noteUnread(); });
       });
     }
     collapseUndo(mark, { at: Date.now(), pending: Promise.all(pending), serverKind: ["archive", "trash"].includes(step.to) ? step.to : "move", items });

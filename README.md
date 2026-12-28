@@ -86,6 +86,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.** A long list keeps the rows near where you are, and lets go of the ones that have scrolled past.
 
+**New in 3.10.1.** Choosing a message no longer recounts the inbox for the bar, and the list header is measured only when it changes.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
