@@ -70,6 +70,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.4.1.** Each conversation is a quiet card. The subject is larger, the preview is quieter, and the open row carries a bar in the accent colour. The letter, the reply, and calendar titles have more room.
 
+**New in 3.5.** The calendar asks for the short preview, not the whole event, and loads the notes when you open it. Arrow keys move the cursor without redrawing the grid.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

@@ -2702,6 +2702,20 @@ async fn sync_calendar(email: Option<String>, start: String, end: String) -> Res
     .await
 }
 
+/// The event's own text. The grid only has the short preview.
+#[tauri::command]
+async fn event_notes(email: String, event_id: String) -> Result<String, String> {
+    in_background(move || {
+        let email = email.trim();
+        if auth::is_google(email) {
+            gcal::read_event_notes(email, event_id.trim())
+        } else {
+            graph::read_event_notes(email, event_id.trim())
+        }
+    })
+    .await
+}
+
 /// A new calendar on the account (2.5). Mailroom's Google sign-in doesn't
 /// cover making one.
 #[tauri::command]
@@ -3140,6 +3154,7 @@ pub fn run() {
             pop_message,
             saved_inbox,
             sync_calendar,
+            event_notes,
             create_calendar,
             search_events,
             sync_contacts,

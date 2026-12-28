@@ -2647,6 +2647,9 @@ fn apply_each(
     applied
 }
 
+/// The grid. The event's own text is fetched when it is opened. `bodyPreview`
+/// is enough for the few lines the block can show.
+const EVENT_LIST_SELECT: &str = "id,subject,start,end,isAllDay,showAs,location,bodyPreview,organizer,attendees,isCancelled,responseStatus,isOrganizer,type,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,onlineMeeting";
 const EVENT_SELECT: &str = "id,subject,start,end,isAllDay,showAs,location,body,bodyPreview,organizer,attendees,isCancelled,responseStatus,isOrganizer,type,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,onlineMeeting";
 const CONTACT_SELECT: &str = "id,displayName,emailAddresses,businessPhones,mobilePhone,homePhones,jobTitle,companyName";
 
@@ -2725,7 +2728,7 @@ pub fn calendar_view_url(calendar_id: &str, start: &str, end: &str) -> Result<St
         return Err("Choose a date.".into());
     }
     Ok(format!(
-        "https://graph.microsoft.com/v1.0/me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=50&$select={EVENT_SELECT}",
+        "https://graph.microsoft.com/v1.0/me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=50&$select={EVENT_LIST_SELECT}",
         path_segment(id),
         path_segment(start.trim()),
         path_segment(end.trim())
@@ -2777,6 +2780,22 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
     let read = jobs.iter().zip(pages).map(|((id, _), page)| (id.as_str(), page)).collect();
     let events = events_of_readable(read)?;
     Ok((calendars, events))
+}
+
+/// The event's own text, for the editor. The grid only asked for the preview.
+pub fn read_event_notes(email: &str, event_id: &str) -> Result<String, String> {
+    let id = event_id.trim();
+    if id.is_empty() {
+        return Err("Choose an event.".into());
+    }
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    let url = format!(
+        "https://graph.microsoft.com/v1.0/me/events/{}?$select=body,bodyPreview",
+        path_segment(id)
+    );
+    let value = graph_get(&client, &token, &url)?;
+    Ok(event_notes(&value))
 }
 
 /// Outlook's calendar colours, as Graph names them.
@@ -2860,7 +2879,7 @@ pub fn search_events_url(calendar_id: &str, text: &str, limit: usize) -> Result<
     }
     let filter = format!("contains(subject,'{text}')");
     Ok(format!(
-        "https://graph.microsoft.com/v1.0/me/calendars/{}/events?$filter={}&$top={limit}&$select={EVENT_SELECT}",
+        "https://graph.microsoft.com/v1.0/me/calendars/{}/events?$filter={}&$top={limit}&$select={EVENT_LIST_SELECT}",
         path_segment(id),
         path_segment(&filter)
     ))
@@ -5046,6 +5065,8 @@ mod tests {
         assert!(url.contains("/me/calendars/cal%2Fid/calendarView?"));
         assert!(url.contains("startDateTime=2026-10-19T07%3A00%3A00.000Z"));
         assert!(url.contains("endDateTime=2026-10-26T07%3A00%3A00.000Z"));
+        assert!(url.contains("bodyPreview"));
+        assert!(!url.contains("$select=body,") && !url.contains(",body,"), "the list does not ask for the body");
         assert!(calendar_view_url("  ", "2026-10-19T00:00:00Z", "2026-10-20T00:00:00Z").is_err());
         assert!(calendar_view_url("cal", "today", "2026-10-20T00:00:00Z").is_err());
         assert_eq!(CALENDAR_LIST_PAGES, 4);
