@@ -1,5 +1,7 @@
 // The event form, moved from app.js (#310).
 
+const EVENT_FORM_ID = "event-form";
+
 function removeStoredEvent(id) {
   let found = null;
   [events, allday].forEach(list => {
@@ -49,7 +51,7 @@ function openEventForm(seed) {
   const ico = (path) => `<span class="event-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16">${path}</svg></span>`;
   popRoot.innerHTML = `
     <div class="backdrop dim" id="backdrop"></div>
-    <form class="dialog event-editor" id="event-form" aria-label="${editing ? "Edit event" : "New event"}">
+    <form class="dialog event-editor" id="${EVENT_FORM_ID}" aria-label="${editing ? "Edit event" : "New event"}">
       <div class="event-bar">
         <button class="primary" type="submit">Save</button>
         ${showReply ? `<button class="icon-btn" type="button" id="event-reply" title="${replyTo ? "Reply to " + esc(replyTo) : "Reply"}" aria-label="${replyTo ? "Reply to " + esc(replyTo) : "Reply"}">${replyIcon}</button>` : ""}
@@ -147,7 +149,7 @@ function openEventForm(seed) {
   if (replyBtn) replyBtn.onclick = () => mailMode("reply");
   if (replyAllBtn) replyAllBtn.onclick = () => mailMode("all");
   if (forwardBtn) forwardBtn.onclick = () => mailMode("forward");
-  const form = document.getElementById("event-form");
+  const form = document.getElementById(EVENT_FORM_ID);
   const notesField = form.querySelector("[name=notes]");
   const notesView = form.querySelector(".event-notes-view");
   function paintNotesView() {
@@ -463,7 +465,7 @@ function openEventForm(seed) {
 // open event this way (2.3.4): changes are not thrown away without asking.
 // Resolves to whether it closed.
 async function leaveEventForm() {
-  const form = document.getElementById("event-form");
+  const form = document.getElementById(EVENT_FORM_ID);
   if (!form || !form.changed()) { closePop(); return true; }
   const at = document.activeElement;
   const choice = await chooseDialog("Discard your changes?", "This event has changes that are not saved.", [{ value: "discard", label: "Discard changes", danger: true }]);
