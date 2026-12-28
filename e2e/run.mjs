@@ -951,6 +951,45 @@ test("a calendar paint does not bind the events again", { fake: true }, async ({
   expect(open, "clicking an event still opens it");
 });
 
+test("a calendar paint does not bind a drag again", { fake: true }, async ({ p }) => {
+  const bound = await p.evaluate(() => {
+    view = "calendar";
+    calView = "week";
+    render();
+    const cal = document.getElementById("cal");
+    let added = 0;
+    const orig = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type) {
+      if (type === "pointerdown") added += 1;
+      return orig.apply(this, arguments);
+    };
+    render();
+    EventTarget.prototype.addEventListener = orig;
+    return { added, clicks: cal.dataset.clicks, events: cal.querySelectorAll("[data-event]").length };
+  });
+  same(bound.added, 0, "painting again adds no drag listener");
+  same(bound.clicks, "1", "the calendar was bound once");
+  expect(bound.events > 0, "the events are still there", bound);
+  await p.evaluate(() => {
+    events.forEach(e => { e.hidden = true; });
+    window.__seeds = [];
+    openEventForm = seed => window.__seeds.push({ day: seed.day, start: seed.start, end: seed.end });
+    calView = "day";
+    render();
+  });
+  const box = await p.$eval("#cal .daycol", el => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + 30 };
+  });
+  await p.mouse.move(box.x, box.y);
+  await p.mouse.down();
+  await p.mouse.move(box.x, box.y + 90, { steps: 6 });
+  await p.mouse.up();
+  await wait(100);
+  const seed = await p.evaluate(() => window.__seeds[0] || null);
+  expect(seed && seed.end > seed.start, "dragging empty space still starts an event", seed);
+});
+
 test("arrow keys move through the calendar grid; Enter opens a new event there (#200)", { fake: true }, async ({ p }) => {
   await p.evaluate(() => {
     calendarCursor = null; calFocus = new Date(2026, 9, 1); setView("calendar"); calView = "month"; render();
