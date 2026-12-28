@@ -762,8 +762,23 @@ async function moveFocus(list, to, always) {
 }
 
 const savedSearchHits = new Map();
+let convCache = null;
+
+function invalidateConversations() {
+  convCache = null;
+  if (listMemo) listMemo.conversations = null;
+}
 
 function conversations() {
+  if (listMemo && listMemo.conversations) return listMemo.conversations;
+  if (convCache) return convCache;
+  const list = groupedConversations();
+  convCache = list;
+  if (listMemo) listMemo.conversations = list;
+  return list;
+}
+
+function groupedConversations() {
   const hits = filtered();
   const threads = new Set(hits.map(m => m.thread));
   const grouped = new Map();
@@ -823,7 +838,7 @@ let listMemo = null;
 
 function withListMemo(run) {
   if (listMemo) return run();
-  listMemo = { byThread: null, shadowed: null, summaries: new Map() };
+  listMemo = { byThread: null, shadowed: null, summaries: new Map(), conversations: null };
   try {
     return run();
   } finally {

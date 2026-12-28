@@ -247,6 +247,16 @@ messages.forEach(m => {
   }
 });
 
+// message-list.js loads first, so this wrap has to wait until the array exists.
+messages.push = function () {
+  invalidateConversations();
+  return Array.prototype.push.apply(this, arguments);
+};
+messages.splice = function () {
+  invalidateConversations();
+  return Array.prototype.splice.apply(this, arguments);
+};
+
 let events = [
   { id: "stand", account: "timberworks", calendar: "cal-timberworks", day: 0, start: 9 * 60, end: 9 * 60 + 30, title: "Standup" },
   { id: "dentist", account: "personal", calendar: "cal-personal", day: 1, start: 11 * 60, end: 12 * 60, title: "Dentist", showAs: "oof" },
@@ -2175,6 +2185,7 @@ async function applyMailEvent() {
 
 function render() {
   if (settleLeftRead()) return; // it rendered
+  invalidateConversations();
   closeCalendarColour();
   capturePaneCompose();
   if (view === "mail") captureReplyDraft();
@@ -2195,8 +2206,10 @@ function render() {
     delete reading.dataset.paint;
     renderCalendar();
   } else {
-    renderList();
-    renderReading();
+    withListMemo(() => {
+      renderList();
+      renderReading();
+    });
   }
   paintFollowUps();
   paintSearchExtras();
@@ -2505,7 +2518,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.7.0";
+const APP_VERSION = "3.8.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

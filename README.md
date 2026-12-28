@@ -78,6 +78,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.7.** An assistant answer appears as it is written. Stop keeps what has arrived. A failure stays in the chat with Try again.
 
+**New in 3.8.** Opening a message groups the list once, not once for the row, again for the letter, and again for the paint.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
