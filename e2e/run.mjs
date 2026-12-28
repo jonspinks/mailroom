@@ -2534,6 +2534,27 @@ test("new mail notifies once, escaped", { fake: true }, async ({ p, calls, clear
   same((await calls("notify_mail")).map(a => a.title), ["Eve"], "one notification");
 });
 
+test("a mail check that changes nothing leaves the list in place", { fake: true }, async ({ p }) => {
+  await wait(400);
+  const id = await p.evaluate(() => {
+    const row = document.querySelector(".list .row");
+    row.dataset.kept = "1";
+    window.__inboxDelta = { messages: [], removed: [], merged: true };
+    return row.dataset.id;
+  });
+  await p.evaluate(() => pollMail()); await wait(300);
+  same(await p.evaluate(id => {
+    const row = document.querySelector('.list .row[data-id="' + id + '"]');
+    return !!(row && row.dataset.kept === "1");
+  }, id), true, "an empty check does not rebuild the rows");
+  await p.evaluate(() => {
+    delete window.__inboxDelta;
+    window.__inbox.push({ id: "m9", thread: "conv-m9", subject: "Arrived", fromName: "Eve", fromEmail: "eve@example.org", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "Here", bodyHtml: "<p>x</p>", unread: true, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [] });
+  });
+  await p.evaluate(() => pollMail()); await wait(400);
+  same(await p.evaluate(() => !!document.querySelector('.list .row[data-id="m9"]')), true, "mail that did arrive is shown");
+});
+
 test("a burst of new mail is one notification naming the account; a click opens its Inbox", { fake: true }, async ({ p, calls, clear }) => {
   await clear();
   await p.evaluate(() => {

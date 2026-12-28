@@ -101,10 +101,16 @@ function keepOpenedParts(prev, next) {
 
 function mergeFolderMessages(accountId, boxKey, items, removed) {
   const drop = new Set((removed || []).filter(Boolean));
+  const incoming = (items || []).filter(item => item && item.id);
+  if (!drop.size && !incoming.length) return false;
+  let changed = false;
   if (drop.size) {
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
-      if (message.account === accountId && messageBox(message) === boxKey && drop.has(message.id)) messages.splice(i, 1);
+      if (message.account === accountId && messageBox(message) === boxKey && drop.has(message.id)) {
+        messages.splice(i, 1);
+        changed = true;
+      }
     }
   }
   const state = pageState(accountId, boxKey);
@@ -115,13 +121,13 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
   messages.forEach((message, index) => {
     if (message.account === accountId && messageBox(message) === boxKey) indexById.set(message.id, index);
   });
-  (items || []).forEach(item => {
-    if (!item || !item.id) return;
+  incoming.forEach(item => {
     const at = indexById.get(item.id);
     if (at != null) {
       const prev = messages[at];
       if (prev && prev.pendingSend) return;
       messages[at] = keepOpenedParts(prev, liveMessage(accountId, item, boxKey));
+      changed = true;
       return;
     }
     const received = String(item.received || "");
@@ -129,7 +135,9 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
     if (!inWindow) return;
     messages.push(liveMessage(accountId, item, boxKey));
     indexById.set(item.id, messages.length - 1);
+    changed = true;
   });
+  return changed;
 }
 
 function appendFolderMessages(accountId, boxKey, items, more) {
@@ -175,12 +183,10 @@ function applySavedSearch(accountId, key, raw) {
 
 function applyFolderPayload(accountId, boxKey, raw) {
   const page = asMailPayload(raw);
-  if (page.merged) mergeFolderMessages(accountId, boxKey, page.messages, page.removed);
-  else {
-    replaceFolderMessages(accountId, boxKey, page.messages);
-    rememberFolderPage(accountId, boxKey, page.messages, page.more);
-  }
-  return page;
+  if (page.merged) return mergeFolderMessages(accountId, boxKey, page.messages, page.removed);
+  replaceFolderMessages(accountId, boxKey, page.messages);
+  rememberFolderPage(accountId, boxKey, page.messages, page.more);
+  return true;
 }
 
 function absorbFolderMessages(accountId, boxKey, items) {
@@ -430,10 +436,21 @@ function replaceFolderMessages(accountId, boxKey, items) {
   });
 }
 
+function sameFolderList(prev, next) {
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i];
+    const b = next[i];
+    if (a.id !== b.id || a.parentId !== b.parentId || a.name !== b.name || a.key !== b.key || a.unread !== b.unread || a.total !== b.total || a.depth !== b.depth) return false;
+  }
+  return true;
+}
+
 function fillAccountMail(accountId, result) {
   dropSampleRows(accountId);
   const acct = accounts[accountId];
   const folders = Array.isArray(result && result.folders) ? result.folders : [];
+  let foldersChanged = false;
   if (acct && folders.length) {
     const next = folders.map(folder => ({
       id: String((folder && (folder.id || folder.folderId || folder.folder_id)) || "").trim(),
@@ -444,35 +461,39 @@ function fillAccountMail(accountId, result) {
       total: Number(folder.total) || 0,
       depth: Number(folder.depth) || 0
     })).filter(folder => folder.id && folder.key);
-    const prevKeys = (acct.liveFolders || []).map(folder => folder.key).join("\n");
-    const nextKeys = next.map(folder => folder.key);
-    const keep = new Set(nextKeys);
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const where = messageBox(messages[i]);
-      if (messages[i].account === accountId && !messages[i].pendingSend && !keep.has(where) && !isSearchBox(where)) messages.splice(i, 1);
+    if (!sameFolderList(acct.liveFolders || [], next)) {
+      foldersChanged = true;
+      const prevKeys = (acct.liveFolders || []).map(folder => folder.key).join("\n");
+      const nextKeys = next.map(folder => folder.key);
+      const keep = new Set(nextKeys);
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const where = messageBox(messages[i]);
+        if (messages[i].account === accountId && !messages[i].pendingSend && !keep.has(where) && !isSearchBox(where)) messages.splice(i, 1);
+      }
+      favorites = favorites.filter(item => item.account !== accountId || keep.has(item.box) || isCategoryBox(item.box) || isSearchBox(item.box));
+      rememberFavorites();
+      const staying = isCategoryBox(box) || isSearchBox(box);
+      if (folderPick === "fav" && account === accountId && !keep.has(box) && !staying) folderPick = "folder";
+      if (account === accountId && !keep.has(box) && !staying) box = "inbox";
+      const dropGone = store => {
+        const tokens = store instanceof Map ? [...store.keys()] : [...store];
+        tokens.forEach(token => {
+          const split = String(token).indexOf("\n");
+          if (split < 0) return;
+          const rest = token.slice(split + 1);
+          if (token.slice(0, split) === accountId && !keep.has(rest) && !isSearchBox(rest)) store.delete(token);
+        });
+      };
+      dropGone(loadedLiveFolders);
+      dropGone(folderPage);
+      dropGone(searchFoldersLoaded);
+      if (prevKeys !== nextKeys.join("\n")) searchPrimed = false;
+      acct.liveFolders = next;
     }
-    favorites = favorites.filter(item => item.account !== accountId || keep.has(item.box) || isCategoryBox(item.box) || isSearchBox(item.box));
-    rememberFavorites();
-    const staying = isCategoryBox(box) || isSearchBox(box);
-    if (folderPick === "fav" && account === accountId && !keep.has(box) && !staying) folderPick = "folder";
-    if (account === accountId && !keep.has(box) && !staying) box = "inbox";
-    const dropGone = store => {
-      const tokens = store instanceof Map ? [...store.keys()] : [...store];
-      tokens.forEach(token => {
-        const split = String(token).indexOf("\n");
-        if (split < 0) return;
-        const rest = token.slice(split + 1);
-        if (token.slice(0, split) === accountId && !keep.has(rest) && !isSearchBox(rest)) store.delete(token);
-      });
-    };
-    dropGone(loadedLiveFolders);
-    dropGone(folderPage);
-    dropGone(searchFoldersLoaded);
-    if (prevKeys !== nextKeys.join("\n")) searchPrimed = false;
-    acct.liveFolders = next;
   }
-  applyFolderPayload(accountId, "inbox", result);
+  const mailChanged = applyFolderPayload(accountId, "inbox", result);
   loadedLiveFolders.add(accountId + "\ninbox");
+  return foldersChanged || mailChanged;
 }
 
 function graphFolderId(folder) {
@@ -1719,11 +1740,12 @@ async function pollMail() {
   let missed = "";
   try {
     // Every account is asked at once, so a slow one holds up nobody else.
+    let changed = false;
     await Promise.all(Object.entries(accounts).map(async ([id, acct]) => {
       if (!acct.signedIn || !acct.email || accountNeedsSignIn(id)) return;
       try {
         const inbox = await tauriInvoke("sync_inbox", { email: acct.email, since: syncSinceIso() });
-        fillAccountMail(id, inbox);
+        if (fillAccountMail(id, inbox)) changed = true;
         noteNewMail(id);
         loadMentions(id);
         await checkAlertFolders(id);
@@ -1736,9 +1758,11 @@ async function pollMail() {
     // Leave the reading pane alone, so a reply being typed is not touched.
     // An open search is asked again, without clearing the rows already shown.
     if (searchActive()) searchCacheStale = true;
-    renderFolders();
+    if (changed) {
+      renderFolders();
+      if (view === "mail") renderList();
+    }
     reportUnread(false);
-    if (view === "mail") renderList();
     releaseQuietMail();
   } finally {
     mailPolling = false;
