@@ -322,17 +322,24 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
     let mut entries: Vec<(LiveCalendar, i64)> = listed.iter().filter_map(|value| calendar_from(value).map(|c| (c, default_reminder(value)))).collect();
     entries.sort_by(|a, b| b.0.is_default.cmp(&a.0.is_default).then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
     entries.truncate(24);
+    let jobs: Vec<(String, i64, String)> = entries
+        .iter()
+        .map(|(calendar, fallback)| {
+            let url = format!(
+                "{CAL}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}",
+                seg(&calendar.id),
+                seg(&from),
+                seg(&to)
+            );
+            (calendar.id.clone(), *fallback, url)
+        })
+        .collect();
+    let fetched = graph::by_threes(&jobs, |(_, _, url)| pages(&client, &token, url, "items", 20));
     let mut events = Vec::new();
-    for (calendar, fallback) in &entries {
-        let url = format!(
-            "{CAL}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}",
-            seg(&calendar.id),
-            seg(&from),
-            seg(&to)
-        );
+    for ((id, fallback, _), items) in jobs.iter().zip(fetched) {
         // A calendar shared with you can refuse its events; show the others.
-        let Ok(items) = pages(&client, &token, &url, "items", 20) else { continue };
-        events.extend(items.iter().filter_map(|item| event_from(item, &calendar.id, *fallback)));
+        let Ok(items) = items else { continue };
+        events.extend(items.iter().filter_map(|item| event_from(item, id, *fallback)));
     }
     Ok((entries.into_iter().map(|(calendar, _)| calendar).collect(), events))
 }

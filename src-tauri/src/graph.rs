@@ -280,6 +280,20 @@ impl Drop for MailboxSlot {
     }
 }
 
+/// Run `work` three at a time, in the order given. A mailbox allows three
+/// Graph calls at once; a fourth waits.
+pub(crate) fn by_threes<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let mut out = Vec::with_capacity(items.len());
+    for chunk in items.chunks(3) {
+        let part = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk.iter().map(|item| scope.spawn(|| work(item))).collect();
+            handles.into_iter().map(|handle| handle.join().expect("a calendar read panicked")).collect::<Vec<_>>()
+        });
+        out.extend(part);
+    }
+    out
+}
+
 fn repeatable_method(method: &reqwest::Method) -> bool {
     use reqwest::Method;
     [Method::GET, Method::HEAD, Method::PUT, Method::DELETE, Method::OPTIONS].contains(method)
@@ -2754,11 +2768,13 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCa
     )?;
     let mut calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
     calendars.sort_by(|left, right| right.is_default.cmp(&left.is_default).then(left.name.cmp(&right.name)));
-    let mut read = Vec::new();
-    for calendar in calendars.iter().take(24) {
-        let url = calendar_view_url(&calendar.id, start, end)?;
-        read.push((calendar.id.as_str(), graph_pages(&client, &token, &url, CALENDAR_EVENT_PAGES)));
-    }
+    let jobs = calendars
+        .iter()
+        .take(24)
+        .map(|calendar| Ok((calendar.id.clone(), calendar_view_url(&calendar.id, start, end)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let pages = by_threes(&jobs, |(_, url)| graph_pages(&client, &token, url, CALENDAR_EVENT_PAGES));
+    let read = jobs.iter().zip(pages).map(|((id, _), page)| (id.as_str(), page)).collect();
     let events = events_of_readable(read)?;
     Ok((calendars, events))
 }
@@ -2969,16 +2985,18 @@ pub fn search_events(email: &str, text: &str, from: &str, to: &str, full: bool) 
         CALENDAR_LIST_PAGES,
     )?;
     let calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
-    let mut read = Vec::new();
+    let jobs = calendars
+        .iter()
+        .take(24)
+        .map(|calendar| Ok((calendar.id.clone(), search_events_url(&calendar.id, text, limit)?)))
+        .collect::<Result<Vec<_>, String>>()?;
     let anywhere = std::thread::scope(|scope| {
         let anywhere = scope.spawn(|| find_events(&client, &token, text, limit));
-        for calendar in calendars.iter().take(24) {
-            let url = search_events_url(&calendar.id, text, limit)?;
-            read.push((calendar.id.as_str(), graph_pages(&client, &token, &url, 1)));
-        }
-        Ok::<_, String>(anywhere.join().unwrap_or_default())
+        let pages = by_threes(&jobs, |(_, url)| graph_pages(&client, &token, url, 1));
+        let read = jobs.iter().zip(pages).map(|((id, _), page)| (id.as_str(), page)).collect();
+        Ok::<_, String>((anywhere.join().unwrap_or_default(), events_of_readable(read)?))
     })?;
-    let mut found = events_of_readable(read)?;
+    let (anywhere, mut found) = anywhere;
     let own = calendars.iter().find(|calendar| calendar.is_default).map_or("", |calendar| calendar.id.as_str());
     found.extend(anywhere.iter().filter_map(|item| event_from_value(item, own)));
     let mut seen = std::collections::HashSet::new();
@@ -4086,6 +4104,12 @@ mod tests {
         assert_eq!(most.load(Ordering::SeqCst), MAILBOX_SLOTS);
         let slots = SLOTS.lock().unwrap();
         assert!(slots.as_ref().map_or(true, |map| !map.contains_key("token-a") && !map.contains_key("token-b")), "slots are given back");
+    }
+
+    #[test]
+    fn calendar_reads_stay_in_order() {
+        let got = by_threes(&[1, 2, 3, 4, 5], |n| n * 10);
+        assert_eq!(got, vec![10, 20, 30, 40, 50]);
     }
 
     #[test]
