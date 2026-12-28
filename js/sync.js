@@ -98,20 +98,22 @@ function rememberOpenedBody(m) {
   const at = bodyOrder.indexOf(key);
   if (at >= 0) bodyOrder.splice(at, 1);
   bodyOrder.push(key);
-  let skipped = 0;
-  while (bodyOrder.length - skipped > BODY_KEPT) {
-    const old = bodyOrder[skipped];
-    const cut = old.indexOf("\n");
-    const message = messageById(old.slice(cut + 1), old.slice(0, cut));
-    if (message && bodyOnScreen(message)) {
-      skipped += 1;
-      continue;
+  while (bodyOrder.length > BODY_KEPT) {
+    let dropped = false;
+    for (let i = 0; i < bodyOrder.length; i++) {
+      const old = bodyOrder[i];
+      const cut = old.indexOf("\n");
+      const message = messageById(old.slice(cut + 1), old.slice(0, cut));
+      if (message && bodyOnScreen(message)) continue;
+      bodyOrder.splice(i, 1);
+      if (message && message.bodyHtml && !message.needsBody) {
+        message.bodyHtml = "";
+        message.needsBody = true;
+      }
+      dropped = true;
+      break;
     }
-    bodyOrder.splice(skipped, 1);
-    if (message && message.bodyHtml && !message.needsBody) {
-      message.bodyHtml = "";
-      message.needsBody = true;
-    }
+    if (!dropped) break;
   }
 }
 
