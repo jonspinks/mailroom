@@ -137,6 +137,7 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
     indexById.set(item.id, messages.length - 1);
     changed = true;
   });
+  if (changed) invalidateConversations();
   return changed;
 }
 

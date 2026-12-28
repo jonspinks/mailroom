@@ -779,6 +779,7 @@ function conversationKey() {
 function invalidateConversations() {
   convCache = null;
   convCacheKey = "";
+  threadIndex = null;
   if (listMemo) listMemo.conversations = null;
 }
 
@@ -853,6 +854,7 @@ function conversationFor(id) {
 // answer reads every message, and sorting asks twice per comparison. While
 // the list paints, the answers come from one pass instead.
 let listMemo = null;
+let threadIndex = null;
 
 function withListMemo(run) {
   if (listMemo) return run();
@@ -866,17 +868,27 @@ function withListMemo(run) {
 
 // Every message of a thread, in the order `messages` holds them.
 function threadMessages(thread) {
-  if (!listMemo) return messages;
-  if (!listMemo.byThread) {
-    const byThread = new Map();
-    messages.forEach(m => {
-      const list = byThread.get(m.thread);
-      if (list) list.push(m);
-      else byThread.set(m.thread, [m]);
-    });
-    listMemo.byThread = byThread;
+  if (listMemo) {
+    if (!listMemo.byThread) {
+      const byThread = new Map();
+      messages.forEach(m => {
+        const list = byThread.get(m.thread);
+        if (list) list.push(m);
+        else byThread.set(m.thread, [m]);
+      });
+      listMemo.byThread = byThread;
+    }
+    return listMemo.byThread.get(thread) || [];
   }
-  return listMemo.byThread.get(thread) || [];
+  if (!threadIndex) {
+    threadIndex = new Map();
+    messages.forEach(m => {
+      const list = threadIndex.get(m.thread);
+      if (list) list.push(m);
+      else threadIndex.set(m.thread, [m]);
+    });
+  }
+  return threadIndex.get(thread) || [];
 }
 
 function sameThreadDraft(conv) {
