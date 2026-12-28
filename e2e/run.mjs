@@ -4925,7 +4925,7 @@ test("compose: Markdown is told from ordinary text, and turned into formatting",
   same(await made("<img src=x onerror=alert(1)> **<b>x</b>**\nsnake_case_name 2*3*4 \\*kept\\*"), "<p>&lt;img src=x onerror=alert(1)&gt; <b>&lt;b&gt;x&lt;/b&gt;</b></p><p>snake_case_name 2*3*4 *kept*</p>", "HTML in it stays text, and so do names and sums");
   // Long and awkward text must not hang the window.
   const shown = async (text) => p.evaluate(t => markdownHtml(t, true), text);
-  same(await shown("# Plan\n\nHello **big** and `a<b`\n\n> a quote\n> still"), "<h2>Plan</h2><p>Hello <b>big</b> and <code>a<b</code></p><blockquote><p>a quote</p><p>still</p></blockquote>", "the reading view is headings, code and a quote");
+  same(await shown("# Plan\n\nHello **big** and `a<b`\n\n> a quote\n> still"), "<h2>Plan</h2><p>Hello <b>big</b> and <code>a&lt;b</code></p><blockquote><p>a quote</p><p>still</p></blockquote>", "the reading view is headings, code and a quote");
   const copied = async (html) => p.evaluate(t => htmlToMarkdown(t), html);
   same(await copied('<p>Hello <b>there</b> and <a href="https://example.org/plan">the plan</a></p><ul><li>milk</li><li>eggs</li></ul><pre>ls</pre>'), "Hello **there** and [the plan](https://example.org/plan)\n\n- milk\n- eggs\n\n```\nls\n```", "a letter copies as Markdown Slack can render");
   same(await copied('<div>line one</div><div><span style="font-weight: bold">line</span> two</div>'), "line one\n**line** two", "Outlook lines stay lines, and a bold span stays bold");
