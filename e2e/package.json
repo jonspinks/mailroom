@@ -8,7 +8,7 @@
   "devDependencies": {
     "acorn": "8.19.2",
     "dompurify": "3.5.2",
-    "pdfjs-dist": "6.4.299",
+    "pdfjs-dist": "6.5.438",
     "puppeteer-core": "26.3.0",
     "typescript": "7.1.2"
   }
