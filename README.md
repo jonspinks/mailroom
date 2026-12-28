@@ -104,6 +104,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.9.** Dragging an event listens once. A calendar paint does not bind it again.
 
+**New in 3.10.10.** A list paint builds a row again only when that row changed.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
