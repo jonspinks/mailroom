@@ -308,6 +308,14 @@ pub(crate) fn http_client() -> Result<reqwest::blocking::Client, String> {
     Ok(CLIENT.get_or_init(|| built).clone())
 }
 
+/// How long a body of this size may take. The shared client stops at 45s,
+/// which cuts a large send or download on a slow link (#297). A minute, plus
+/// the bytes at 50 kB/s, and never more than 20 minutes.
+pub(crate) fn transfer_timeout(bytes: u64) -> std::time::Duration {
+    let secs = 60 + bytes / 50_000;
+    std::time::Duration::from_secs(secs.min(20 * 60))
+}
+
 fn list_folders(client: &reqwest::blocking::Client, token: &str) -> Result<Vec<LiveFolder>, String> {
     let known = well_known_ids(client, token)?;
     let start = format!("https://graph.microsoft.com/v1.0/me/mailFolders?$top=50&$select={FOLDER_SELECT}");
@@ -1201,8 +1209,11 @@ fn graph_bytes(
     let response = client
         .get(url)
         .bearer_auth(token)
+        .timeout(transfer_timeout(MAX_ATTACHMENT_BYTES as u64))
         .send_graph(token)
-        .map_err(|err| format!("Could not reach Microsoft Graph: {err}"))?;
+        .map_err(|err| {
+            if err.is_timeout() { "The download ran out of time.".to_string() } else { format!("Could not reach Microsoft Graph: {err}") }
+        })?;
     let status = response.status();
     if !status.is_success() {
         let text = response.text().unwrap_or_default();
@@ -2437,12 +2448,14 @@ pub fn sender_json(from: &str) -> Result<Option<serde_json::Value>, String> {
 }
 
 const MAYBE_SENT: &str = "Microsoft did not answer, so the message may have been sent. Look in Sent Items before sending it again.";
+const SEND_TIMED_OUT: &str = "The send ran out of time. The message is still in Outbox.";
 
 pub fn send_mail(email: &str, mail: &OutgoingMail) -> Result<(), String> {
     if email.trim().is_empty() {
         return Err("That account is not signed in.".into());
     }
     let request = outgoing_request(mail)?;
+    let body = serde_json::to_vec(&request.body).map_err(|_| "That message could not be prepared.".to_string())?;
     let token = auth::access_token_for(email)?;
     let client = http_client()?;
     let method = reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|_| "That mail action is not available.".to_string())?;
@@ -2450,11 +2463,20 @@ pub fn send_mail(email: &str, mail: &OutgoingMail) -> Result<(), String> {
         .request(method, &request.url)
         .bearer_auth(&token)
         .header("Accept", "application/json")
-        .json(&request.body)
+        .header("Content-Type", "application/json")
+        .timeout(transfer_timeout(body.len() as u64))
+        .body(body)
         .send_graph(&token)
         .map_err(|err| {
-            // Once connected, the send may have gone through before the answer was lost.
-            if err.is_connect() { format!("Could not reach Microsoft Graph: {err}") } else { MAYBE_SENT.into() }
+            // A timeout is the client giving up. A lost reply, once connected,
+            // may mean Microsoft already took the message.
+            if err.is_connect() {
+                format!("Could not reach Microsoft Graph: {err}")
+            } else if err.is_timeout() {
+                SEND_TIMED_OUT.into()
+            } else {
+                MAYBE_SENT.into()
+            }
         })?;
     let status = response.status();
     if status.is_success() {
@@ -3952,6 +3974,14 @@ mod tests {
         assert!(!url.contains("$expand"));
         assert!(window_ids_url(" ", "").is_err());
         assert!(!window_ids_url("f", "").unwrap().contains("$filter"));
+    }
+
+    #[test]
+    fn a_large_body_is_given_longer_than_forty_five_seconds() {
+        assert_eq!(transfer_timeout(0).as_secs(), 60);
+        assert_eq!(transfer_timeout(50_000).as_secs(), 61);
+        assert_eq!(transfer_timeout(25 * 1024 * 1024).as_secs(), 60 + (25 * 1024 * 1024) / 50_000);
+        assert_eq!(transfer_timeout(u64::MAX).as_secs(), 20 * 60);
     }
 
     #[test]
