@@ -57,8 +57,22 @@ pub(crate) fn call(
     url: &str,
     body: Option<&Value>,
 ) -> Result<Value, (u16, String)> {
+    call_for(client, token, method, url, body, None)
+}
+
+fn call_for(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+    limit: Option<std::time::Duration>,
+) -> Result<Value, (u16, String)> {
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| (0, String::new()))?;
     let mut request = client.request(method.clone(), url).bearer_auth(token).header("Accept", "application/json");
+    if let Some(limit) = limit {
+        request = request.timeout(limit);
+    }
     request = match body {
         Some(body) => request.json(body),
         None => request.header("Content-Length", "0"),
@@ -73,7 +87,7 @@ pub(crate) fn call(
             .try_clone()
             .ok_or((0, String::new()))?
             .send()
-            .map_err(|err| (0, err.to_string()))?;
+            .map_err(|err| if err.is_timeout() { (408, String::new()) } else { (0, err.to_string()) })?;
         let status = response.status();
         let retry_after = response
             .headers()
@@ -281,6 +295,7 @@ pub(crate) fn reason(body: &str) -> String {
 fn refused((status, why): (u16, String)) -> String {
     match status {
         0 => "Could not reach Google.".into(),
+        408 => "Google did not answer in time.".into(),
         401 => "Sign in to Google again.".into(),
         _ if why.is_empty() => format!("Google refused the request ({status})."),
         _ => format!("Google refused the request ({status}). {why}"),
@@ -1722,14 +1737,16 @@ fn find_part<'a>(part: &'a Value, part_id: &str, depth: usize) -> Option<&'a Val
 
 fn part_bytes(client: &reqwest::blocking::Client, token: &str, message_id: &str, part: &Value) -> Result<Vec<u8>, String> {
     let body = &part["body"];
-    if body["size"].as_u64().unwrap_or(0) as usize > MAX_FILE_BYTES {
+    let size = body["size"].as_u64().unwrap_or(0);
+    if size as usize > MAX_FILE_BYTES {
         return Err("That file is too large.".into());
     }
     if let Some(data) = body["data"].as_str() {
         return Ok(decode_b64url(data));
     }
     let attachment = body["attachmentId"].as_str().ok_or("That file is no longer there.")?;
-    let value = get(client, token, &format!("{GMAIL}/messages/{}/attachments/{}", seg(message_id), seg(attachment)))?;
+    let url = format!("{GMAIL}/messages/{}/attachments/{}", seg(message_id), seg(attachment));
+    let value = call_for(client, token, "GET", &url, None, Some(graph::transfer_timeout(size))).map_err(refused)?;
     let bytes = decode_b64url(value["data"].as_str().unwrap_or(""));
     if bytes.len() > MAX_FILE_BYTES {
         return Err("That file is too large.".into());
@@ -2136,8 +2153,10 @@ fn send_refusal((status, why): (u16, String)) -> String {
         400 | 413 if !why.is_empty() => format!("Google refused that message: {why}"),
         400 | 413 => "Google refused that message.".into(),
         429 => "Gmail is busy. The message is still in Outbox.".into(),
+        408 => "The send ran out of time. The message is still in Outbox.".into(),
         // Any server error, 503 included, may come after Gmail took the
-        // message, so it is not sent again on its own (#78).
+        // message, so it is not sent again on its own (#78). A timeout is
+        // not that: the client stopped, and the message is still here.
         0 | 500..=599 => "Google did not answer, so the message may have been sent. Look in Sent before sending it again.".into(),
         _ => "The message could not be sent. It is still in Outbox.".into(),
     }
@@ -2155,9 +2174,10 @@ fn upload_send(client: &reqwest::blocking::Client, token: &str, raw: &[u8], thre
         .post(format!("{UPLOAD}/messages/send?uploadType=multipart"))
         .bearer_auth(token)
         .header("Content-Type", format!("multipart/related; boundary={mark}"))
+        .timeout(graph::transfer_timeout(body.len() as u64))
         .body(body)
         .send()
-        .map_err(|err| (0, err.to_string()))?;
+        .map_err(|err| if err.is_timeout() { (408, String::new()) } else { (0, err.to_string()) })?;
     let status = response.status();
     if status.is_success() {
         return Ok(());
@@ -2323,6 +2343,8 @@ mod tests {
     #[test]
     fn only_a_throttle_is_sent_again_on_its_own() {
         assert!(send_refusal((429, String::new())).contains("still in Outbox"));
+        assert!(send_refusal((408, String::new())).contains("ran out of time"));
+        assert!(!send_refusal((408, String::new())).contains("may have been sent"));
         for status in [0, 500, 503, 504] {
             assert!(send_refusal((status, String::new())).contains("may have been sent"), "{status}");
         }

@@ -138,7 +138,11 @@ fn call(
     };
     let response = request
         .send_graph(token)
-        .map_err(|err| Failure { detail: err.to_string().chars().take(200).collect(), ..Failure::new(0) })?;
+        .map_err(|err| Failure {
+            status: if err.is_timeout() { 408 } else { 0 },
+            detail: err.to_string().chars().take(200).collect(),
+            ..Failure::default()
+        })?;
     let status = response.status();
     let text = response.text().unwrap_or_default();
     if !status.is_success() {
@@ -282,6 +286,7 @@ fn send_message(failure: Failure) -> String {
         401 | 403 => SEND_AGAIN.into(),
         410 => "An attached file is missing. Attach it again.".into(),
         400 | 413 => why("Microsoft refused that message"),
+        408 => "The send ran out of time. The message is still in Outbox.".into(),
         // The send may have gone through before the answer was lost.
         _ if failure.maybe_sent() => {
             "Microsoft did not answer, so the message may have been sent. Look in Sent Items before sending it again.".into()
@@ -361,7 +366,7 @@ fn upload_file(
         return Err(Failure::new(0));
     }
     let uploader = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(crate::graph::transfer_timeout(bytes.len() as u64))
         .build()
         .map_err(|_| Failure::new(0))?;
     for (start, end) in chunks(bytes.len()) {
@@ -372,7 +377,7 @@ fn upload_file(
             .header("Content-Type", "application/octet-stream")
             .body(bytes[start..=end].to_vec())
             .send()
-            .map_err(|_| Failure::new(0))?;
+            .map_err(|err| Failure { status: if err.is_timeout() { 408 } else { 0 }, ..Failure::new(0) })?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let body = response.text().unwrap_or_default();
@@ -1043,7 +1048,7 @@ mod tests {
             assert!(Failure::new(status).at("sending").maybe_sent(), "{status}");
         }
         // A throttle or a refusal means the send was not taken.
-        for status in [400, 404, 429] {
+        for status in [400, 404, 408, 429] {
             assert!(!Failure::new(status).at("sending").maybe_sent(), "{status}");
         }
         assert!(!Failure::new(0).at("attaching a file").maybe_sent());
