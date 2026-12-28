@@ -1306,15 +1306,6 @@ function moreListMail() {
   });
 }
 
-function bindListOlder() {
-  const btn = document.getElementById("list-older");
-  if (!btn) return;
-  btn.onclick = () => {
-    if (searchActive()) loadOlderSearch();
-    else loadOlderPages();
-  };
-}
-
 // ---- Top results (2026-11-09, Outlook web watch) ----
 // Outlook puts a few relevant matches above the date-ordered results. This
 // is the local version, so it works for every account: a match scores for
@@ -1520,7 +1511,6 @@ function paintList() {
       ? "Loading…"
       : (searchActive() ? "No messages match." : (isCategoryBox(box) ? "No messages in this category." : (filterEmpty[mailFilter] || empty[box] || "Nothing in this folder.")));
     rows.innerHTML = `<div class="empty">${text}</div>${moreListMail() ? `<button class="list-more" type="button" id="list-older">Older mail</button>` : ""}`;
-    bindListOlder();
     return;
   }
   const flagSvg = `<span class="flag" title="Flagged" aria-label="Flagged"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.8 1.2v9.2M2.8 1.6h6.4L7.2 4.2 9.2 6.8H2.8" fill="currentColor"/></svg></span>`;
@@ -1559,7 +1549,7 @@ function paintList() {
     </span>`;
     const files = rowFilesHtml(opts.shortcut);
     return `<div class="row-wrap${opts.child ? " child-wrap" : ""}${files ? " has-files" : ""}">
-      <button class="row${opts.child ? " child" : ""}${opts.unread ? " unread" : ""}${!opts.child && picked.has(opts.thread) ? " picked" : ""}" type="button" data-thread="${opts.thread}" data-id="${m.id}" aria-current="${opts.current ? "true" : "false"}"${!opts.child && picked.size ? ` aria-selected="${picked.has(opts.thread)}"` : ""}>
+      <button class="row${opts.child ? " child" : ""}${opts.unread ? " unread" : ""}${!opts.child && picked.has(opts.thread) ? " picked" : ""}" type="button" draggable="true" data-thread="${opts.thread}" data-id="${m.id}" aria-current="${opts.current ? "true" : "false"}"${!opts.child && picked.size ? ` aria-selected="${picked.has(opts.thread)}"` : ""}>
         <span class="unread-dot" aria-hidden="true"></span>
         <span>
           <span class="who-line"><span class="who">${acctDot(m)}<span class="who-name">${esc(who)}</span><span class="pill acct-pill ${accounts[m.account].cls}">${esc(accounts[m.account].name)}</span></span>${externalPill(m)}${folderPill}${mentionMark(opts.child ? [m] : opts.shownAll || [m])}${importanceMark(m)}${categoryDots(m)}${flag}${opts.shortcut ? `<span class="row-clip" title="Has attachments" aria-label="Has attachments">${rowClipIcon}</span>` : ""}${m.pendingAction ? `<span class="pending-mark" title="Waiting to reach the server" aria-label="Waiting to reach the server"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>` : ""}<span class="when${when === "Draft" ? " draft-when" : ""}">${esc(when)}</span></span>
@@ -1762,8 +1752,7 @@ function morphListNode(old, fresh) {
     if (!morphListNode(a[i], b[i])) return false;
   }
   for (const attr of [...old.attributes]) {
-    // draggable is set by bindListPart, not written in the HTML.
-    if (!fresh.hasAttribute(attr.name) && attr.name !== "draggable") old.removeAttribute(attr.name);
+    if (!fresh.hasAttribute(attr.name)) old.removeAttribute(attr.name);
   }
   for (const attr of fresh.attributes) {
     if (old.getAttribute(attr.name) !== attr.value) old.setAttribute(attr.name, attr.value);
@@ -1804,7 +1793,6 @@ function placeListParts(parts) {
     }
     node._listKey = part.key;
     node._listHtml = part.html;
-    bindListPart(node);
     return node;
   });
   // What has gone leaves first, so the rows after it need not move. Then one
@@ -1818,151 +1806,165 @@ function placeListParts(parts) {
   });
 }
 
-function bindListPart(part) {
-  const all = (selector) => (part.matches(selector) ? [part] : []).concat([...part.querySelectorAll(selector)]);
-  if (part.id === "list-older") {
-    part.onclick = () => {
+// Clicks, menus and drags sit on the list once. A paint replaces the rows
+// and does not bind them again (#293).
+function listTarget(ev, selector) {
+  const el = ev.target.closest && ev.target.closest(selector);
+  return el && ev.currentTarget.contains(el) ? el : null;
+}
+
+function onListClick(ev) {
+  const flag = listTarget(ev, "[data-row-flag]");
+  if (flag) {
+    ev.preventDefault();
+    const msg = messageById(flag.dataset.rowFlag);
+    if (msg && picked.has(msg.thread) && picked.size > 1) { bulkAction("flag"); return; }
+    toggleFlag(flag.dataset.rowFlag);
+    return;
+  }
+  const pin = listTarget(ev, "[data-row-pin]");
+  if (pin) {
+    ev.preventDefault();
+    togglePin(pin.dataset.rowPin);
+    return;
+  }
+  const unsnooze = listTarget(ev, "[data-row-unsnooze]");
+  if (unsnooze) {
+    ev.preventDefault();
+    const conv = conversationFor(unsnooze.dataset.rowUnsnooze);
+    if (!conv) return;
+    const ids = new Set(conv.messages.map(m => m.id));
+    saveSnoozes(loadSnoozes().map(item => Object.assign({}, item, { ids: (item.ids || []).filter(id => !ids.has(id)) })).filter(item => item.ids.length));
+    moveConversation(conv, "inbox");
+    toastMove("Back in the Inbox");
+    return;
+  }
+  const archive = listTarget(ev, "[data-row-archive]");
+  if (archive) {
+    ev.preventDefault();
+    const msg = messageById(archive.dataset.rowArchive);
+    if (msg && picked.has(msg.thread)) { bulkAction("archive"); return; }
+    const conv = conversationFor(archive.dataset.rowArchive);
+    if (!conv) return;
+    moveConversation(conv, "archive");
+    toastMove("Archived");
+    return;
+  }
+  const del = listTarget(ev, "[data-row-delete]");
+  if (del) {
+    ev.preventDefault();
+    const msg = messageById(del.dataset.rowDelete);
+    if (msg && picked.has(msg.thread)) { bulkAction("delete"); return; }
+    deleteListed(del.dataset.rowDelete, del.dataset.rowOnly === "1");
+    return;
+  }
+  const group = listTarget(ev, "[data-mail-group]");
+  if (group) {
+    const id = group.dataset.mailGroup;
+    const opening = collapsedMailGroups.has(id);
+    setMailGroupFolded(id, !opening);
+    renderList();
+    if (opening && id === "older") {
       if (searchActive()) loadOlderSearch();
       else loadOlderPages();
-    };
+    }
+    return;
   }
-  all("[data-row-flag]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const msg = messageById(btn.dataset.rowFlag);
-      if (msg && picked.has(msg.thread) && picked.size > 1) { bulkAction("flag"); return; }
-      toggleFlag(btn.dataset.rowFlag);
-    };
-  });
-  all("[data-row-pin]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      togglePin(btn.dataset.rowPin);
-    };
-  });
-  all("[data-row-unsnooze]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const conv = conversationFor(btn.dataset.rowUnsnooze);
-      if (!conv) return;
-      const ids = new Set(conv.messages.map(m => m.id));
-      saveSnoozes(loadSnoozes().map(item => Object.assign({}, item, { ids: (item.ids || []).filter(id => !ids.has(id)) })).filter(item => item.ids.length));
-      moveConversation(conv, "inbox");
-      toastMove("Back in the Inbox");
-    };
-  });
-  all("[data-row-archive]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const msg = messageById(btn.dataset.rowArchive);
-      if (msg && picked.has(msg.thread)) { bulkAction("archive"); return; }
-      const conv = conversationFor(btn.dataset.rowArchive);
-      if (!conv) return;
-      moveConversation(conv, "archive");
-      toastMove("Archived");
-    };
-  });
-  all("[data-row-delete]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const msg = messageById(btn.dataset.rowDelete);
-      if (msg && picked.has(msg.thread)) { bulkAction("delete"); return; }
-      deleteListed(btn.dataset.rowDelete, btn.dataset.rowOnly === "1");
-    };
-  });
-  all("[data-mail-group]").forEach(btn => {
-    btn.onclick = () => {
-      const id = btn.dataset.mailGroup;
-      const opening = collapsedMailGroups.has(id);
-      setMailGroupFolded(id, !opening);
-      renderList();
-      if (opening && id === "older") {
-        if (searchActive()) loadOlderSearch();
-        else loadOlderPages();
-      }
-    };
-  });
-  all(".twist").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const id = btn.dataset.twist;
-      if (openThreads.has(id)) openThreads.delete(id);
-      else openThreads.add(id);
-      renderList();
-    };
-  });
-  all("[data-open-mail-file]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const id = btn.dataset.fileMsg;
-      const unknown = btn.dataset.fileUnknown === "1";
-      selectListedMessage(id);
-      if (unknown) return;
-      const msg = messageById(id);
-      if (msg) openAttachment(msg, { id: btn.dataset.fileId || "", name: btn.dataset.fileName || "" });
-    };
-  });
-  all("[data-file-more]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      selectListedMessage(btn.dataset.fileMsg);
-    };
-  });
-  all("[data-mail-group]").forEach(btn => {
-    btn.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      showListGroupMenu(ev.clientX, ev.clientY);
-    });
-  });
-  all(".conv-title[data-id]").forEach(btn => {
-    btn.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      showRowMenu(ev.clientX, ev.clientY, btn.dataset.id, false);
-    });
-    btn.onclick = (ev) => {
-      if (ev.ctrlKey || ev.metaKey) return togglePick(btn.dataset.thread);
-      if (ev.shiftKey) return pickRange(btn.dataset.thread);
-      if (picked.size) { picked.clear(); pickAnchor = null; }
-      selectListedMessage(btn.dataset.id);
-    };
-  });
-  all(".row[data-id]").forEach(btn => {
-    btn.draggable = true;
-    btn.addEventListener("dragstart", (ev) => {
-      draggedMail = { id: btn.dataset.id, child: btn.classList.contains("child") };
-      ev.dataTransfer.effectAllowed = "move";
-      ev.dataTransfer.setData("text/plain", "");
-      startMailGhost(btn, ev);
-    });
-    btn.addEventListener("dragend", () => {
-      draggedMail = null;
-      endMailGhost();
-      folderPane.querySelectorAll(".drop-into").forEach(el => el.classList.remove("drop-into"));
-    });
-    btn.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      showRowMenu(ev.clientX, ev.clientY, btn.dataset.id, btn.classList.contains("child"));
-    });
-    btn.onclick = (ev) => {
-      // A double-click opens the message in a window of its own, as Outlook
-      // does. Counted on the click: the first one repaints the row, and a
-      // browser sends no dblclick to a row that was replaced under it.
-      if (ev.detail === 2 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !sideWindow) return popOutMessage(btn.dataset.id);
-      if ((ev.ctrlKey || ev.metaKey) && !btn.classList.contains("child")) return togglePick(btn.dataset.thread);
-      if (ev.shiftKey && !btn.classList.contains("child")) return pickRange(btn.dataset.thread);
-      if (picked.size) { picked.clear(); pickAnchor = null; }
-      selectListedMessage(btn.dataset.id);
-    };
-  });
+  const twist = listTarget(ev, ".twist");
+  if (twist) {
+    ev.preventDefault();
+    const id = twist.dataset.twist;
+    if (openThreads.has(id)) openThreads.delete(id);
+    else openThreads.add(id);
+    renderList();
+    return;
+  }
+  const file = listTarget(ev, "[data-open-mail-file]");
+  if (file) {
+    ev.preventDefault();
+    const id = file.dataset.fileMsg;
+    const unknown = file.dataset.fileUnknown === "1";
+    selectListedMessage(id);
+    if (unknown) return;
+    const msg = messageById(id);
+    if (msg) openAttachment(msg, { id: file.dataset.fileId || "", name: file.dataset.fileName || "" });
+    return;
+  }
+  const more = listTarget(ev, "[data-file-more]");
+  if (more) {
+    ev.preventDefault();
+    selectListedMessage(more.dataset.fileMsg);
+    return;
+  }
+  if (listTarget(ev, "#list-older")) {
+    if (searchActive()) loadOlderSearch();
+    else loadOlderPages();
+    return;
+  }
+  const title = listTarget(ev, ".conv-title[data-id]");
+  if (title) {
+    if (ev.ctrlKey || ev.metaKey) return togglePick(title.dataset.thread);
+    if (ev.shiftKey) return pickRange(title.dataset.thread);
+    if (picked.size) { picked.clear(); pickAnchor = null; }
+    selectListedMessage(title.dataset.id);
+    return;
+  }
+  const row = listTarget(ev, ".row[data-id]");
+  if (!row) return;
+  // A double-click opens the message in a window of its own, as Outlook
+  // does. Counted on the click: the first one repaints the row, and a
+  // browser sends no dblclick to a row that was replaced under it.
+  if (ev.detail === 2 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !sideWindow) return popOutMessage(row.dataset.id);
+  if ((ev.ctrlKey || ev.metaKey) && !row.classList.contains("child")) return togglePick(row.dataset.thread);
+  if (ev.shiftKey && !row.classList.contains("child")) return pickRange(row.dataset.thread);
+  if (picked.size) { picked.clear(); pickAnchor = null; }
+  selectListedMessage(row.dataset.id);
 }
+
+function onListMenu(ev) {
+  const group = listTarget(ev, "[data-mail-group]");
+  if (group) {
+    ev.preventDefault();
+    showListGroupMenu(ev.clientX, ev.clientY);
+    return;
+  }
+  const title = listTarget(ev, ".conv-title[data-id]");
+  if (title) {
+    ev.preventDefault();
+    showRowMenu(ev.clientX, ev.clientY, title.dataset.id, false);
+    return;
+  }
+  const row = listTarget(ev, ".row[data-id]");
+  if (!row) return;
+  ev.preventDefault();
+  showRowMenu(ev.clientX, ev.clientY, row.dataset.id, row.classList.contains("child"));
+}
+
+function onListDragStart(ev) {
+  const row = listTarget(ev, ".row[data-id]");
+  if (!row) return;
+  draggedMail = { id: row.dataset.id, child: row.classList.contains("child") };
+  ev.dataTransfer.effectAllowed = "move";
+  ev.dataTransfer.setData("text/plain", "");
+  startMailGhost(row, ev);
+}
+
+function onListDragEnd() {
+  draggedMail = null;
+  endMailGhost();
+  folderPane.querySelectorAll(".drop-into").forEach(el => el.classList.remove("drop-into"));
+}
+
+function bindListClicks() {
+  const box = document.getElementById("rows");
+  if (!box || box.dataset.clicks === "1") return;
+  box.dataset.clicks = "1";
+  box.addEventListener("click", onListClick);
+  box.addEventListener("contextmenu", onListMenu);
+  box.addEventListener("dragstart", onListDragStart);
+  box.addEventListener("dragend", onListDragEnd);
+}
+bindListClicks();
 
 // ---- Several conversations at once ----
 const picked = new Set();

@@ -4627,6 +4627,35 @@ test("a reply popped out shows the message it answers, open", { fake: true }, as
   expect(tall > 500, "folded away, the reply fills the window again", tall);
 });
 
+test("a list paint does not bind the rows again", { fake: true }, async ({ p }) => {
+  const bound = await p.evaluate(() => {
+    view = "mail";
+    render();
+    const box = document.getElementById("rows");
+    let added = 0;
+    const orig = box.addEventListener.bind(box);
+    box.addEventListener = function (type) {
+      if (type === "click" || type === "contextmenu" || type === "dragstart" || type === "dragend") added += 1;
+      return orig.apply(box, arguments);
+    };
+    render();
+    const row = box.querySelector(".row[data-id]");
+    return { added, clicks: box.dataset.clicks, rows: box.querySelectorAll(".row").length, own: !!(row && row.onclick), drag: row && row.draggable };
+  });
+  same(bound.added, 0, "painting again adds no click, menu or drag listener");
+  same(bound.clicks, "1", "the list was bound once");
+  same(bound.own, false, "a row has no listener of its own");
+  same(bound.drag, true, "a row can still be dragged");
+  expect(bound.rows > 0, "the rows are still there", bound);
+  await p.click("#rows .row");
+  await wait(200);
+  const open = await p.evaluate(() => {
+    const row = document.querySelector("#rows .row[aria-current='true']");
+    return !!(row && document.querySelector(".reading .message, #reading .mail, .letter"));
+  });
+  expect(open, "clicking a row still opens it");
+});
+
 test("list rows keep their element when selected or read, and rows off screen are not laid out (#80)", { fake: true }, async ({ p }) => {
   await wait(400);
   await p.evaluate(() => { window.__row = document.querySelector('.row[data-id="m1"]'); window.__wrap = window.__row.closest(".conv"); });
