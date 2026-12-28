@@ -238,7 +238,10 @@ mod tests {
             filled: Vec::new(),
             anchored: RefCell::new(false),
         };
-        let err = catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).unwrap_err();
+        let err = match catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache) {
+            Err(err) => err,
+            Ok(_) => panic!("a 502 should stay an error"),
+        };
         assert!(err.contains("(502"));
         assert!(!*cache.cleared.borrow());
         assert!(cache.link.borrow().is_some());
