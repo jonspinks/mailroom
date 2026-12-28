@@ -556,10 +556,14 @@ fn catch_up_gmail(email: &str, folder_id: &str, full_since: &str) -> Result<Fold
         if google::trusted_history_link(&link) {
             match google::pull(email, folder_id, &link) {
                 Ok(delta) => {
+                    // Patches first: the history link moves on in apply_delta.
+                    let patched = store::patch_messages(email, folder_id, &delta.patched)?;
                     store::apply_delta(email, folder_id, &delta.removed, &delta.changed, &delta.link)?;
+                    let mut changed = delta.changed;
+                    changed.extend(patched);
                     let mut removed = delta.removed;
                     removed.extend(reconcile_gmail_if_due(email, folder_id, full_since));
-                    return Ok(FolderCatchUp { removed, changed: delta.changed, replaced: false });
+                    return Ok(FolderCatchUp { removed, changed, replaced: false });
                 }
                 Err(err) if google::history_gone(&err) => store::clear_delta_link(email, folder_id)?,
                 Err(err) => return Err(err),
