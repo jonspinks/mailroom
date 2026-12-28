@@ -54,10 +54,7 @@ calendar drag, a series asks only when you save or delete, and a full day
 shows how many more. A Gmail message set to send later still goes if
 Mailroom was quit, the next time you open it.
 
-**New in 3.0.** The list is scanned by subject. The sender is quieter, the
-preview is quieter still, and an unread subject is the full colour of the
-text. The open row is a light wash of the accent. The message itself has
-more room, and so does the gap above a reply.
+**New in 3.0.** The list is scanned by subject, and the type is large enough for a day of reading. A subject is 15px, the letter is 16px, and an unread subject is the full colour of the text. The open row is a quiet wash of the accent. The message, the reply and the address chips have more room. Compact and roomy stay a choice.
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
