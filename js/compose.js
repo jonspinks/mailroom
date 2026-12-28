@@ -3939,16 +3939,15 @@ function confirmDiscard(done) {
       </div>
     </form>`;
   document.body.appendChild(layer);
+  let release = () => {};
   const close = () => {
-    document.removeEventListener("keydown", onKey);
+    release();
     layer.remove();
   };
-  function onKey(ev) {
-    if (ev.key !== "Escape") return;
-    ev.preventDefault();
-    close();
-  }
-  document.addEventListener("keydown", onKey);
+  release = holdFocus(layer.querySelector(".dialog"), {
+    onEscape: close,
+    first: layer.querySelector("[data-discard-dismiss]")
+  });
   layer.querySelectorAll("[data-discard-dismiss]").forEach(el => {
     el.addEventListener("click", (ev) => {
       ev.preventDefault();
@@ -3960,7 +3959,6 @@ function confirmDiscard(done) {
     close();
     done();
   });
-  layer.querySelector(".primary").focus();
 }
 
 function confirmCloseCompose({ save, discard }) {
@@ -3979,18 +3977,16 @@ function confirmCloseCompose({ save, discard }) {
       </div>
     </form>`;
   document.body.appendChild(layer);
+  let release = () => {};
   const close = () => {
-    document.removeEventListener("keydown", onKey);
+    release();
     layer.remove();
   };
-  function onKey(ev) {
-    if (ev.key !== "Escape") return;
-    ev.preventDefault();
-    close();
-  }
-  document.addEventListener("keydown", onKey);
+  release = holdFocus(layer.querySelector(".dialog"), {
+    onEscape: close,
+    first: layer.querySelector("[data-close-cancel]")
+  });
   layer.querySelectorAll("[data-close-cancel]").forEach(el => el.addEventListener("click", (ev) => { ev.preventDefault(); close(); }));
   layer.querySelector("[data-close-discard]").addEventListener("click", (ev) => { ev.preventDefault(); close(); discard(); });
   layer.querySelector("form").addEventListener("submit", (ev) => { ev.preventDefault(); close(); save(); });
-  layer.querySelector(".primary").focus();
 }

@@ -1317,17 +1317,11 @@ function categoryDialog(color) {
     document.body.appendChild(layer);
     const input = layer.querySelector("#name-dialog-input");
     const done = (value) => {
-      document.removeEventListener("keydown", onKey, true);
+      release();
       layer.remove();
       resolve(value);
     };
-    function onKey(ev) {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      done(null);
-    }
-    document.addEventListener("keydown", onKey, true);
+    const release = holdFocus(layer.querySelector(".dialog"), { onEscape: () => done(null), first: input });
     layer.querySelectorAll("[data-choose-dismiss]").forEach(el => { el.onclick = () => done(null); });
     layer.querySelector("form").addEventListener("submit", ev => {
       ev.preventDefault();
@@ -1336,7 +1330,6 @@ function categoryDialog(color) {
       const chosen = layer.querySelector("[name=cat-colour]:checked");
       done({ name, color: chosen ? chosen.value : color });
     });
-    input.focus();
   });
 }
 
@@ -2512,7 +2505,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.5.1";
+const APP_VERSION = "3.6.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

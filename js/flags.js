@@ -240,16 +240,14 @@ function flagDateDialog(day) {
       </form>`;
     document.body.appendChild(layer);
     const input = layer.querySelector("#flag-date-input");
-    const done = value => { document.removeEventListener("keydown", onKey, true); layer.remove(); resolve(value); };
-    function onKey(ev) { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); done(null); } }
-    document.addEventListener("keydown", onKey, true);
+    const done = value => { release(); layer.remove(); resolve(value); };
+    const release = holdFocus(layer.querySelector(".dialog"), { onEscape: () => done(null), first: input });
     layer.querySelectorAll("[data-choose-dismiss]").forEach(el => { el.onclick = () => done(null); });
     layer.querySelector("form").addEventListener("submit", ev => {
       ev.preventDefault();
       if (/^\d{4}-\d{2}-\d{2}$/.test(input.value)) done(input.value);
       else input.focus();
     });
-    input.focus();
   });
 }
 

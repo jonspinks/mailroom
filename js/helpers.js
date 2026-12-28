@@ -57,6 +57,95 @@ function placeMenu(menu, x, y) {
   const rect = menu.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(x, innerWidth - rect.width - 8)) + "px";
   menu.style.top = Math.max(8, Math.min(y, innerHeight - rect.height - 8)) + "px";
+  armMenu(menu);
+}
+
+// The controls Tab can reach inside a dialog or a menu.
+function focusables(root) {
+  return [...root.querySelectorAll("button, a[href], input, select, textarea")].filter(el => !el.disabled && !el.closest("[hidden]"));
+}
+
+// Keep Tab inside a dialog, close it on Escape, and put the focus back
+// where it was. `first` is the safe control: Cancel, or the field being
+// filled in. A destructive button is never the one that opens focused.
+function holdFocus(root, { onEscape, first }) {
+  const back = document.activeElement;
+  const start = first && root.contains(first) ? first : focusables(root)[0];
+  if (start) start.focus({ preventScroll: true });
+  function onKey(ev) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      onEscape();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const list = focusables(root);
+    if (!list.length) { ev.preventDefault(); return; }
+    const at = list.indexOf(document.activeElement);
+    const next = ev.shiftKey ? (at <= 0 ? list.length - 1 : at - 1) : (at < 0 || at >= list.length - 1 ? 0 : at + 1);
+    ev.preventDefault();
+    list[next].focus();
+  }
+  document.addEventListener("keydown", onKey, true);
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKey, true);
+    if (back && back.isConnected && typeof back.focus === "function") back.focus();
+  };
+}
+
+// One menu. Arrow keys move, Tab stays inside, Escape closes it, and the
+// focus returns to what was open before the menu. A second menu keeps that
+// place instead of remembering a row that is about to be replaced.
+let menuKeys = null;
+let menuBack = null;
+
+function armMenu(menu) {
+  if (menuKeys) menuKeys();
+  const current = document.activeElement;
+  if (!menuBack || !menuBack.isConnected || menu.contains(menuBack)) {
+    if (current && current.isConnected && !menu.contains(current)) menuBack = current;
+  }
+  const items = () => focusables(menu);
+  const list = items();
+  if (list[0]) list[0].focus({ preventScroll: true });
+  function onKey(ev) {
+    if (menu.hidden) return;
+    const row = items();
+    if (!row.length) return;
+    let at = row.indexOf(document.activeElement);
+    if (at < 0) at = 0;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Tab") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const down = ev.key === "ArrowDown" || (ev.key === "Tab" && !ev.shiftKey);
+      row[down ? (at + 1) % row.length : (at - 1 + row.length) % row.length].focus();
+    } else if (ev.key === "Home" || ev.key === "End") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      row[ev.key === "Home" ? 0 : row.length - 1].focus();
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideRowMenu();
+    }
+  }
+  document.addEventListener("keydown", onKey, true);
+  function drop() {
+    document.removeEventListener("keydown", onKey, true);
+    if (menuKeys === drop) menuKeys = null;
+  }
+  menuKeys = drop;
+}
+
+function disarmMenu() {
+  if (menuKeys) menuKeys();
+  const back = menuBack;
+  menuBack = null;
+  if (back && back.isConnected && typeof back.focus === "function") back.focus();
 }
 
 function label(key) {
@@ -127,24 +216,19 @@ function chooseDialog(title, note, choices) {
       </div>`;
     document.body.appendChild(layer);
     const done = (value) => {
-      document.removeEventListener("keydown", onKey, true);
+      release();
       layer.remove();
       resolve(value);
     };
-    function onKey(ev) {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      done(null);
-    }
-    document.addEventListener("keydown", onKey, true);
+    const release = holdFocus(layer.querySelector(".dialog"), {
+      onEscape: () => done(null),
+      first: layer.querySelector("[data-choose-dismiss]")
+    });
     layer.addEventListener("click", ev => {
       const pick = ev.target.closest("[data-choose]");
       if (pick) return done(pick.dataset.choose);
       if (ev.target.closest("[data-choose-dismiss]")) done(null);
     });
-    const first = layer.querySelector("[data-choose]");
-    if (first) first.focus();
   });
 }
 
@@ -165,17 +249,12 @@ function nameDialog(title, note, value, okLabel) {
     document.body.appendChild(layer);
     const input = layer.querySelector("#name-dialog-input");
     const done = (text) => {
-      document.removeEventListener("keydown", onKey, true);
+      release();
       layer.remove();
       resolve(text);
     };
-    function onKey(ev) {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      done(null);
-    }
-    document.addEventListener("keydown", onKey, true);
+    const release = holdFocus(layer.querySelector(".dialog"), { onEscape: () => done(null), first: input });
+    input.select();
     layer.querySelector("form").addEventListener("submit", ev => {
       ev.preventDefault();
       const text = input.value.trim();
@@ -183,8 +262,6 @@ function nameDialog(title, note, value, okLabel) {
       else input.focus();
     });
     layer.addEventListener("click", ev => { if (ev.target.closest("[data-choose-dismiss]")) done(null); });
-    input.focus();
-    input.select();
   });
 }
 
@@ -246,9 +323,11 @@ function pickTime(title, note, presets, verb) {
         <div class="dialog-actions"><button class="ghost" type="button" data-choose-dismiss>Cancel</button><button class="primary" type="button" id="pick-ok">${esc(verb || "OK")}</button></div>
       </div>`;
     document.body.appendChild(layer);
-    const done = value => { document.removeEventListener("keydown", onKey, true); layer.remove(); resolve(value); };
-    function onKey(ev) { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); done(null); } }
-    document.addEventListener("keydown", onKey, true);
+    const done = value => { release(); layer.remove(); resolve(value); };
+    const release = holdFocus(layer.querySelector(".dialog"), {
+      onEscape: () => done(null),
+      first: layer.querySelector("[data-choose-dismiss]")
+    });
     layer.addEventListener("click", ev => {
       const preset = ev.target.closest("[data-preset]");
       if (preset) return done(presets[Number(preset.dataset.preset)].when);
@@ -347,17 +426,12 @@ function linkDialog({ href, text, editing }) {
     const hrefInput = form.querySelector("[name=href]");
     const textInput = form.querySelector("[name=text]");
     const done = (value) => {
-      document.removeEventListener("keydown", onKey, true);
+      release();
       layer.remove();
       resolve(value);
     };
-    function onKey(ev) {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      done(null);
-    }
-    document.addEventListener("keydown", onKey, true);
+    const release = holdFocus(form, { onEscape: () => done(null), first: hrefInput });
+    hrefInput.select();
     layer.addEventListener("click", ev => {
       if (ev.target.closest("[data-link-remove]")) return done("remove");
       if (ev.target.closest("[data-link-dismiss]")) done(null);
@@ -374,8 +448,6 @@ function linkDialog({ href, text, editing }) {
       }
       done({ href: address, text: textInput.value.trim() || hrefInput.value.trim() });
     };
-    hrefInput.focus();
-    hrefInput.select();
   });
 }
 

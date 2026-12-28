@@ -966,5 +966,6 @@ function showEventMenu(x, y, id, kind) {
 function hideRowMenu() {
   const menu = document.getElementById("row-menu");
   if (menu) menu.hidden = true;
+  disarmMenu();
   if (categoryPending) flushCategoryPicks();
 }
