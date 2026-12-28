@@ -37,7 +37,9 @@
         window.__reachLeft -= 1;
         return Promise.reject("Could not reach Google.");
       }
-      return window.__slowSync ? new Promise(r => setTimeout(() => r({ name: "Jon", email: "jon@example.com", messages: window.__inbox.map(m => Object.assign({}, m, { bodyHtml: "" })), folders, fromCache: false }), window.__slowSync)) : ({ name: "Jon", email: "jon@example.com", messages: window.__inbox.map(m => Object.assign({}, m, { bodyHtml: "" })), folders, fromCache: false });
+      const base = { name: "Jon", email: "jon@example.com", messages: window.__inbox.map(m => Object.assign({}, m, { bodyHtml: "" })), folders, fromCache: false };
+      const payload = window.__inboxDelta ? Object.assign({}, base, window.__inboxDelta) : base;
+      return window.__slowSync ? new Promise(r => setTimeout(() => r(payload), window.__slowSync)) : payload;
     },
     backfill_mail: () => {
       const batches = window.__backfill || [];
