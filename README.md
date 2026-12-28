@@ -106,6 +106,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.10.** A list paint builds a row again only when that row changed.
 
+**New in 3.10.11.** A few opened letters stay. An older one is read again from the cache.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

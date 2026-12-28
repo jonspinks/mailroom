@@ -81,6 +81,40 @@ function settleOpenFolder() {
   }
 }
 
+// A few opened letters stay on the message. An older one is dropped and
+// read again from the cache the next time it is opened (#293).
+const BODY_KEPT = 24;
+const bodyOrder = [];
+
+function bodyOnScreen(m) {
+  if (!m || m.draft || m.pendingSend) return true;
+  const open = selected && messageById(selected);
+  return !!(open && open.account === m.account && (open.id === m.id || (open.thread && open.thread === m.thread)));
+}
+
+function rememberOpenedBody(m) {
+  if (!m || !m.live || m.draft || m.pendingSend || m.needsBody || !m.bodyHtml || m.id == null || m.id === "") return;
+  const key = m.account + "\n" + m.id;
+  const at = bodyOrder.indexOf(key);
+  if (at >= 0) bodyOrder.splice(at, 1);
+  bodyOrder.push(key);
+  let skipped = 0;
+  while (bodyOrder.length - skipped > BODY_KEPT) {
+    const old = bodyOrder[skipped];
+    const cut = old.indexOf("\n");
+    const message = messageById(old.slice(cut + 1), old.slice(0, cut));
+    if (message && bodyOnScreen(message)) {
+      skipped += 1;
+      continue;
+    }
+    bodyOrder.splice(skipped, 1);
+    if (message && message.bodyHtml && !message.needsBody) {
+      message.bodyHtml = "";
+      message.needsBody = true;
+    }
+  }
+}
+
 // A sync's copy of a message carries no file list (a delta row has none), so
 // the files already fetched for it stay, as its body does (2026-11-27: an
 // opened message was marked read, the next sync replaced it, and its six
@@ -90,6 +124,7 @@ function keepOpenedParts(prev, next) {
   if (next.needsBody && prev.bodyHtml && !prev.needsBody) {
     next.bodyHtml = prev.bodyHtml;
     next.needsBody = false;
+    rememberOpenedBody(next);
   }
   if (!messageFiles(next).length && messageFiles(prev).length && next.hasAttachment !== false) {
     next.files = prev.files;
@@ -328,6 +363,7 @@ async function ensureMessageBody(message) {
   if (!current || !current.needsBody) return;
   current.bodyHtml = html || "<p></p>";
   current.needsBody = false;
+  rememberOpenedBody(current);
   if (readingShowsMessage(current)) paintReadingSoon();
 }
 
@@ -435,6 +471,7 @@ function replaceFolderMessages(accountId, boxKey, items) {
     if (message.needsBody && kept) {
       message.bodyHtml = kept;
       message.needsBody = false;
+      rememberOpenedBody(message);
     }
     messages.push(keepOpenedParts(keptOpened.get(message.id), message));
   });
