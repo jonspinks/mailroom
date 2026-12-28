@@ -5136,6 +5136,25 @@ test("the folder pane resizes from its edge, and remembers", { fake: true }, asy
   expect(await p.$eval(".rail", e => !!e.closest("#folders")), "the view tabs sit in the folder pane");
 });
 
+test("a paint that changes no folder leaves the folder buttons in place", { fake: true }, async ({ p }) => {
+  const kept = await p.evaluate(() => {
+    const btn = document.querySelector('#folder-nav .acct-item[data-box="inbox"]');
+    btn.dataset.kept = "1";
+    render();
+    const again = document.querySelector('#folder-nav .acct-item[data-box="inbox"]');
+    return !!(again && again.dataset.kept === "1");
+  });
+  same(kept, true, "choosing a message does not rebuild the folder pane");
+  const moved = await p.evaluate(() => {
+    box = "sent";
+    render();
+    const sent = document.querySelector('#folder-nav .acct-item[data-box="sent"]');
+    const inbox = document.querySelector('#folder-nav .acct-item[data-box="inbox"]');
+    return { current: sent && sent.getAttribute("aria-current"), kept: !!(inbox && inbox.dataset.kept) };
+  });
+  same(moved, { current: "true", kept: false }, "changing folder still rebuilds the pane");
+});
+
 test("Mail, Calendar and People are tabs at the top of the folder pane, with no rail column", { fake: true }, async ({ p }) => {
   const layout = () => p.evaluate(() => {
     const box = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: Math.round(r.x), y: Math.round(r.y) } : null; };

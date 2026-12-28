@@ -942,10 +942,24 @@ function calendarSidebarHtml() {
   return ownHtml + sharedHtml;
 }
 
+let folderPaint = "";
+
+// A paint that does not change the folders leaves the buttons in place.
+// Replacing them dropped the keyboard focus and the hover, and rebound
+// every section, on a click that only opened a message.
+function commitFolderHtml(html, keepScroll) {
+  if (html === folderPaint) return false;
+  const scroll = keepScroll ? folders.scrollTop : 0;
+  folderPaint = html;
+  folders.innerHTML = html;
+  if (keepScroll) folders.scrollTop = scroll;
+  return true;
+}
+
 function renderFolders() {
   paintSlimFavorites();
   if (view === "settings") {
-    folders.innerHTML = `
+    const html = `
       <h2 class="settings-nav-title">Settings</h2>
       <button class="nav-item" type="button" id="settings-accounts" aria-current="${settingsPage === "accounts" || settingsPage === "add-account" || settingsPage === "account"}">Accounts</button>
       <button class="nav-item" type="button" id="settings-appearance" aria-current="${settingsPage === "appearance"}">Appearance</button>
@@ -961,6 +975,7 @@ function renderFolders() {
       <button class="nav-item" type="button" id="settings-software" aria-current="${settingsPage === "software"}">Software${updateWaiting ? ' <span class="update-dot" title="An update is available"></span>' : ""}</button>
       ${omarchyLook ? `<button class="nav-item" type="button" id="settings-omarchy" aria-current="${settingsPage === "omarchy"}">Omarchy</button>` : ""}
     `;
+    if (!commitFolderHtml(html)) return;
     const omarchyNav = folders.querySelector("#settings-omarchy");
     if (omarchyNav) omarchyNav.onclick = () => { settingsPage = "omarchy"; render(); };
     folders.querySelector("#settings-software").onclick = () => { settingsPage = "software"; render(); };
@@ -980,7 +995,7 @@ function renderFolders() {
   if (view === "people") {
     const peopleIds = profileEntries();
     const count = (id) => contacts.filter(c => accountInProfile(c.account) && (id === "all" || c.account === id)).length;
-    folders.innerHTML = `
+    const html = `
       ${profileSwitchHtml()}
       <button class="new-mail" type="button" id="new-contact">New contact</button>
       <div class="acct-label">Contacts</div>
@@ -998,6 +1013,7 @@ function renderFolders() {
       </button>`).join("")}
       <button class="show-all" type="button" id="new-clist">New contact list</button>` : ""}
     `;
+    if (!commitFolderHtml(html)) return;
     folders.querySelector("#new-contact").onclick = () => openContactForm();
     const newList = folders.querySelector("#new-clist");
     if (newList) newList.onclick = () => openContactListForm();
@@ -1020,8 +1036,7 @@ function renderFolders() {
     return;
   }
   if (view === "calendar") {
-    const folderScroll = folders.scrollTop;
-    folders.innerHTML = `
+    const html = `
       ${profileSwitchHtml()}
       <button class="new-mail" type="button" id="compose">New event</button>
       ${miniCalendarMarkup()}
@@ -1030,7 +1045,7 @@ function renderFolders() {
       ${calendarListLong() ? `<button class="show-all" type="button" id="show-all-cals">${moreCalendarsOpen ? "Show less" : "Show more"}</button>` : ""}
       ${calendarEntries().length ? `<button class="show-all add-cal" type="button" id="add-cal-menu"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Add calendar</button>` : ""}
     `;
-    folders.scrollTop = folderScroll;
+    if (!commitFolderHtml(html, true)) return;
     folders.querySelector("#compose").onclick = () => openEventForm();
     bindProfileSwitch(folders);
     folders.querySelector("#mini-prev").onclick = () => shiftMini(-1);
@@ -1066,8 +1081,7 @@ function renderFolders() {
   // is not one of them: it is already a folder, and it is the person's to
   // pin (feedback on 2.0).
   const tasks = hasAccounts ? ["task:flagged", "task:snoozed"].map(taskFavoriteButton).join("") : "";
-  const folderScroll = folders.scrollTop;
-  folders.innerHTML = `
+  const html = `
     ${profileSwitchHtml()}
     ${hasAccounts ? `<button class="new-mail" type="button" id="compose">New mail</button>` : ""}
     ${hasAccounts && (favs.length || tasks) ? `${sectionHead("fav", "Favorites", "Favorites")}${sectionOpen("fav") ? tasks + favs.map(item => favoriteButton(item.account, item.box)).join("") : ""}` : ""}
@@ -1077,7 +1091,7 @@ function renderFolders() {
       ${sectionOpen(id) ? accountFoldersHtml(id) + categoryFoldersHtml(id) + searchFoldersHtml(id) : ""}
     `).join("")}
   `;
-  folders.scrollTop = folderScroll;
+  if (!commitFolderHtml(html, true)) return;
   const compose = folders.querySelector("#compose");
   if (compose) compose.onclick = openCompose;
   bindProfileSwitch(folders);

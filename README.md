@@ -82,6 +82,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.8.1.** Copy as Markdown puts a letter on the clipboard the way Slack renders it. An assistant answer is drawn the same way. The list subject is 14.5px again, so more of it fits.
 
+**New in 3.9.** A paint that does not change the folders leaves them in place, so opening a message no longer drops the keyboard focus there.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
