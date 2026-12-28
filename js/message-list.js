@@ -742,6 +742,7 @@ async function moveFocus(list, to, always) {
   if (!live.length) return;
   const before = live.map(m => m.focus);
   live.forEach(m => { m.focus = to; });
+  invalidateConversations();
   render();
   const label = to === "other" ? "Other" : "Focused";
   const byAccount = new Map();
@@ -752,10 +753,12 @@ async function moveFocus(list, to, always) {
       await tauriInvoke("set_focus", { email: accounts[acctId].email, messageIds: items.map(m => m.id), message_ids: items.map(m => m.id), focus: to, alwaysSender: sender, always_sender: sender });
       if (always && sender) messages.forEach(m => { if (m.account === acctId && messageBox(m) === "inbox" && String(m.email || "").toLowerCase() === sender) m.focus = to; });
     }
+    invalidateConversations();
     toast(always ? "Mail from " + (live[0].from || live[0].email) + " goes to " + label + " from now on." : "Moved to " + label + ".");
     render();
   } catch (err) {
     live.forEach((m, i) => { m.focus = before[i]; });
+    invalidateConversations();
     render();
     toast(String(err && err.message || err || "That didn't move."));
   }
@@ -763,18 +766,33 @@ async function moveFocus(list, to, always) {
 
 const savedSearchHits = new Map();
 let convCache = null;
+let convCacheKey = "";
+
+function conversationKey() {
+  let pages = "";
+  folderPage.forEach((state, mark) => {
+    pages += mark + "\n" + (state.before || "") + "\n" + (state.beforeId || "") + "\n" + (state.more ? "1" : "0") + "\n";
+  });
+  return listKey() + "\n--\n" + pages;
+}
 
 function invalidateConversations() {
   convCache = null;
+  convCacheKey = "";
   if (listMemo) listMemo.conversations = null;
 }
 
 function conversations() {
-  if (listMemo && listMemo.conversations) return listMemo.conversations;
-  if (convCache) return convCache;
+  const key = conversationKey();
+  if (listMemo && listMemo.conversations && listMemo.key === key) return listMemo.conversations;
+  if (convCache && convCacheKey === key) return convCache;
   const list = groupedConversations();
   convCache = list;
-  if (listMemo) listMemo.conversations = list;
+  convCacheKey = key;
+  if (listMemo) {
+    listMemo.conversations = list;
+    listMemo.key = key;
+  }
   return list;
 }
 
@@ -2095,9 +2113,14 @@ function invalidateSearchHits() {
 
 function takeSearchHit(accountId, item, boxKey) {
   if (!item || !item.id) return;
-  searchResultIds.add(searchHitKey(accountId, item.id));
+  const key = searchHitKey(accountId, item.id);
+  const seen = searchResultIds.has(key);
+  searchResultIds.add(key);
   const existing = messages.find(m => m.account === accountId && m.id === item.id);
-  if (existing) return;
+  if (existing) {
+    if (!seen) invalidateConversations();
+    return;
+  }
   const message = liveMessage(accountId, item, boxKey || "inbox");
   message.searchCached = true;
   messages.push(message);

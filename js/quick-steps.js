@@ -136,12 +136,14 @@ async function applyMailState(changes) {
     }
     if (c.unread !== undefined) { c.m.unread = c.unread; noteUnread(); }
   });
+  invalidateConversations();
   if (!jobs.length) return true;
   render();
   for (let i = 0; i < jobs.length; i++) {
     if (await jobs[i].send() !== false) continue;
     // The refused one put itself back; the ones after it were never sent.
     jobs.slice(i + 1).forEach(job => job.revert());
+    invalidateConversations();
     render();
     return false;
   }

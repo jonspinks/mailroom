@@ -6427,6 +6427,28 @@ test("a mailto: link opens a filled-in message; --check-mail checks", { fake: tr
   same((await calls("sync_inbox")).length, 1, "checks for mail");
 });
 
+test("choosing a message does not group the list again", { fake: true }, async ({ p }) => {
+  await wait(400);
+  const counts = await p.evaluate(() => {
+    let n = 0;
+    const orig = groupedConversations;
+    groupedConversations = function () { n += 1; return orig.apply(this, arguments); };
+    markReadWhen = "never";
+    n = 0;
+    selected = "m2";
+    render();
+    const chose = n;
+    n = 0;
+    box = "sent";
+    render();
+    const folder = n;
+    n = 0;
+    setUnread([messages.find(m => m.id === "m1")], false, false);
+    return { chose, folder, read: n };
+  });
+  same(counts, { chose: 0, folder: 1, read: 1 }, "only a real change groups the list, and only once");
+});
+
 test("Mark as read: when opened is still the default", { fake: true }, async ({ p, calls }) => {
   await p.click('.row[data-id="m2"]'); await wait(400);
   same(await p.evaluate(() => messages.find(m => m.id === "m2").unread), false, "opening it marks it read straight away");
