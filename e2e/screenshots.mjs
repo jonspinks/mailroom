@@ -93,7 +93,7 @@ function stage(look) {
     Object.assign({ id: "launch", day: d(3), start: 10 * 60, end: 11 * 60, title: "Launch review", where: "Studio · Teams", tentative: true,
       notes: "Timeline, then the two open risks.", organizer: { name: "Priya Shah", email: team("Priya Shah") }, attendees: people }, tw),
     Object.assign({ id: "supplier", day: d(3), start: 15 * 60, end: 15 * 60 + 45, title: "Northgate supplier sync", where: "Google Meet" }, tw),
-    Object.assign({ id: "pickup", day: d(3), start: 16 * 60 + 30, end: 17 * 60, title: "School pickup", showAs: "free" }, home),
+    Object.assign({ id: "pickup", day: d(3), start: 16 * 60 + 30, end: 17 * 60 + 30, title: "School pickup", showAs: "free" }, home),
     Object.assign({ id: "allhands", day: d(4), start: 11 * 60, end: 12 * 60, title: "All hands", where: "Teams" }, tw)
   ];
   allday.length = 0;
