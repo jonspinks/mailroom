@@ -1290,6 +1290,35 @@ pub fn load_folder_headers(email: &str, folder_id: &str) -> Result<Vec<LiveMessa
     load_folder_messages(&conn, email.trim().to_lowercase().as_str(), folder_id.trim(), false)
 }
 
+/// Ids in one folder, for a backfill that only needs to know what is cached.
+pub fn folder_message_ids(email: &str, folder_id: &str) -> Result<std::collections::HashSet<String>, String> {
+    let email = email.trim().to_lowercase();
+    let folder_id = folder_id.trim();
+    let conn = reading()?;
+    let mut stmt = conn
+        .prepare_cached("select id from folder_messages where email = ?1 and folder_id = ?2")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt.query_map(params![email, folder_id], |row| row.get(0)).map_err(|err| err.to_string())?;
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        ids.insert(row.map_err(|err| err.to_string())?);
+    }
+    Ok(ids)
+}
+
+pub fn folder_message_count(email: &str, folder_id: &str) -> Result<usize, String> {
+    let email = email.trim().to_lowercase();
+    let folder_id = folder_id.trim();
+    let conn = reading()?;
+    conn.query_row(
+        "select count(*) from folder_messages where email = ?1 and folder_id = ?2",
+        params![email, folder_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count.max(0) as usize)
+    .map_err(|err| err.to_string())
+}
+
 /// One slice of a folder, newest first. `limit` of 0 or less is the whole folder.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
