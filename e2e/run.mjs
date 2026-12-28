@@ -2934,7 +2934,9 @@ test("undoing a Gmail archive from a view that isn't a label puts the Inbox labe
   same(await p.evaluate(() => messageBox(messages.find(x => x.id === "m1"))), "starred", "and it shows where it was");
 });
 
-test("undo is a stack, and an error stays until it is dismissed (#286)", { fake: true }, async ({ p }) => {
+// The sample meeting's reminder toast can arrive under the error and move its
+// Dismiss button as it is clicked (CI 2026-12-28).
+test("undo is a stack, and an error stays until it is dismissed (#286)", { fake: true, setup: () => { window.__noReminder = true; } }, async ({ p }) => {
   await p.evaluate(() => {
     moveConversation({ messages: [messages.find(m => m.id === "m1")] }, "trash");
     toastMove("Moved to Trash");
