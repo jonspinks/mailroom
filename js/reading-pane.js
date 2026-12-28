@@ -875,6 +875,7 @@ function renderReading() {
   const stepIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M11.200 2.800L4.800 11.200h4.400l-.6 6 6.600-8.800h-4.400z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
   const translateIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.800 5h8.400M7 3.200V5M9.400 5c-.6 3-2.800 5.400-6 6.800M4.800 7.400c1 1.800 2.600 3.200 4.600 4M9.800 16.800l3.500-8.400 3.500 8.400M11 14h4.600" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const clipIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 6.2 7.9 11.9a1.6 1.6 0 0 0 2.3 2.3l5.9-5.9a3 3 0 0 0-4.3-4.3l-6 6a4.4 4.4 0 0 0 6.2 6.2l5.2-5.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const copyMdIcon = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="7.2" y="6.2" width="8" height="10" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 12.4V4.8c0-.7.5-1.2 1.2-1.2H12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
   // While you write a reply the paperclip would read as yours; it lists
   // the thread's files, so it waits until you are reading again.
   const fileTotal = folderDraft || showReply ? 0 : shown.reduce((n, m) => n + (messageFiles(m).length || (m.hasAttachment ? 1 : 0)), 0);
@@ -903,6 +904,7 @@ function renderReading() {
         ${tool("forward", "Forward", forwardIcon)}
         ${fileBtn}
         ${aiConfigured() ? icon("translate", "Translate", translateIcon) : ""}
+        ${icon("copy-markdown", "Copy as Markdown", copyMdIcon)}
         ${icon("print", "Print (Ctrl+P)", printIcon)}`
     : (folderDraft || held)
     ? tool("delete", "Delete", deleteIcon)
@@ -933,6 +935,7 @@ function renderReading() {
           { id: "report-phish", label: "Report phishing", icon: phishIcon, when: conv.messages.some(canReportPhish) },
           ...stepsFor([conv.latest]).map(step => ({ id: "step-" + step.id, label: esc(step.name + (stepKeys(step) ? ` (${stepKeys(step)})` : "")), text: esc(step.name), icon: stepIcon, when: filing })),
           { id: "translate", label: "Translate", icon: translateIcon, when: aiConfigured() },
+          { id: "copy-markdown", label: "Copy as Markdown", icon: copyMdIcon, when: true, bar: false },
           { id: "print", label: "Print (Ctrl+P)", text: "Print", icon: printIcon, when: true }
         ].filter(c => c.when).map(c => Object.assign(c, { bar: c.bar === undefined ? onBar.has(c.id) : c.bar }));
         const barred = group => cmds.filter(c => c.bar && (c.group || "act") === group).map(c => tool(c.id, c.label, c.icon, c.text)).join("");
@@ -1028,6 +1031,8 @@ function renderReading() {
   if (forward) forward.onclick = () => startForward(replyTarget);
   const print = document.getElementById("print");
   if (print) print.onclick = () => printMessage(replyTarget);
+  const copyMd = document.getElementById("copy-markdown");
+  if (copyMd) copyMd.onclick = () => copyMessageMarkdown(replyTarget);
   loadSteps().forEach(step => {
     const btn = document.getElementById("step-" + step.id);
     if (btn) btn.onclick = () => runQuickStep(step, conv.messages.filter(m => messageBox(m) === messageBox(conv.latest)));
@@ -2915,7 +2920,11 @@ function letterCacheKey(message) {
 
 function letterHtml(message) {
   if (message && message.needsBody) return `<p>${esc(message.preview || message.body || "")}</p>`;
-  if (!message || !message.bodyHtml) return `<p>${esc((message && message.body) || "")}</p>`;
+  if (!message || !message.bodyHtml) {
+    const text = (message && message.body) || "";
+    if (looksLikeMarkdown(text)) return `<div class="md-copy">${markdownHtml(text, true)}</div>`;
+    return `<p>${esc(text)}</p>`;
+  }
   if (!allowRemoteFor(message) && remotePictureMode() !== "never" && trustedByFrom(message)
       && remoteMailHtml(message.bodyHtml, false).blocked) checkSender(message);
   const key = letterCacheKey(message);

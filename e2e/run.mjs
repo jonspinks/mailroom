@@ -4581,7 +4581,7 @@ test("the message window shows just that message, polls nothing, and answers in 
     reading: Math.round(document.querySelector("#reading").getBoundingClientRect().width) === innerWidth
   }));
   same(shown, { list: "none", folders: "none", top: "none", reading: true }, "only the reading pane, the window's width");
-  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only actions that leave the mailbox alone");
+  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "copy-markdown", "print"], "only actions that leave the mailbox alone");
   same(await p.evaluate(async () => await storeRead("read-pop")), "", "the hand-off is not left in storage");
   await wait(1500);
   for (const cmd of ["sync_inbox", "saved_inbox", "backfill_mail", "sync_folder", "sync_calendar", "check_update", "take_launch_request", "report_unread", "apply_mail"]) {
@@ -4924,6 +4924,11 @@ test("compose: Markdown is told from ordinary text, and turned into formatting",
   same(await made("[a](https://example.org/x_(y)) [b](javascript:alert(1)) <https://example.org>"), '<p><a href="https://example.org/x_(y)">a</a> [b](javascript:alert(1)) <a href="https://example.org">https://example.org</a></p>', "web links only");
   same(await made("<img src=x onerror=alert(1)> **<b>x</b>**\nsnake_case_name 2*3*4 \\*kept\\*"), "<p>&lt;img src=x onerror=alert(1)&gt; <b>&lt;b&gt;x&lt;/b&gt;</b></p><p>snake_case_name 2*3*4 *kept*</p>", "HTML in it stays text, and so do names and sums");
   // Long and awkward text must not hang the window.
+  const shown = async (text) => p.evaluate(t => markdownHtml(t, true), text);
+  same(await shown("# Plan\n\nHello **big** and `a<b`\n\n> a quote\n> still"), "<h2>Plan</h2><p>Hello <b>big</b> and <code>a&lt;b</code></p><blockquote><p>a quote</p><p>still</p></blockquote>", "the reading view is headings, code and a quote");
+  const copied = async (html) => p.evaluate(t => htmlToMarkdown(t), html);
+  same(await copied('<p>Hello <b>there</b> and <a href="https://example.org/plan">the plan</a></p><ul><li>milk</li><li>eggs</li></ul><pre>ls</pre>'), "Hello **there** and [the plan](https://example.org/plan)\n\n- milk\n- eggs\n\n```\nls\n```", "a letter copies as Markdown Slack can render");
+  same(await copied('<div>line one</div><div><span style="font-weight: bold">line</span> two</div>'), "line one\n**line** two", "Outlook lines stay lines, and a bold span stays bold");
   const took = await p.evaluate(() => { const t = performance.now(); for (const x of ["*", "**a", "[", "`", "_a", "[a](https://", "- a\n  "]) { const s = x.repeat(Math.floor(20000 / x.length)); looksLikeMarkdown(s); markdownHtml(s); } return performance.now() - t; });
   expect(took < 3000, "awkward text is quick", took);
 });
@@ -6900,7 +6905,7 @@ test("a saved message (.eml) opens in a message window, with its files from the 
   await p.goto(p.url().split(/[?#]/)[0] + "?" + popped[0].query, { waitUntil: "load" }); await wait(1600);
   expect(await p.$eval("#reading", e => e.textContent.includes("Saved body text") && e.textContent.includes("Ada Stone")), "the message shows");
   same(await p.evaluate(() => window.__pwned || 0), 0, "its body is cleaned like any other");
-  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "print"], "only Reply, Forward, files and Print");
+  same(await p.$$eval("#reading .toolbar button", bs => bs.map(b => b.id)), ["reply", "reply-all", "forward", "thread-files", "copy-markdown", "print"], "only Reply, Forward, files, Copy as Markdown and Print");
   for (const cmd of ["open_message", "apply_mail", "sender_verified", "inline_images", "cached_body"]) {
     same((await calls(cmd)).length, 0, "nothing asks a server about it: " + cmd);
   }

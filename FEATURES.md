@@ -57,7 +57,7 @@ compares them with this list, and opens an issue for anything new.
 | Formatting, colour, highlight | ✅ 12pt Aptos by default, shown as it is sent; Outlook's ribbon order: undo, font, size, larger and smaller text (Ctrl+Shift+> and <), strikethrough, alignment, indents; none in an inline reply until Format text |
 | Links | ✅ Link on the ribbon or right-click a word: address and text to display, edit or remove; email addresses become mailto: |
 | Symbols | ✅ Symbol on the ribbon: €, °, ½, arrows, dashes and more, found by name, with the last ones used first |
-| Paste options | ✅ Merge formatting, Keep source formatting or Keep text only: the usual way in Settings > Mail, and a button after each paste (or Ctrl) to change that one; Ctrl+Shift+V pastes text only; Markdown turns into headings, lists, bold, code and links |
+| Paste options | ✅ Merge formatting, Keep source formatting or Keep text only: the usual way in Settings > Mail, and a button after each paste (or Ctrl) to change that one; Ctrl+Shift+V pastes text only; Markdown turns into headings, lists, bold, code and links. Copy as Markdown (a message's menu, or More on the reading pane) puts the letter on the clipboard in that shape |
 | Pictures inline or attached | ✅ Small, Medium, Large or Original; pick, paste or drag them in |
 | Drag files onto an email | ✅ from a file manager, onto a reply or a new message; pictures ask whether they go in the message or attach |
 | Check a file before sending | ✅ click an attached file's name: PDFs and pictures open in the viewer, anything else in its app |

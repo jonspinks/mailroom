@@ -1401,17 +1401,18 @@ const MD_CODE = "font-family: Consolas, 'Courier New', monospace";
 const MD_HEADS = ["18pt", "16pt", "14pt"];
 
 // Bold, italic, strikethrough, code and links within a line.
-function markdownInline(text) {
+function markdownInline(text, view) {
+  const code = (value) => view ? `<code>${esc(value)}</code>` : `<span style="${MD_CODE}">${esc(value)}</span>`;
   const parts = [
     [/^\\([\\`*_{}[\]()#+\-.!~>|])/, m => esc(m[1])],
-    [/^`([^`]+)`/, m => `<span style="${MD_CODE}">${esc(m[1])}</span>`],
-    [/^!?\[([^\]\[]+)\]\(<?((?:https?:|mailto:|tel:)[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+"[^"]*")?\)/i, m => `<a href="${esc(m[2])}">${markdownInline(m[1])}</a>`],
+    [/^`([^`]+)`/, m => code(m[1])],
+    [/^!?\[([^\]\[]+)\]\(<?((?:https?:|mailto:|tel:)[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+"[^"]*")?\)/i, m => `<a href="${esc(m[2])}">${markdownInline(m[1], view)}</a>`],
     [/^<((?:https?:|mailto:)[^\s<>]+)>/i, m => `<a href="${esc(m[1])}">${esc(m[1])}</a>`],
-    [/^\*\*(?!\s)((?:[^*]|\*(?!\*))+)\*\*/, m => `<b>${markdownInline(m[1])}</b>`],
-    [/^__(?!\s)((?:[^_]|_(?!_))+)__(?!\w)/, m => `<b>${markdownInline(m[1])}</b>`],
-    [/^~~(?!\s)([^~]+)~~/, m => `<s>${markdownInline(m[1])}</s>`],
-    [/^\*(?![\s*])([^*]+)\*(?![\w*])/, m => `<i>${markdownInline(m[1])}</i>`],
-    [/^_(?![\s_])([^_]+)_(?!\w)/, m => `<i>${markdownInline(m[1])}</i>`]
+    [/^\*\*(?!\s)((?:[^*]|\*(?!\*))+)\*\*/, m => `<b>${markdownInline(m[1], view)}</b>`],
+    [/^__(?!\s)((?:[^_]|_(?!_))+)__(?!\w)/, m => `<b>${markdownInline(m[1], view)}</b>`],
+    [/^~~(?!\s)([^~]+)~~/, m => `<s>${markdownInline(m[1], view)}</s>`],
+    [/^\*(?![\s*])([^*]+)\*(?![\w*])/, m => `<i>${markdownInline(m[1], view)}</i>`],
+    [/^_(?![\s_])([^_]+)_(?!\w)/, m => `<i>${markdownInline(m[1], view)}</i>`]
   ];
   let out = "", rest = String(text || ""), before = "";
   while (rest) {
@@ -1433,7 +1434,7 @@ function markdownInline(text) {
   return out;
 }
 
-function markdownHtml(text) {
+function markdownHtml(text, view) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").trim().split("\n");
   const out = [];
   const blank = "<p><br></p>";
@@ -1459,10 +1460,10 @@ function markdownHtml(text) {
         }
         if (/\d/.test(m[2]) !== ordered) break;
         const box = /^\[([ xX])\]\s+(.*)$/.exec(m[3]);
-        items.push(box ? (box[1] === " " ? "\u2610 " : "\u2611 ") + markdownInline(box[2]) : markdownInline(m[3]));
+        items.push(box ? (box[1] === " " ? "\u2610 " : "\u2611 ") + markdownInline(box[2], view) : markdownInline(m[3], view));
         at = next + 1;
       } else if (next === at && /^\s{2,}\S/.test(lines[at]) && !MD_FENCE.test(lines[at])) {
-        items[items.length - 1] += "<br>" + markdownInline(lines[at].trim());
+        items[items.length - 1] += "<br>" + markdownInline(lines[at].trim(), view);
         at += 1;
       } else break;
     }
@@ -1472,19 +1473,26 @@ function markdownHtml(text) {
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
     const head = MD_HEADING.exec(line);
-    if (!line.trim()) { room(); i += 1; continue; }
+    if (!line.trim()) { if (!view) room(); i += 1; continue; }
     if (MD_FENCE.test(line)) {
       const mark = line.trim().slice(0, 3), code = [];
       for (i += 1; i < lines.length && !lines[i].trim().startsWith(mark); i += 1) code.push(lines[i]);
       i += 1;
-      out.push(...code.map(row => `<p style="${MD_CODE}">${plainHtml(row) || "<br>"}</p>`));
+      if (view) out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      else out.push(...code.map(row => `<p style="${MD_CODE}">${plainHtml(row) || "<br>"}</p>`));
       continue;
     }
     if (MD_RULE.test(line)) { out.push("<hr>"); i += 1; continue; }
     if (head) {
-      const size = MD_HEADS[head[1].length - 1];
-      const words = `<b>${markdownInline(head[2].replace(/\s+#+\s*$/, ""))}</b>`;
-      out.push(`<p>${size ? `<span style="font-size: ${size}">${words}</span>` : words}</p>`);
+      const words = markdownInline(head[2].replace(/\s+#+\s*$/, ""), view);
+      if (view) {
+        const level = Math.min(head[1].length + 1, 4);
+        out.push(`<h${level}>${words}</h${level}>`);
+      } else {
+        const size = MD_HEADS[head[1].length - 1];
+        const shown = `<b>${words}</b>`;
+        out.push(`<p>${size ? `<span style="font-size: ${size}">${shown}</span>` : shown}</p>`);
+      }
       i += 1;
       continue;
     }
@@ -1495,11 +1503,149 @@ function markdownHtml(text) {
       i = made.at;
       continue;
     }
-    const quote = /^ {0,3}>\s?(.*)$/.exec(line);
-    out.push(quote ? `<p style="margin: 0 0 0 24px">${markdownInline(quote[1]) || "<br>"}</p>` : `<p>${markdownInline(line.trim())}</p>`);
+    if (view && /^ {0,3}>\s?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^ {0,3}>\s?/.test(lines[i])) {
+        quoted.push((/^ {0,3}>\s?(.*)$/.exec(lines[i]) || [])[1] || "");
+        i += 1;
+      }
+      out.push(`<blockquote>${quoted.map(row => `<p>${markdownInline(row, true) || "<br>"}</p>`).join("")}</blockquote>`);
+      continue;
+    }
+    const quote = view ? null : /^ {0,3}>\s?(.*)$/.exec(line);
+    out.push(quote ? `<p style="margin: 0 0 0 24px">${markdownInline(quote[1], view) || "<br>"}</p>` : `<p>${markdownInline(line.trim(), view)}</p>`);
     i += 1;
   }
   return sanitizeMailHtml(out.join(""), false);
+}
+
+// A letter copied as Markdown, in the shape Slack renders: headings, **bold**,
+// *italic*, lists, quotes, fenced code and [links](https://…).
+const MD_BLOCK = new Set("p div h1 h2 h3 h4 h5 h6 ul ol blockquote pre table hr section article".split(" "));
+
+function tidyMarkdown(text) {
+  return String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function mdWrap(kind, text) {
+  const value = String(text || "").trim();
+  if (!value) return "";
+  if (kind === "bold") return `**${value}**`;
+  if (kind === "italic") return `*${value}*`;
+  if (kind === "strike") return `~~${value}~~`;
+  return value;
+}
+
+function mdInline(node) {
+  let out = "";
+  node.childNodes.forEach(child => {
+    if (child.nodeType === 3) { out += child.textContent; return; }
+    if (child.nodeType !== 1) return;
+    const tag = child.localName;
+    if (tag === "br") { out += "\n"; return; }
+    if (MD_BLOCK.has(tag)) { out += mdBlock(child); return; }
+    if (tag === "img") { out += child.getAttribute("alt") || ""; return; }
+    if (tag === "code") { out += "`" + child.textContent.replace(/`/g, "") + "`"; return; }
+    let inner = mdInline(child);
+    const style = (child.getAttribute("style") || "").toLowerCase();
+    if (tag === "b" || tag === "strong") inner = mdWrap("bold", inner);
+    else if (/font-weight\s*:\s*(bold|[6-9]00)/.test(style)) inner = mdWrap("bold", inner);
+    if (tag === "i" || tag === "em") inner = mdWrap("italic", inner);
+    else if (/font-style\s*:\s*italic/.test(style)) inner = mdWrap("italic", inner);
+    if (tag === "s" || tag === "del" || tag === "strike") inner = mdWrap("strike", inner);
+    else if (/text-decoration[^;]*line-through/.test(style)) inner = mdWrap("strike", inner);
+    if (tag === "a") {
+      const href = (child.getAttribute("href") || "").trim();
+      const label = inner.trim() || href;
+      inner = /^(https?:|mailto:)/i.test(href) ? `[${label}](${href})` : inner;
+    }
+    out += inner;
+  });
+  return out;
+}
+
+function mdList(node) {
+  const ordered = node.localName === "ol";
+  const start = parseInt(node.getAttribute("start") || "1", 10) || 1;
+  return [...node.children].filter(el => el.localName === "li").map((li, i) => {
+    const marker = ordered ? `${start + i}. ` : "- ";
+    const nested = [];
+    let text = "";
+    li.childNodes.forEach(child => {
+      if (child.nodeType === 1 && (child.localName === "ul" || child.localName === "ol")) nested.push(mdList(child));
+      else if (child.nodeType === 1 && MD_BLOCK.has(child.localName) && child.localName !== "p" && child.localName !== "div") text += mdBlock(child);
+      else text += child.nodeType === 1 ? mdInline(child) : (child.textContent || "");
+    });
+    const lines = tidyMarkdown(text).split("\n");
+    const pad = " ".repeat(marker.length);
+    let item = marker + (lines[0] || "");
+    lines.slice(1).forEach(line => { item += "\n" + pad + line; });
+    nested.forEach(block => { item += "\n" + block.split("\n").map(line => "  " + line).join("\n"); });
+    return item;
+  }).join("\n");
+}
+
+function mdBlock(node) {
+  const tag = node.localName;
+  if (tag === "hr") return "\n\n---\n\n";
+  if (tag === "pre") return "\n\n```\n" + node.textContent.replace(/\n$/, "") + "\n```\n\n";
+  if (/^h[1-6]$/.test(tag)) return `\n\n${"#".repeat(Number(tag[1]))} ${tidyMarkdown(mdInline(node)).replace(/\n+/g, " ")}\n\n`;
+  if (tag === "blockquote") {
+    const inner = tidyMarkdown(mdChildren(node));
+    return "\n\n" + (inner ? inner.split("\n").map(line => "> " + line).join("\n") : ">") + "\n\n";
+  }
+  if (tag === "ul" || tag === "ol") return "\n\n" + mdList(node) + "\n\n";
+  if (tag === "table") {
+    const rows = [...node.querySelectorAll("tr")].map(tr => [...tr.children].map(cell => tidyMarkdown(mdInline(cell)).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n+/g, " ")).join(" | "));
+    return rows.length ? "\n\n" + rows.join("\n") + "\n\n" : "";
+  }
+  if (tag === "p") return "\n\n" + mdInline(node).trim() + "\n\n";
+  if (tag === "div" || tag === "section" || tag === "article") {
+    if ([...node.children].some(child => MD_BLOCK.has(child.localName))) return mdChildren(node);
+    return mdInline(node).trim() + "\n";
+  }
+  return mdInline(node);
+}
+
+function mdChildren(node) {
+  let out = "";
+  node.childNodes.forEach(child => {
+    if (child.nodeType === 3) out += child.textContent;
+    else if (child.nodeType === 1) out += MD_BLOCK.has(child.localName) ? mdBlock(child) : mdInline(child);
+  });
+  return out;
+}
+
+function htmlToMarkdown(html) {
+  const doc = new DOMParser().parseFromString(sanitizeMailHtml(html || "", false), "text/html");
+  return doc.body ? tidyMarkdown(mdChildren(doc.body)) : "";
+}
+
+function messageAsMarkdown(message) {
+  if (!message) return "";
+  if (message.bodyHtml) return htmlToMarkdown(message.bodyHtml);
+  return String(message.body || "").trim();
+}
+
+async function copyMarkdownText(text) {
+  const value = String(text || "").trim();
+  if (!value) { toast("Nothing to copy."); return; }
+  try {
+    await navigator.clipboard.writeText(value);
+    toast("Copied as Markdown.");
+  } catch (e) {
+    toast("That could not be copied.");
+  }
+}
+
+function copyMessageMarkdown(message) {
+  copyMarkdownText(messageAsMarkdown(message));
+}
+
+function markdownShown(text) {
+  const value = String(text || "");
+  if (!looksLikeMarkdown(value)) return esc(value);
+  return `<div class="md-copy">${markdownHtml(value, true)}</div>`;
 }
 
 // What a paste can become. No entry for a way that this clipboard can't give;
