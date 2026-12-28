@@ -64,6 +64,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.2.2.** The Outbox, a meeting guessed from a thread, flags, offline actions and the event form are their own scripts too.
 
+**New in 3.3.** A popped-out message, a compose window and the assistant cannot sign out or install an update. Only the main window can.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
