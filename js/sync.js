@@ -76,7 +76,7 @@ function settleOpenFolder() {
     selected = (visible[0] && visible[0].latest.id) || null;
     expanded.clear();
     folded.clear();
-    const picked = messages.find(m => m.id === selected);
+    const picked = messageById(selected);
     if (picked && picked.draft) focusReply = true;
   }
 }
@@ -126,7 +126,10 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
     if (at != null) {
       const prev = messages[at];
       if (prev && prev.pendingSend) return;
-      messages[at] = keepOpenedParts(prev, liveMessage(accountId, item, boxKey));
+      const next = keepOpenedParts(prev, liveMessage(accountId, item, boxKey));
+      forgetMessage(prev);
+      messages[at] = next;
+      rememberMessage(next);
       changed = true;
       return;
     }
@@ -321,7 +324,7 @@ async function ensureMessageBody(message) {
     return;
   }
   bodyLoads.delete(id);
-  const current = messages.find(m => m.id === id && m.account === accountId);
+  const current = messageById(id, accountId);
   if (!current || !current.needsBody) return;
   current.bodyHtml = html || "<p></p>";
   current.needsBody = false;
@@ -1398,7 +1401,7 @@ function alertWanted(entry) {
 function noteMentionAlerts(accountId, ids) {
   const own = ownAddresses();
   (ids || []).forEach(id => {
-    const m = messages.find(item => item.id === id && item.account === accountId && item.live && messageBox(item) === "inbox" && item.unread);
+    const m = messageWhere(id, accountId, item => item.live && messageBox(item) === "inbox" && item.unread);
     if (!m || alertedIds.has(m.id) || own.has(String(m.email || "").toLowerCase())) return;
     const entry = alertFor(m, accountId);
     if (!entry || !alertWanted(entry)) return;
@@ -1507,7 +1510,7 @@ function bindAlertSetting(body) {
 
 // From the row menu: one click, with Undo.
 function alertFromSender(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   const email = msg && String(msg.email || "").trim().toLowerCase();
   if (!email || alertValueError("sender", email)) return toast("That message has no sender address.");
   const before = alertList();
@@ -1718,7 +1721,7 @@ function openFromNotification(id) {
     openFolder(acct, "inbox", folderIdFor(acct, "inbox"), "folder");
     return;
   }
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return;
   if (accounts[msg.account] && !accountInProfile(msg.account)) {
     activeProfile = accountProfile(msg.account);

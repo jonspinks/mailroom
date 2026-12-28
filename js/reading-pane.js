@@ -14,7 +14,7 @@ let markReadWhen = (() => { try { const v = localStorage.getItem("mailroom-mark-
 let pendingRead = null; // { thread, ids, leave, timer } waiting on the delay or on the selection moving on
 
 function selectedThread() {
-  const msg = messages.find(m => m.id === selected);
+  const msg = messageById(selected);
   return msg ? msg.thread : null;
 }
 
@@ -256,7 +256,7 @@ function pictureName(t) {
       if (last) return last;
     } catch (e) {}
   }
-  const msg = messages.find(m => m.id === selected);
+  const msg = messageById(selected);
   return msg && msg.subject ? msg.subject.slice(0, 60) : "picture";
 }
 
@@ -1043,7 +1043,7 @@ function renderReading() {
   reading.querySelectorAll("[data-party]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(item => item.id === btn.dataset.party);
+      const msg = messageById(btn.dataset.party);
       if (msg) showPartyCard(msg, btn);
     };
   });
@@ -1064,7 +1064,7 @@ function renderReading() {
       expanded.add(id);
       selected = id;
       revealReading = true;
-      const msg = messages.find(m => m.id === id);
+      const msg = messageById(id);
       shownInPane(msg ? [msg] : []);
     };
   });
@@ -1082,7 +1082,7 @@ function renderReading() {
       if (selected === card.dataset.pick) return;
       selected = card.dataset.pick;
       revealReading = true;
-      const msg = messages.find(m => m.id === selected);
+      const msg = messageById(selected);
       shownInPane(msg ? [msg] : []);
     });
   });
@@ -1096,7 +1096,7 @@ function renderReading() {
   reading.querySelectorAll("[data-trust-sender]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(item => item.id === btn.dataset.trustSender);
+      const msg = messageById(btn.dataset.trustSender);
       const domain = msg && organisationalDomain(msg.email);
       if (!domain || !addSafeSender(domain)) return;
       toast("Added " + domain + " to Safe senders");
@@ -1106,7 +1106,7 @@ function renderReading() {
   reading.querySelectorAll("[data-open-mail-file]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.fileMsg);
+      const msg = messageById(btn.dataset.fileMsg);
       if (!msg) return;
       openAttachment(msg, {
         id: btn.dataset.fileId || "",
@@ -1118,7 +1118,7 @@ function renderReading() {
   reading.querySelectorAll("[data-download-pick]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.downloadPick);
+      const msg = messageById(btn.dataset.downloadPick);
       if (msg) openDownloadPicker(msg);
     };
   });
@@ -1133,35 +1133,35 @@ function renderReading() {
   reading.querySelectorAll("[data-unsubscribe]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.unsubscribe);
+      const msg = messageById(btn.dataset.unsubscribe);
       if (msg) unsubscribeFrom(msg);
     };
   });
   reading.querySelectorAll("[data-download-all]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.downloadAll);
+      const msg = messageById(btn.dataset.downloadAll);
       if (msg) startDownloadAll(msg);
     };
   });
   reading.querySelectorAll("[data-reply]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.reply);
+      const msg = messageById(btn.dataset.reply);
       if (msg) startReply(msg, false);
     };
   });
   reading.querySelectorAll("[data-reply-all]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.replyAll);
+      const msg = messageById(btn.dataset.replyAll);
       if (msg) startReply(msg, true);
     };
   });
   reading.querySelectorAll("[data-forward]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.forward);
+      const msg = messageById(btn.dataset.forward);
       if (msg) startForward(msg);
     };
   });
@@ -1193,13 +1193,13 @@ function renderReading() {
   if (markReadBtn) markReadBtn.onclick = () => markRead(selected, true);
   if (markUnreadBtn) markUnreadBtn.onclick = () => markUnread(selected);
   if (flag) {
-    const msg = messages.find(m => m.id === selected) || conv.latest;
+    const msg = messageById(selected) || conv.latest;
     flag.setAttribute("aria-pressed", msg && msg.flagged ? "true" : "false");
     flag.onclick = () => { if (msg) toggleFlag(msg.id); };
   }
   const flagOptions = document.getElementById("flag-options");
   if (flagOptions) flagOptions.onclick = (ev) => {
-    const msg = messages.find(m => m.id === selected) || conv.latest;
+    const msg = messageById(selected) || conv.latest;
     const r = flagOptions.getBoundingClientRect();
     ev.stopPropagation();
     closeMoreActions();
@@ -1208,13 +1208,13 @@ function renderReading() {
   reading.querySelectorAll("[data-flag-menu]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const msg = messages.find(m => m.id === btn.dataset.flagMenu);
+      const msg = messageById(btn.dataset.flagMenu);
       const r = btn.getBoundingClientRect();
       if (msg) setTimeout(() => showFlagMenu(r.left, r.bottom + 4, [msg]), 0);
     };
   });
   reading.querySelectorAll("[data-flag-complete]").forEach(btn => {
-    btn.onclick = () => { const msg = messages.find(m => m.id === btn.dataset.flagComplete); if (msg) setFlag([msg], { status: "complete" }); };
+    btn.onclick = () => { const msg = messageById(btn.dataset.flagComplete); if (msg) setFlag([msg], { status: "complete" }); };
   });
   reading.querySelectorAll("[data-clash-day]").forEach(btn => {
     btn.onclick = () => {
@@ -1225,13 +1225,13 @@ function renderReading() {
   });
   reading.querySelectorAll("[data-propose]").forEach(btn => {
     btn.onclick = () => {
-      const msg = messages.find(m => m.id === btn.dataset.propose);
+      const msg = messageById(btn.dataset.propose);
       if (msg && msg.liveInvite) proposeTimeForInvite(msg);
     };
   });
   reading.querySelectorAll("[data-accept-proposal]").forEach(btn => {
     btn.onclick = () => {
-      const msg = messages.find(m => m.id === btn.dataset.acceptProposal);
+      const msg = messageById(btn.dataset.acceptProposal);
       if (msg && msg.liveInvite) acceptProposal(msg);
     };
   });
@@ -1245,7 +1245,7 @@ function renderReading() {
   reading.querySelectorAll("[data-rsvp]").forEach(btn => {
     btn.onclick = () => {
       const group = btn.closest("[data-rsvp-msg]");
-      const msg = group ? messages.find(m => m.id === group.dataset.rsvpMsg) : null;
+      const msg = group ? messageById(group.dataset.rsvpMsg) : null;
       if (msg && msg.liveInvite) {
         btn.closest(".rsvp").querySelectorAll("button").forEach(b => { b.disabled = true; });
         answerInviteMessage(msg, btn.dataset.rsvp).finally(() => { if (view === "mail") renderReading(); });
@@ -1671,7 +1671,7 @@ function openAttachmentOutside(msg, file) {
 }
 
 function applyMessageFiles(messageId, files) {
-  const current = messages.find(item => item.id === messageId);
+  const current = messageById(messageId);
   if (!current) return;
   const list = (Array.isArray(files) ? files : []).map(item => ({
     id: item.id || "",
@@ -3565,7 +3565,7 @@ async function storeReadPop(msgId, list) {
 }
 
 async function popOutMessage(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return;
   // A draft or a message still in the Outbox opens in the reading pane:
   // only the main window can edit or undo it.
@@ -3609,7 +3609,7 @@ async function openReadWindow() {
   const msgId = params.get("msg") || "";
   const saved = await storeTake("read-pop").then(text => { try { return JSON.parse(text || "null"); } catch (e) { return null; } });
   if (saved && saved.msgId === msgId) adoptPopOriginals(saved.messages);
-  const msg = msgId ? messages.find(m => m.id === msgId) : null;
+  const msg = msgId ? messageById(msgId) : null;
   document.body.dataset.open = "1";
   if (!msg) {
     document.body.dataset.view = view = "mail";

@@ -125,7 +125,7 @@ function paintOpenSubject(message) {
 
 function syncDraftMessage() {
   if (!replyDraft || !replyDraft.draftId) return;
-  const draft = messages.find(m => m.id === replyDraft.draftId);
+  const draft = messageById(replyDraft.draftId);
   if (!draft) return;
   const before = [draft.subject, draft.preview, draft.account, draft.to, draft.cc, draft.serverDraftId || "", draft.thread].join("\n");
   draft.account = fromAccountId(replyDraft.from) || draft.account;
@@ -167,7 +167,7 @@ function captureReplyDraft() {
 }
 
 function removeDraft(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   const thread = msg && msg.thread;
   const wasOpen = selected === id;
   const i = messages.findIndex(m => m.id === id);
@@ -195,7 +195,7 @@ function queueOutgoing(fields, delay) {
   const fromName = personName(accounts[accountId]);
   const sentFrom = sendFromAddress(fields.from);
   // A reply belongs to the conversation it answers, from the moment it is sent.
-  const answering = fields.replyTo ? messages.find(m => m.id === fields.replyTo) : null;
+  const answering = fields.replyTo ? messageById(fields.replyTo) : null;
   const serial = (queueOutgoing.serial = (queueOutgoing.serial || 0) + 1);
   const message = {
     id: "out-" + now + "-" + serial,
@@ -228,7 +228,7 @@ function queueOutgoing(fields, delay) {
     // The original's id on the server, kept so the send can still thread
     // (and a forward still carry its files) if the original is no longer
     // loaded when the delay ends (#79).
-    replyServerId: (() => { const o = fields.replyTo && messages.find(m => m.id === fields.replyTo); return o && serverMessage(o) && o.account === accountId ? o.id : ""; })(),
+    replyServerId: (() => { const o = fields.replyTo && messageById(fields.replyTo); return o && serverMessage(o) && o.account === accountId ? o.id : ""; })(),
     serverDraftId: fields.serverDraftId || "",
     sendLater: heldUntil ? "" : (fields.sendAt || ""),
     heldUntil,
@@ -284,7 +284,7 @@ function pendingHoldHtml(message) {
 }
 
 async function retryPending(id) {
-  const message = messages.find(m => m.id === id && m.pendingSend);
+  const message = messageWhere(id, null, m => m.pendingSend);
   if (!message || message.sending) return;
   // It may already have gone: sending again is a choice, not a reflex (#78).
   if (maybeSent(message.sendError)) {
@@ -628,7 +628,7 @@ async function deliverPending(message) {
     const undoBtn = document.getElementById("undo-send");
     if (undoBtn) undoBtn.hidden = true;
   }
-  const original = message.replyTo ? messages.find(m => m.id === message.replyTo) : null;
+  const original = message.replyTo ? messageById(message.replyTo) : null;
   const loaded = !!(original && serverMessage(original) && original.account === message.account);
   // Not loaded (deleted here, or another folder): the server still knows it
   // by its id, and does the reply or forward with its files (#79). After
@@ -724,7 +724,7 @@ function tickPendingSends() {
 }
 
 function undoPending(id) {
-  const message = messages.find(m => m.id === id && m.pendingSend);
+  const message = messageWhere(id, null, m => m.pendingSend);
   if (!message || message.sending) return;
   message.pendingSend = false;
   message.sendAt = 0;
@@ -752,7 +752,7 @@ function undoPending(id) {
 
 function ensureDraftMessage(replyTo) {
   const id = "draft-" + replyTo.id;
-  let draft = messages.find(m => m.id === id);
+  let draft = messageById(id);
   if (draft) {
     draft.box = "drafts";
     draft.draft = true;

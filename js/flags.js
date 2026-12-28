@@ -252,7 +252,7 @@ function flagDateDialog(day) {
 }
 
 function toggleFlag(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return;
   const prior = rememberMessages([msg]);
   msg.flagged = !msg.flagged;
@@ -268,7 +268,7 @@ function toggleFlag(id) {
 }
 
 function deleteListed(id, onlyOne) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   const conv = conversationFor(id);
   if (!msg || !conv) return;
   const single = onlyOne && conv.messages.length > 1;
@@ -694,7 +694,7 @@ function showCommandBar() {
 }
 
 function rowTargets(id, child) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return [];
   if (child) return [msg];
   return messages.filter(m => m.thread === msg.thread && messageBox(m) === messageBox(msg) && m.account === msg.account);
@@ -703,7 +703,7 @@ function rowTargets(id, child) {
 // The row menu, a drop and the hover buttons. A child row is one message,
 // unless its conversation is selected: then the whole selection is the target.
 function actionTargets(id, child) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return [];
   if (picked.has(msg.thread)) {
     const list = pickedMessages();
@@ -714,7 +714,7 @@ function actionTargets(id, child) {
 
 function moveConversation(conv, next, serverKind) {
   const threads = [...new Set((conv.messages || []).map(m => m.thread).filter(Boolean))];
-  const openThread = (messages.find(m => m.id === selected) || {}).thread;
+  const openThread = (messageById(selected) || {}).thread;
   const follow = threads.includes(openThread) ? nextAfterThreads(threads) : null;
   const prior = rememberMessages(conv.messages);
   const fromBox = new Map(conv.messages.map(m => [m, messageBox(m)]));
@@ -746,7 +746,7 @@ function moveConversation(conv, next, serverKind) {
   const pending = pushMailAction(conv.messages, kind, () => {
     invalidateConversations();
     prior.forEach(item => {
-      const msg = messages.find(m => m.id === item.id);
+      const msg = messageById(item.id);
       if (!msg) return;
       msg.box = item.box;
       msg.previousBox = item.previousBox;
@@ -791,7 +791,7 @@ function paintPaneCompose() {
 
 function discardInlineReply() {
   const id = replyDraft && replyDraft.draftId;
-  const draft = id && messages.find(m => m.id === id);
+  const draft = id && messageById(id);
   replyDraft = null;
   replyView = "reply";
   let shown = "";
@@ -827,7 +827,7 @@ function selectListedThread(thread) {
   selected = conv ? conv.latest.id : ((conversations()[0] && conversations()[0].latest.id) || null);
   expanded.clear();
   folded.clear();
-  return (messages.find(m => m.id === selected) || {}).thread || "";
+  return (messageById(selected) || {}).thread || "";
 }
 
 function revealThread(thread) {

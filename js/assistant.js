@@ -350,7 +350,7 @@ async function translateMessage(m) {
 
 function bindTranslations() {
   reading.querySelectorAll("[data-translation-hide]").forEach(btn => { btn.onclick = () => { translations.delete(btn.dataset.translationHide); renderReading(); }; });
-  reading.querySelectorAll("[data-translate]").forEach(btn => { btn.onclick = () => translateMessage(messages.find(m => m.id === btn.dataset.translate)); });
+  reading.querySelectorAll("[data-translate]").forEach(btn => { btn.onclick = () => translateMessage(messageById(btn.dataset.translate)); });
 }
 
 async function refreshAiKeys() {

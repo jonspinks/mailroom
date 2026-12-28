@@ -2,6 +2,46 @@
 // picking several at once, moved from app.js (#212). It loads before app.js,
 // which still fetches the mail and acts on it.
 
+// Messages are found by id constantly: a click, a flag, a reply. The list
+// keeps each id pointing at the messages that wear it, first one first,
+// which is what a walk used to return. Two accounts can share an id.
+const messagesById = new Map();
+
+function rememberMessage(m) {
+  if (!m || m.id == null || m.id === "") return;
+  let list = messagesById.get(m.id);
+  if (!list) {
+    list = [];
+    messagesById.set(m.id, list);
+  }
+  if (!list.includes(m)) list.push(m);
+}
+
+function forgetMessage(m) {
+  if (!m || m.id == null) return;
+  const list = messagesById.get(m.id);
+  if (!list) return;
+  const at = list.indexOf(m);
+  if (at >= 0) list.splice(at, 1);
+  if (!list.length) messagesById.delete(m.id);
+}
+
+function messageWhere(id, accountId, pred) {
+  const list = id == null || id === "" ? null : messagesById.get(id);
+  if (!list) return null;
+  for (let i = 0; i < list.length; i++) {
+    const message = list[i];
+    if (accountId && message.account !== accountId) continue;
+    if (pred && !pred(message)) continue;
+    return message;
+  }
+  return null;
+}
+
+function messageById(id, accountId) {
+  return messageWhere(id, accountId, null);
+}
+
 function searchActive() {
   return !!(query.trim() || searchScope === "all" || searchAccount || searchFiles || searchFrom || searchTo);
 }
@@ -838,7 +878,7 @@ function groupedConversations() {
 }
 
 function conversationFor(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return null;
   const visible = conversations().find(c => c.id === msg.thread);
   if (visible) return visible;
@@ -1575,7 +1615,7 @@ function paintList() {
   listGroupSeen = selected;
   listOrder = orderedItems.filter(c => !collapsedMailGroups.has(groupOf.get(c.id).id)).map(c => c.id);
   // The rows near the scroll, or near the conversation the keys just moved to.
-  const thread = selected ? (messages.find(m => m.id === selected) || {}).thread : "";
+  const thread = selected ? (messageById(selected) || {}).thread : "";
   const spans = [];
   let prevGroup = "";
   orderedItems.forEach(c => {
@@ -1790,7 +1830,7 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
-      const msg = messages.find(m => m.id === btn.dataset.rowFlag);
+      const msg = messageById(btn.dataset.rowFlag);
       if (msg && picked.has(msg.thread) && picked.size > 1) { bulkAction("flag"); return; }
       toggleFlag(btn.dataset.rowFlag);
     };
@@ -1818,7 +1858,7 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
-      const msg = messages.find(m => m.id === btn.dataset.rowArchive);
+      const msg = messageById(btn.dataset.rowArchive);
       if (msg && picked.has(msg.thread)) { bulkAction("archive"); return; }
       const conv = conversationFor(btn.dataset.rowArchive);
       if (!conv) return;
@@ -1830,7 +1870,7 @@ function bindListPart(part) {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
-      const msg = messages.find(m => m.id === btn.dataset.rowDelete);
+      const msg = messageById(btn.dataset.rowDelete);
       if (msg && picked.has(msg.thread)) { bulkAction("delete"); return; }
       deleteListed(btn.dataset.rowDelete, btn.dataset.rowOnly === "1");
     };
@@ -1865,7 +1905,7 @@ function bindListPart(part) {
       const unknown = btn.dataset.fileUnknown === "1";
       selectListedMessage(id);
       if (unknown) return;
-      const msg = messages.find(m => m.id === id);
+      const msg = messageById(id);
       if (msg) openAttachment(msg, { id: btn.dataset.fileId || "", name: btn.dataset.fileName || "" });
     };
   });
@@ -1949,7 +1989,7 @@ function prunePicked() {
 function togglePick(thread) {
   // The open conversation joins the selection, as in Outlook.
   if (!picked.size && selected) {
-    const current = messages.find(m => m.id === selected);
+    const current = messageById(selected);
     if (current && current.thread !== thread) picked.add(current.thread);
   }
   if (picked.has(thread)) picked.delete(thread); else picked.add(thread);
@@ -1959,7 +1999,7 @@ function togglePick(thread) {
 
 function pickRange(thread) {
   const order = listedThreads();
-  const fromThread = pickAnchor || (messages.find(m => m.id === selected) || {}).thread || thread;
+  const fromThread = pickAnchor || (messageById(selected) || {}).thread || thread;
   const a = order.indexOf(fromThread), b = order.indexOf(thread);
   if (a < 0 || b < 0) return togglePick(thread);
   picked.clear();
@@ -2022,7 +2062,7 @@ function bulkAction(act) {
     const flagging = list.filter(m => !m.flagged);
     const prior = rememberMessages(flagging);
     flagging.forEach(m => { m.flagged = true; });
-    pushMailAction(flagging, "flag", () => prior.forEach(item => { const m = messages.find(x => x.id === item.id); if (m) m.flagged = item.flagged; }), prior);
+    pushMailAction(flagging, "flag", () => prior.forEach(item => { const m = messageById(item.id); if (m) m.flagged = item.flagged; }), prior);
     toast("Flagged " + picked.size + " conversations");
     return done();
   }
@@ -2057,11 +2097,11 @@ function bulkAction(act) {
 }
 
 function selectListedMessage(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return;
   const conv = conversations().find(c => c.id === msg.thread);
   if (!conv) return;
-  const current = messages.find(m => m.id === selected);
+  const current = messageById(selected);
   if (!current || current.thread !== conv.id) {
     expanded.clear();
     folded.clear();
@@ -2128,7 +2168,7 @@ function takeSearchHit(accountId, item, boxKey) {
   const key = searchHitKey(accountId, item.id);
   const seen = searchResultIds.has(key);
   searchResultIds.add(key);
-  const existing = messages.find(m => m.account === accountId && m.id === item.id);
+  const existing = messageById(item.id, accountId);
   if (existing) {
     if (!seen) invalidateConversations();
     return;

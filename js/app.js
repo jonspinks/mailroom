@@ -251,13 +251,19 @@ messages.forEach(m => {
 messages.push = function () {
   invalidateConversations();
   noteUnread();
-  return Array.prototype.push.apply(this, arguments);
+  const added = Array.prototype.push.apply(this, arguments);
+  for (let i = 0; i < arguments.length; i++) rememberMessage(arguments[i]);
+  return added;
 };
 messages.splice = function () {
   invalidateConversations();
   noteUnread();
-  return Array.prototype.splice.apply(this, arguments);
+  const removed = Array.prototype.splice.apply(this, arguments);
+  removed.forEach(forgetMessage);
+  for (let i = 2; i < arguments.length; i++) rememberMessage(arguments[i]);
+  return removed;
 };
+messages.forEach(rememberMessage);
 
 let events = [
   { id: "stand", account: "timberworks", calendar: "cal-timberworks", day: 0, start: 9 * 60, end: 9 * 60 + 30, title: "Standup" },
@@ -381,7 +387,7 @@ function openFolder(acct, folder, folderId, pick) {
   selected = conversations()[0]?.latest.id || null;
   expanded.clear();
   folded.clear();
-  const picked = messages.find(m => m.id === selected);
+  const picked = messageById(selected);
   if (picked && picked.draft) focusReply = true;
   const categoryView = (isCategoryBox(box) || isTaskBox(box));
   if (!categoryView) {
@@ -517,7 +523,7 @@ function settleProfileSelection() {
     activeProfile = accountProfile(account);
     rememberActiveProfile();
   } else {
-    const open = selected && messages.find(m => m.id === selected);
+    const open = selected && messageById(selected);
     if (open && accounts[open.account] && !accountInProfile(open.account)) {
       activeProfile = accountProfile(open.account);
       rememberActiveProfile();
@@ -548,7 +554,7 @@ function settleProfileSelection() {
   if (contactAccount === "all" && ids.length === 1) contactAccount = ids[0];
   if (searchAccount && !accountInProfile(searchAccount)) searchAccount = "";
   if (selected) {
-    const open = messages.find(m => m.id === selected);
+    const open = messageById(selected);
     if (!open || !accountInProfile(open.account)) selected = (conversations()[0] && conversations()[0].latest.id) || null;
   }
 }
@@ -574,7 +580,7 @@ function setActiveProfile(next) {
     contactAccount = ids[0];
   }
   if (searchAccount && !ids.includes(searchAccount)) searchAccount = "";
-  const open = selected && messages.find(m => m.id === selected);
+  const open = selected && messageById(selected);
   if (!open || !ids.includes(open.account)) selected = (conversations()[0] && conversations()[0].latest.id) || null;
   expanded.clear();
   folded.clear();
@@ -1408,7 +1414,7 @@ function currentConversation() {
 function stepConversation(dir, extend) {
   const order = listedThreads();
   if (!order.length) return;
-  const current = messages.find(m => m.id === selected);
+  const current = messageById(selected);
   let at = current ? order.indexOf(current.thread) : -1;
   if (dir === "first") at = 0;
   else if (dir === "last") at = order.length - 1;
@@ -1520,7 +1526,7 @@ document.addEventListener("keydown", (ev) => {
       return;
     }
     if (ctrl && key.toLowerCase() === "p") {
-      const msg = messages.find(m => m.id === selected);
+      const msg = messageById(selected);
       if (msg) { ev.preventDefault(); printMessage(msg); }
       return;
     }
@@ -1655,7 +1661,7 @@ function startMailGhost(row, ev) {
   ghost.classList.add("mail-ghost");
   ghost.setAttribute("aria-hidden", "true");
   ghost.style.width = rect.width + "px";
-  const dragging = messages.find(m => m.id === row.dataset.id);
+  const dragging = messageById(row.dataset.id);
   if (dragging && picked.has(dragging.thread) && picked.size > 1) {
     const count = document.createElement("span");
     count.className = "mail-ghost-count";
@@ -1686,7 +1692,7 @@ document.addEventListener("dragover", (ev) => {
 // The folder a dragged message would land in, in its own account.
 function dropFolder(el) {
   if (!draggedMail || !el) return "";
-  const msg = messages.find(m => m.id === draggedMail.id);
+  const msg = messageById(draggedMail.id);
   if (!msg) return "";
   const acct = el.dataset.acct;
   const key = el.dataset.box;
@@ -1698,7 +1704,7 @@ function dropFolder(el) {
 
 function dropCategory(el) {
   if (!draggedMail || !el || !el.dataset.catName) return "";
-  const msg = messages.find(m => m.id === draggedMail.id);
+  const msg = messageById(draggedMail.id);
   if (!msg || msg.pendingSend) return "";
   if (el.dataset.acct !== "all" && el.dataset.acct !== msg.account) return "";
   if ((msg.categories || []).includes(el.dataset.catName)) return "";
@@ -1788,7 +1794,7 @@ document.getElementById("row-menu").onclick = (ev) => {
     return;
   }
   if (menuKind === "files") {
-    const msg = messages.find(m => m.id === (btn.dataset.fileMsg || btn.dataset.filesAll));
+    const msg = messageById(btn.dataset.fileMsg || btn.dataset.filesAll);
     if (!msg) return;
     if (btn.dataset.filesAll) startDownloadAll(msg);
     else openAttachment(msg, { id: btn.dataset.fileId || "", name: btn.dataset.fileName || "", unknown: btn.dataset.fileUnknown === "1" });
@@ -1857,7 +1863,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   }
   const rsvpAct = /^rsvp-(accepted|tentative|declined)$/.exec(btn.dataset.act || "");
   if (rsvpAct) {
-    const msg = messages.find(m => m.id === btn.dataset.invite);
+    const msg = messageById(btn.dataset.invite);
     if (msg) answerInviteMessage(msg, rsvpAct[1]).finally(() => { if (view === "mail") render(); });
     return;
   }
@@ -1865,7 +1871,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   if (focusAct) { moveFocus(actionTargets(id, child), focusAct[2], !!focusAct[1]); return; }
   // As a double-click on the row does.
   if (btn.dataset.act === "open-window") popOutMessage(id);
-  else if (btn.dataset.act === "copy-markdown") copyMessageMarkdown(messages.find(m => m.id === id));
+  else if (btn.dataset.act === "copy-markdown") copyMessageMarkdown(messageById(id));
   else if (btn.dataset.act === "to-inbox") moveToInbox(actionTargets(id, child));
   else if (btn.dataset.act === "report-junk") reportJunk(actionTargets(id, child));
   else if (btn.dataset.act === "report-phish") reportPhish(actionTargets(id, child));
@@ -1879,11 +1885,11 @@ document.getElementById("row-menu").onclick = (ev) => {
   else if (btn.dataset.act === "alert-sender") alertFromSender(id);
   else if (btn.dataset.act === "categorize") showCategoryMenu(Number(menu.dataset.x) || 200, Number(menu.dataset.y) || 200, actionTargets(id, child));
   else if (btn.dataset.act === "unread") {
-    const msg = messages.find(m => m.id === id);
+    const msg = messageById(id);
     if (msg && picked.has(msg.thread)) setUnread(actionTargets(id, child), true, true);
     else markUnread(id);
   } else if (btn.dataset.act === "read") {
-    const msg = messages.find(m => m.id === id);
+    const msg = messageById(id);
     if (msg && picked.has(msg.thread)) setUnread(withThreadSent(actionTargets(id, child)), false, true);
     else markRead(id, !child);
   } else markRead(id, !child);
@@ -2093,7 +2099,7 @@ async function undoMove(move) {
     const from = item.box;
     // Opening another folder reads its messages afresh, so the one that
     // moved may be a new object by now. Its id still finds it.
-    const message = messages.includes(item.message) ? item.message : messages.find(m => m.id === (item.id || item.message.id) && m.account === item.message.account);
+    const message = messages.includes(item.message) ? item.message : messageById(item.id || item.message.id, item.message.account);
     if (message && item.state) states.push(Object.assign({ m: message }, item.state));
     if (!message || messageBox(message) === from) return;
     if (!byBox.has(from)) byBox.set(from, []);
@@ -2172,7 +2178,7 @@ async function applyMailEvent() {
   let ev;
   try { ev = JSON.parse(raw); } catch (e) { return; }
   if (ev.type === "discard" && ev.draftId) {
-    const draft = messages.find(m => m.id === ev.draftId);
+    const draft = messageById(ev.draftId);
     if (draft) {
       draft.previousBox = "drafts";
       draft.box = "trash";
@@ -2524,7 +2530,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.5";
+const APP_VERSION = "3.10.6";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
