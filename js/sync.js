@@ -813,14 +813,23 @@ function eventBusySaving(ev) {
   return true;
 }
 
-function installLiveEvents(accountId, items, began) {
+function installLiveEvents(accountId, items, began, result) {
+  const replaced = result && Array.isArray(result.replaced) ? new Set(result.replaced) : null;
+  const removed = new Set(result && Array.isArray(result.removed) ? result.removed : []);
+  const incoming = new Set((items || []).map(item => item && item.id).filter(Boolean));
+  const dropLive = (entry) => {
+    if (entry.account !== accountId) return false;
+    const pendingOld = entry.pending && entry.pendingSaved && began != null && entry.pendingSaved <= began;
+    if (!entry.live && !pendingOld) return false;
+    if (!replaced) return true;
+    if (pendingOld) return replaced.has(entry.calendar);
+    return replaced.has(entry.calendar) || removed.has(entry.eventId) || incoming.has(entry.eventId);
+  };
   for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if (e.account === accountId && (e.live || (e.pending && e.pendingSaved && began != null && e.pendingSaved <= began))) events.splice(i, 1);
+    if (dropLive(events[i])) events.splice(i, 1);
   }
   for (let i = allday.length - 1; i >= 0; i--) {
-    const e = allday[i];
-    if (e.account === accountId && (e.live || (e.pending && e.pendingSaved && began != null && e.pendingSaved <= began))) allday.splice(i, 1);
+    if (dropLive(allday[i])) allday.splice(i, 1);
   }
   (items || []).forEach(item => {
     if (!item || !item.id || dismissedLive.has(String(item.id))) return;
@@ -1061,7 +1070,7 @@ async function syncContacts(accountId) {
   }
 }
 
-async function syncCalendars(accountId, paint) {
+async function syncCalendars(accountId, paint, incremental) {
   if (!inDesktop()) return;
   const token = ++calendarSyncToken;
   const range = calendarSyncRange();
@@ -1075,11 +1084,13 @@ async function syncCalendars(accountId, paint) {
       const result = await tauriInvoke("sync_calendar", {
         email: acct.email,
         start: range.start,
-        end: range.end
+        end: range.end,
+        incremental: incremental === true
       });
       if (token !== calendarSyncToken) return;
       applyLiveCalendars(id, result && result.calendars);
-      installLiveEvents(id, result && result.events, began);
+      if (result && result.listed) dropUnlistedCalendars(id);
+      installLiveEvents(id, result && result.events, began, result);
       calendarSynced.set(id, { start: range.start, end: range.end });
       recordDirectory(id, "calendar", null);
     } catch (err) {
@@ -1089,6 +1100,18 @@ async function syncCalendars(accountId, paint) {
   if (token !== calendarSyncToken) return;
   refreshAuthBanner();
   if (paint && view === "calendar") render();
+}
+
+function dropUnlistedCalendars(accountId) {
+  const acct = accounts[accountId];
+  const ids = new Set(((acct && acct.calendars) || []).map(cal => cal.id));
+  if (!ids.size) return;
+  for (const list of [events, allday]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const entry = list[i];
+      if (entry.account === accountId && entry.live && entry.calendar && !ids.has(entry.calendar)) list.splice(i, 1);
+    }
+  }
 }
 
 function refreshLiveCalendar() {
@@ -1849,8 +1872,9 @@ function startMailPolling() {
   setTimeout(checkReminders, 5000);
   setInterval(checkFollowUps, 60 * 1000);
   setTimeout(checkFollowUps, 8000);
-  // New meetings need to be on hand to be reminded about.
-  setInterval(() => { syncCalendars(null, false).then(() => { if (view === "calendar") render(); }); }, 15 * 60 * 1000);
+  // New meetings need to be on hand to be reminded about. The quarter-hour
+  // read asks only for what changed.
+  setInterval(() => { syncCalendars(null, false, true).then(() => { if (view === "calendar") render(); }); }, 15 * 60 * 1000);
   Object.keys(accounts).forEach(id => {
     // One repaint for the three, not one each.
     Promise.allSettled([loadCategories(id), loadAliases(id), loadSearchFolders(id)]).then(() => { if (view === "mail") render(); });

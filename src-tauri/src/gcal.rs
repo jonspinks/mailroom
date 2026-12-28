@@ -16,6 +16,9 @@ use crate::graph::{self, LiveAttendee, LiveCalendar, LiveEvent};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const CAL: &str = "https://www.googleapis.com/calendar/v3";
 const WEEKDAYS: [(&str, &str); 7] = [
@@ -316,7 +319,7 @@ fn pages(client: &reqwest::blocking::Client, token: &str, first: &str, key: &str
 
 /// What the grid asks Google for. The description stays out: it is the
 /// event's letter, and it is read when the event is opened.
-const LIST_FIELDS: &str = "items(id,summary,status,start,end,location,transparency,organizer(displayName,email,self),attendees(email,displayName,responseStatus,self,resource),reminders,hangoutLink,conferenceData(entryPoints),recurringEventId),nextPageToken";
+const LIST_FIELDS: &str = "items(id,summary,status,start,end,location,transparency,organizer(displayName,email,self),attendees(email,displayName,responseStatus,self,resource),reminders,hangoutLink,conferenceData(entryPoints),recurringEventId),nextPageToken,nextSyncToken";
 
 pub fn events_list_url(calendar_id: &str, from: &str, to: &str) -> String {
     format!(
@@ -328,29 +331,167 @@ pub fn events_list_url(calendar_id: &str, from: &str, to: &str) -> String {
     )
 }
 
-pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCalendar>, Vec<LiveEvent>), String> {
+fn trusted_sync_token(token: &str) -> bool {
+    !token.is_empty() && token.len() <= 2048 && !token.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+/// The next read of a window Google already listed. `timeMin` and `orderBy`
+/// stay out: Google refuses them next to a sync token. The token keeps the
+/// window from the read that produced it.
+pub fn events_sync_url(calendar_id: &str, token: &str) -> Result<String, String> {
+    let token = token.trim();
+    if calendar_id.trim().is_empty() || !trusted_sync_token(token) {
+        return Err("Choose a calendar.".into());
+    }
+    Ok(format!(
+        "{CAL}/calendars/{}/events?singleEvents=true&showDeleted=true&maxResults=2500&fields={}&syncToken={}",
+        seg(calendar_id),
+        seg(LIST_FIELDS),
+        seg(token)
+    ))
+}
+
+const CALENDAR_LIST_FOR: Duration = Duration::from_secs(3600);
+
+struct GoogleCalendars {
+    lists: HashMap<String, (Instant, Vec<(LiveCalendar, i64)>)>,
+    links: HashMap<String, String>,
+}
+
+static GOOGLE_CALENDARS: Mutex<GoogleCalendars> = Mutex::new(GoogleCalendars {
+    lists: HashMap::new(),
+    links: HashMap::new(),
+});
+
+fn google_email(email: &str) -> String {
+    email.trim().to_ascii_lowercase()
+}
+
+fn google_key(email: &str, calendar_id: &str, start: &str, end: &str) -> String {
+    format!("{}\n{}\n{}\n{}", google_email(email), calendar_id, start.trim(), end.trim())
+}
+
+fn event_pages(client: &reqwest::blocking::Client, token: &str, first: &str) -> Result<(Vec<Value>, String), String> {
+    let mut out = Vec::new();
+    let mut sync = String::new();
+    let mut page_token = String::new();
+    for _ in 0..20 {
+        let url = if page_token.is_empty() { first.to_string() } else { format!("{first}&pageToken={}", seg(&page_token)) };
+        let page = call(client, token, "GET", &url, None).map_err(|failure| match failure.0 {
+            401 | 403 => "Sign in again to see the calendar.".to_string(),
+            0 => "Could not reach Google.".to_string(),
+            status => format!("Google refused the request ({status}). {}", failure.1),
+        })?;
+        out.extend(page["items"].as_array().cloned().unwrap_or_default());
+        if let Some(next) = page["nextSyncToken"].as_str().filter(|item| trusted_sync_token(item)) {
+            sync = next.to_string();
+        }
+        page_token = page["nextPageToken"].as_str().filter(|item| trusted_sync_token(item)).unwrap_or("").to_string();
+        if page_token.is_empty() {
+            break;
+        }
+    }
+    Ok((out, sync))
+}
+
+fn google_changes(items: &[Value], calendar_id: &str, fallback: i64) -> (Vec<LiveEvent>, Vec<String>) {
+    let mut events = Vec::new();
+    let mut removed = Vec::new();
+    for item in items {
+        let id = item["id"].as_str().unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        if item["status"].as_str() == Some("cancelled") {
+            removed.push(event_key(calendar_id, id));
+        } else if let Some(event) = event_from(item, calendar_id, fallback) {
+            events.push(event);
+        }
+    }
+    (events, removed)
+}
+
+pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) -> Result<graph::CalendarWindow, String> {
     let (from, to) = (utc(start).ok_or("Choose a date.")?, utc(end).ok_or("Choose a date.")?);
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
-    let listed = pages(&client, &token, &format!("{CAL}/users/me/calendarList?maxResults=250"), "items", 4)?;
-    let mut entries: Vec<(LiveCalendar, i64)> = listed.iter().filter_map(|value| calendar_from(value).map(|c| (c, default_reminder(value)))).collect();
-    entries.sort_by(|a, b| b.0.is_default.cmp(&a.0.is_default).then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
-    entries.truncate(24);
-    let jobs: Vec<(String, i64, String)> = entries
-        .iter()
-        .map(|(calendar, fallback)| {
-            let url = events_list_url(&calendar.id, &from, &to);
-            (calendar.id.clone(), *fallback, url)
-        })
-        .collect();
-    let fetched = graph::by_threes(&jobs, |(_, _, url)| pages(&client, &token, url, "items", 20));
-    let mut events = Vec::new();
-    for ((id, fallback, _), items) in jobs.iter().zip(fetched) {
-        // A calendar shared with you can refuse its events; show the others.
-        let Ok(items) = items else { continue };
-        events.extend(items.iter().filter_map(|item| event_from(item, id, *fallback)));
+    let mail = google_email(email);
+    let (entries, listed) = if let Some(list) = GOOGLE_CALENDARS.lock().ok().and_then(|mem| {
+        mem.lists.get(&mail).and_then(|(at, list)| (at.elapsed() < CALENDAR_LIST_FOR && !list.is_empty()).then(|| list.clone()))
+    }) {
+        (list, false)
+    } else {
+        let listed = pages(&client, &token, &format!("{CAL}/users/me/calendarList?maxResults=250"), "items", 4)?;
+        let mut entries: Vec<(LiveCalendar, i64)> = listed.iter().filter_map(|value| calendar_from(value).map(|c| (c, default_reminder(value)))).collect();
+        entries.sort_by(|a, b| b.0.is_default.cmp(&a.0.is_default).then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
+        if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+            mem.lists.insert(mail, (Instant::now(), entries.clone()));
+        }
+        (entries, true)
+    };
+    let jobs: Vec<(String, i64)> = entries.iter().take(24).map(|(calendar, fallback)| (calendar.id.clone(), *fallback)).collect();
+    let read = graph::by_threes(&jobs, |(id, fallback)| {
+        let key = google_key(email, id, start, end);
+        if incremental {
+            if let Some(saved) = GOOGLE_CALENDARS.lock().ok().and_then(|mem| mem.links.get(&key).cloned()) {
+                if let Ok(url) = events_sync_url(id, &saved) {
+                    match event_pages(&client, &token, &url) {
+                        Ok((items, next)) => {
+                            if !next.is_empty() {
+                                if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+                                    mem.links.insert(key, next);
+                                }
+                            }
+                            let (events, removed) = google_changes(&items, id, *fallback);
+                            return Ok((events, removed, false));
+                        }
+                        Err(err) if err.contains("(410") => {
+                            if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+                                mem.links.remove(&key);
+                            }
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+        }
+        let (items, next) = event_pages(&client, &token, &events_list_url(id, &from, &to))?;
+        if !next.is_empty() {
+            if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+                mem.links.insert(key, next);
+            }
+        }
+        let (events, _) = google_changes(&items, id, *fallback);
+        Ok::<_, String>((events, Vec::new(), true))
+    });
+    let mut window = graph::CalendarWindow {
+        calendars: entries.into_iter().map(|(calendar, _)| calendar).collect(),
+        events: Vec::new(),
+        replaced: Vec::new(),
+        removed: Vec::new(),
+        listed,
+    };
+    let mut failed = 0usize;
+    let mut first_error = None;
+    for ((id, _), result) in jobs.iter().zip(read) {
+        match result {
+            Ok((events, removed, full)) => {
+                window.events.extend(events);
+                window.removed.extend(removed);
+                if full {
+                    window.replaced.push(id.clone());
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                first_error.get_or_insert(err);
+            }
+        }
     }
-    Ok((entries.into_iter().map(|(calendar, _)| calendar).collect(), events))
+    match first_error {
+        Some(err) if failed == jobs.len() && !jobs.is_empty() => Err(err),
+        _ => Ok(window),
+    }
 }
 
 /// The description, for the editor. The list left it out.
@@ -1687,7 +1828,13 @@ mod tests {
         assert!(search_url("c", " a ", "x", "y", 25).is_err());
         let list = events_list_url("me@x.example", "2026-10-19T00:00:00Z", "2026-10-26T00:00:00Z");
         assert!(list.contains("fields="));
+        assert!(list.contains("nextSyncToken"));
         assert!(!list.contains("description"), "the list does not ask for the letter");
+        let next = events_sync_url("me@x.example", "token/1").unwrap();
+        assert!(next.contains("syncToken=token%2F1"));
+        assert!(next.contains("singleEvents=true"));
+        assert!(!next.contains("timeMin") && !next.contains("orderBy"), "a token cannot take the window again");
+        assert!(events_sync_url("me@x.example", "bad token").is_err());
     }
 
     use super::*;

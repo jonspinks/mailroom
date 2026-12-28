@@ -2686,18 +2686,27 @@ fn take_launch_request() -> Option<launch::Request> {
 struct CalendarResult {
     calendars: Vec<LiveCalendar>,
     events: Vec<LiveEvent>,
+    replaced: Vec<String>,
+    removed: Vec<String>,
+    listed: bool,
 }
 
 #[tauri::command]
-async fn sync_calendar(email: Option<String>, start: String, end: String) -> Result<CalendarResult, String> {
+async fn sync_calendar(email: Option<String>, start: String, end: String, incremental: Option<bool>) -> Result<CalendarResult, String> {
     in_background(move || {
         let email = email.unwrap_or_default();
-        let (calendars, events) = if auth::is_google(email.trim()) {
-            gcal::fetch_calendar(email.trim(), start.trim(), end.trim())?
+        let window = if auth::is_google(email.trim()) {
+            gcal::fetch_calendar(email.trim(), start.trim(), end.trim(), incremental.unwrap_or(false))?
         } else {
-            graph::fetch_calendar(email.trim(), start.trim(), end.trim())?
+            graph::fetch_calendar(email.trim(), start.trim(), end.trim(), incremental.unwrap_or(false))?
         };
-        Ok(CalendarResult { calendars, events })
+        Ok(CalendarResult {
+            calendars: window.calendars,
+            events: window.events,
+            replaced: window.replaced,
+            removed: window.removed,
+            listed: window.listed,
+        })
     })
     .await
 }
