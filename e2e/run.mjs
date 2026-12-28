@@ -4698,6 +4698,42 @@ test("a list paint does not bind the rows again", { fake: true }, async ({ p }) 
   expect(open, "clicking a row still opens it");
 });
 
+test("a list paint rebuilds a row only when that row changed", { fake: true }, async ({ p }) => {
+  const got = await p.evaluate(() => {
+    view = "mail";
+    selected = null;
+    render();
+    const drawn = document.querySelectorAll("#rows .conv").length;
+    listRowsBuilt = 0;
+    render();
+    const quiet = listRowsBuilt;
+    const rows = [...document.querySelectorAll("#rows .row[data-id]")];
+    const id = rows[0].dataset.id;
+    const otherId = rows.find(row => row.dataset.id !== id).dataset.id;
+    selected = id;
+    listRowsBuilt = 0;
+    render();
+    const chosen = listRowsBuilt;
+    const current = document.querySelector("#rows .row[aria-current='true']").dataset.id;
+    const other = messageById(otherId);
+    const was = !!other.flagged;
+    other.flagged = !was;
+    listRowsBuilt = 0;
+    render();
+    const flagged = listRowsBuilt;
+    const shows = !!document.querySelector(`#rows .row[data-id="${otherId}"] .flag`);
+    other.flagged = was;
+    render();
+    return { drawn, quiet, chosen, flagged, current, shows, id };
+  });
+  expect(got.drawn > 1, "several conversations are drawn", got);
+  same(got.quiet, 0, "a paint that changes nothing builds no row");
+  same(got.chosen, 1, "choosing one builds that row");
+  same(got.current, got.id, "that row is the open one");
+  same(got.flagged, 1, "flagging one builds that row");
+  same(got.shows, true, "the flag is on the row");
+});
+
 test("list rows keep their element when selected or read, and rows off screen are not laid out (#80)", { fake: true }, async ({ p }) => {
   await wait(400);
   await p.evaluate(() => { window.__row = document.querySelector('.row[data-id="m1"]'); window.__wrap = window.__row.closest(".conv"); });

@@ -1423,6 +1423,56 @@ function drawMoreList() {
 // The sticky date labels sit under the list header. Measuring it forces a
 // layout, so it is measured only when the header's text or width changes.
 let listHeadKey = "";
+let listRowsBuilt = 0;
+let listPartSalt = "";
+const listPartHtml = new Map();
+
+// What a drawn conversation is showing. The markup is kept until this
+// changes, so a paint does not build every row again (#293).
+function listPaintSalt(sort, mixed) {
+  const accts = Object.keys(accounts).map(id => {
+    const acct = accounts[id] || {};
+    return [id, acct.name || "", acct.cls || "", acct.email || "", acct.provider || ""].join("\n");
+  }).join("\n");
+  return [account, box, searchScope, sort.by, sort.reverse ? 1 : 0, mixed ? 1 : 0, new Date().toDateString(), accts].join("\u0001");
+}
+
+function listMessageSig(m) {
+  const files = messageFiles(m);
+  return [
+    m.id,
+    m.seq || 0,
+    m.unread ? 1 : 0,
+    m.flagged ? 1 : 0,
+    selected === m.id ? 1 : 0,
+    m.pendingAction ? 1 : 0,
+    m.pendingSend ? 1 : 0,
+    m.draft ? 1 : 0,
+    m.subject || "",
+    m.preview || "",
+    m.from || "",
+    m.to || "",
+    m.toName || "",
+    m.time || "",
+    m.flagNote || "",
+    m.due || "",
+    m.importance || "",
+    m.email || "",
+    messageBox(m),
+    mentionsMe(m) ? 1 : 0,
+    (m.categories || []).map(name => name + "\t" + categoryColour(m.account, name)).join(","),
+    files.map(f => [f.name, f.size, f.id, f.type].join("\t")).join(","),
+    messageHasFile(m) ? 1 : 0,
+    box === "task:snoozed" ? String(+snoozeWake(m) || 0) : ""
+  ].join("\u0002");
+}
+
+function listConvSig(c, shown, head) {
+  const bits = [head && head.id, openThreads.has(c.id) ? 1 : 0, picked.has(c.id) ? 1 : 0, isPinned(c.id) ? 1 : 0, c.topic || ""];
+  for (let i = 0; i < shown.length; i++) bits.push(listMessageSig(shown[i]));
+  return bits.join("\u0001");
+}
+
 function placeListHead() {
   const head = document.querySelector(".list-head");
   const list = document.querySelector(".list");
@@ -1563,6 +1613,11 @@ function paintList() {
   };
   const top = topResultIds(items);
   const sort = listSort();
+  const salt = listPaintSalt(sort, mixedAccounts);
+  if (salt !== listPartSalt) {
+    listPartSalt = salt;
+    listPartHtml.clear();
+  }
   const sorted = sort.by !== "date";
   const sortValues = new Map();
   // Each conversation's place is worked out once, not once per comparison.
@@ -1635,6 +1690,7 @@ function paintList() {
   const wanted = (index) => (index >= from && index < to) || index === selAt;
   let lastGroup = "";
   const parts = [];
+  const drawnRows = new Set();
   let above = 0;
   let gap = 0;
   let hole = 0;
@@ -1672,25 +1728,32 @@ function paintList() {
     }
     if (heading) parts.push({ key: "group\n" + group.id, html: heading });
     if (hidden) return;
-    const twist = many
-      ? `<button class="twist" type="button" data-twist="${c.id}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} conversation"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.2L8 6 4.2 9.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
-      : `<span class="twist-gap"></span>`;
-    const kids = open
-      ? `<div class="conv-kids">${shown.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).map(m => rowHtml(m, {
-          thread: c.id,
-          child: true,
-          unread: !!m.unread,
-          flagged: !!m.flagged,
-          current: selected === m.id,
-          shortcut: attachmentOwner([m])
-        })).join("")}</div>`
-      : "";
-    // Opened, a conversation is a subject line over every message in it,
-    // newest first, as in Outlook.
-    const title = open
-      ? `<button class="conv-title${shown.some(m => m.unread) ? " unread" : ""}${picked.has(c.id) ? " picked" : ""}" type="button" data-thread="${c.id}" data-id="${head.id}"><span class="conv-subject">${esc(c.topic || "(No subject)")}</span><span class="conv-count">${shown.length}</span></button>`
-      : "";
-    parts.push({ key: "conv\n" + c.id, html: `<div class="conv${open ? " open" : ""}">
+    const sig = listConvSig(c, shown, head);
+    drawnRows.add(c.id);
+    const cached = listPartHtml.get(c.id);
+    let html;
+    if (cached && cached.sig === sig) html = cached.html;
+    else {
+      listRowsBuilt += 1;
+      const twist = many
+        ? `<button class="twist" type="button" data-twist="${c.id}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} conversation"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.2L8 6 4.2 9.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+        : `<span class="twist-gap"></span>`;
+      const kids = open
+        ? `<div class="conv-kids">${shown.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).map(m => rowHtml(m, {
+            thread: c.id,
+            child: true,
+            unread: !!m.unread,
+            flagged: !!m.flagged,
+            current: selected === m.id,
+            shortcut: attachmentOwner([m])
+          })).join("")}</div>`
+        : "";
+      // Opened, a conversation is a subject line over every message in it,
+      // newest first, as in Outlook.
+      const title = open
+        ? `<button class="conv-title${shown.some(m => m.unread) ? " unread" : ""}${picked.has(c.id) ? " picked" : ""}" type="button" data-thread="${c.id}" data-id="${head.id}"><span class="conv-subject">${esc(c.topic || "(No subject)")}</span><span class="conv-count">${shown.length}</span></button>`
+        : "";
+      html = `<div class="conv${open ? " open" : ""}">
       <div class="conv-line">
         ${twist}
         ${open ? title : rowHtml(head, {
@@ -1706,9 +1769,13 @@ function paintList() {
         })}
       </div>
       ${kids}
-    </div>` });
+    </div>`;
+      listPartHtml.set(c.id, { sig, html });
+    }
+    parts.push({ key: "conv\n" + c.id, html });
   });
   gap += hole;
+  for (const id of listPartHtml.keys()) if (!drawnRows.has(id)) listPartHtml.delete(id);
   if (above) parts.unshift({ key: "above", html: `<div id="list-above" aria-hidden="true" style="height:${above}px"></div>` });
   if (gap) parts.push({ key: "rest", html: `<div id="list-rest" aria-hidden="true" style="height:${gap}px"></div>` });
   if (sorted) {
