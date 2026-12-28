@@ -4734,6 +4734,39 @@ test("a list paint rebuilds a row only when that row changed", { fake: true }, a
   same(got.shows, true, "the flag is on the row");
 });
 
+test("an old opened letter is dropped and the one on screen stays", { fake: true }, async ({ p }) => {
+  const got = await p.evaluate(async () => {
+    bodyOrder.length = 0;
+    const acct = Object.keys(accounts)[0];
+    const made = [];
+    for (let i = 0; i < BODY_KEPT + 6; i++) {
+      const message = { id: "kept-" + i, thread: "kept-" + i, account: acct, live: true, box: "inbox", bodyHtml: "<p>Letter " + i + "</p>", needsBody: false };
+      messages.push(message);
+      made.push(message);
+    }
+    selected = made[0].id;
+    made.forEach(rememberOpenedBody);
+    const early = made[1];
+    const dropped = !!(early.needsBody && early.bodyHtml === "");
+    const asked = window.__calls.filter(c => c[0] === "open_message" && c[1].messageId === early.id).length;
+    await ensureMessageBody(early);
+    const again = window.__calls.filter(c => c[0] === "open_message" && c[1].want && c[1].want.includes("body") && c[1].messageId === early.id).length;
+    return {
+      first: made[0].needsBody || !made[0].bodyHtml,
+      early: dropped ? "dropped" : "kept",
+      last: made[made.length - 1].needsBody,
+      held: made.filter(m => m.bodyHtml && !m.needsBody).length,
+      asked, again
+    };
+  });
+  same(got.first, false, "the letter on screen stays");
+  same(got.early, "dropped", "an older letter is dropped");
+  same(got.last, false, "the newest letter stays");
+  same(got.held, 24, "only a few letters stay");
+  same(got.asked, 0, "dropping it does not read it");
+  same(got.again, 1, "opening it reads it again");
+});
+
 test("list rows keep their element when selected or read, and rows off screen are not laid out (#80)", { fake: true }, async ({ p }) => {
   await wait(400);
   await p.evaluate(() => { window.__row = document.querySelector('.row[data-id="m1"]'); window.__wrap = window.__row.closest(".conv"); });
