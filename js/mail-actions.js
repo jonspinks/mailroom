@@ -336,9 +336,10 @@ function markUnread(id) {
 function withThreadSent(list) {
   const out = list.slice();
   const seen = new Set(out.map(m => m.id));
+  const byId = new Map();
+  conversations().forEach(c => byId.set(c.id, c));
   new Set(list.map(m => m.thread)).forEach(thread => {
-    const conv = conversations().find(c => c.id === thread);
-    threadElsewhere(conv).forEach(m => { if (!seen.has(m.id)) { seen.add(m.id); out.push(m); } });
+    threadElsewhere(byId.get(thread)).forEach(m => { if (!seen.has(m.id)) { seen.add(m.id); out.push(m); } });
   });
   return out;
 }

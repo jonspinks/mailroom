@@ -2555,6 +2555,38 @@ test("a mail check that changes nothing leaves the list in place", { fake: true 
   same(await p.evaluate(() => !!document.querySelector('.list .row[data-id="m9"]')), true, "mail that did arrive is shown");
 });
 
+test("a mail check that marks one read shows it read", { fake: true }, async ({ p }) => {
+  await wait(400);
+  const id = await p.evaluate(() => {
+    const m = messages.find(item => item.live && item.unread && messageBox(item) === "inbox");
+    return m && m.id;
+  });
+  expect(!!id, "an unread message is still in the inbox");
+  await p.evaluate(id => {
+    const item = Object.assign({}, window.__inbox.find(m => m.id === id), { unread: false });
+    window.__inboxDelta = { messages: [item], removed: [], merged: true };
+  }, id);
+  await p.evaluate(() => pollMail()); await wait(400);
+  same(await p.evaluate(id => {
+    const row = document.querySelector('.list .row[data-id="' + id + '"]');
+    return { unread: messages.find(m => m.id === id).unread, bold: !!(row && row.classList.contains("unread")) };
+  }, id), { unread: false, bold: false }, "the row is read");
+});
+
+test("marking several read finds each sent copy once", { fake: true }, async ({ p }) => {
+  await wait(300);
+  const calls = await p.evaluate(() => {
+    let n = 0;
+    const orig = groupedConversations;
+    groupedConversations = function () { n += 1; return orig.apply(this, arguments); };
+    conversations();
+    n = 0;
+    withThreadSent(messages.filter(m => m.live));
+    return n;
+  });
+  same(calls, 0, "the sent copies come from the grouped list already in hand");
+});
+
 test("a burst of new mail is one notification naming the account; a click opens its Inbox", { fake: true }, async ({ p, calls, clear }) => {
   await clear();
   await p.evaluate(() => {

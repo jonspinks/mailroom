@@ -1,6 +1,6 @@
 [package]
 name = "mailroom"
-version = "3.10.3"
+version = "3.10.4"
 description = "Mailroom: unified mail for Omarchy"
 edition = "2021"
 # Tauri needs 1.92. Resolver 3 keeps `cargo update` to libraries that build with
