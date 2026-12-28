@@ -1,5 +1,5 @@
 [advisories]
 ignore = [
-  # zbus 4 and 5. No patched release the tray and single-instance crates can use. #316
+  # zbus 4.4, listed by keyring's optional async backend but not compiled; no patched 4.x. 5.x and 6.x are on patched releases. #316
   "RUSTSEC-2026-0724",
 ]
