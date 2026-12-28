@@ -84,6 +84,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.9.** A paint that does not change the folders leaves them in place, so opening a message no longer drops the keyboard focus there.
 
+**New in 3.10.** A long list keeps the rows near where you are, and lets go of the ones that have scrolled past.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
