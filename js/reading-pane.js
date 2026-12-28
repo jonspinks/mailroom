@@ -3389,10 +3389,16 @@ function raiseSmallMailType(root, nodes, sizes) {
   nodes.forEach((node, i) => {
     const item = sizes[i];
     if (!item || !(item.size >= 6)) return;
+    // A legal notice is not the message. Raising it would let a long one
+    // decide the size of the words being read.
+    if (node.closest && node.closest(".mail-legal")) return;
     // Only where the size changes; the rest inherits the scaled size.
+    // A size the author set is scaled even when it equals the letter's own
+    // size: 12pt is 16px, which is also the reading size (2026-12-28).
+    const declared = /font-size\s*:/i.test(node.getAttribute("style") || "");
     const j = index.get(node.parentElement);
     const inherited = j != null && sizes[j] ? sizes[j].size : rootSize;
-    if (Math.abs(item.size - inherited) < 0.01) return;
+    if (!declared && Math.abs(item.size - inherited) < 0.01) return;
     const size = Math.round(item.size * factor * 10) / 10;
     node.style.setProperty("font-size", size + "px", "important");
     if (/px$/.test(item.leading)) node.style.setProperty("line-height", Math.round(parseFloat(item.leading) * factor * 10) / 10 + "px", "important");
