@@ -9,6 +9,7 @@
     "core:window:allow-destroy",
     "allow-ai-status",
     "allow-assist-mail",
+    "allow-cancel-ai",
     "allow-open-link"
   ]
 }

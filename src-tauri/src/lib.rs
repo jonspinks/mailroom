@@ -2844,8 +2844,19 @@ async fn translate_mail(provider: String, language: String, text: String) -> Res
 }
 
 #[tauri::command]
-async fn ask_mail(provider: String, question: String, messages: Vec<ai::MailNote>, omitted: Option<usize>) -> Result<ai::AiText, String> {
-    in_background(move || ai::ask(&provider, &question, &messages, omitted.unwrap_or(0))).await
+async fn ask_mail(
+    provider: String,
+    question: String,
+    messages: Vec<ai::MailNote>,
+    omitted: Option<usize>,
+    on_chunk: tauri::ipc::Channel<ai::AiChunk>,
+) -> Result<ai::AiText, String> {
+    in_background(move || {
+        ai::ask(&provider, &question, &messages, omitted.unwrap_or(0), &|text| {
+            let _ = on_chunk.send(ai::AiChunk { text: text.to_string() });
+        })
+    })
+    .await
 }
 
 // A message's inline images, as data URLs by content id (inline.rs).
@@ -2941,8 +2952,19 @@ async fn assist_mail(
     subject: String,
     draft: String,
     thread: Vec<ai::MailNote>,
+    on_chunk: tauri::ipc::Channel<ai::AiChunk>,
 ) -> Result<ai::AiText, String> {
-    in_background(move || ai::assist(&provider, &turns, &to, &subject, &draft, &thread)).await
+    in_background(move || {
+        ai::assist(&provider, &turns, &to, &subject, &draft, &thread, &|text| {
+            let _ = on_chunk.send(ai::AiChunk { text: text.to_string() });
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cancel_ai() {
+    ai::cancel_stream();
 }
 
 #[tauri::command]
@@ -3169,6 +3191,7 @@ pub fn run() {
             translate_mail,
             draft_mail,
             assist_mail,
+            cancel_ai,
             finish_quit,
             save_draft,
             discard_draft,

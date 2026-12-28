@@ -68,6 +68,7 @@
     "allow-pop-assist",
     "allow-pop-message",
     "allow-assist-mail",
+    "allow-cancel-ai",
     "allow-finish-quit",
     "allow-save-draft",
     "allow-discard-draft",

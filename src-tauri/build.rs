@@ -115,6 +115,7 @@ fn main() {
             "pop_assist",
             "pop_message",
             "assist_mail",
+            "cancel_ai",
             "finish_quit",
             "save_draft",
             "discard_draft",
