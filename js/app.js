@@ -250,10 +250,12 @@ messages.forEach(m => {
 // message-list.js loads first, so this wrap has to wait until the array exists.
 messages.push = function () {
   invalidateConversations();
+  noteUnread();
   return Array.prototype.push.apply(this, arguments);
 };
 messages.splice = function () {
   invalidateConversations();
+  noteUnread();
   return Array.prototype.splice.apply(this, arguments);
 };
 
@@ -2519,7 +2521,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.0";
+const APP_VERSION = "3.10.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

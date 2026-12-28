@@ -77,8 +77,8 @@ function applyQueuedActions() {
     const dest = queuedBox(entry);
     messages.forEach(m => {
       if (!ids.has(m.id) || (entry.account && m.account !== entry.account)) return;
-      if (entry.kind === "read") m.unread = false;
-      else if (entry.kind === "unread") m.unread = true;
+      if (entry.kind === "read") { m.unread = false; noteUnread(); }
+      else if (entry.kind === "unread") { m.unread = true; noteUnread(); }
       else if (entry.kind === "flag") m.flagged = true;
       else if (entry.kind === "unflag") m.flagged = false;
       else if (entry.kind === "setflag") {
@@ -97,6 +97,7 @@ function applyQueuedActions() {
         if (dest === "trash") m.previousBox = messageBox(m);
         m.box = dest;
         if (dest === "trash" || dest === "archive") m.unread = false;
+        noteUnread();
       }
       m.pendingAction = true;
       waiting.add(m);
@@ -305,6 +306,7 @@ function setUnread(targets, unread, announce) {
   invalidateConversations();
   if (!unread && mailFilter === "unread") changed.forEach(message => keptReadIds().add(message.id));
   changed.forEach(message => { message.unread = unread; });
+  noteUnread();
   if (announce) toast(unread ? "Marked as unread" : "Marked as read");
   render();
   pushMailAction(changed, unread ? "unread" : "read", () => {
@@ -312,6 +314,7 @@ function setUnread(targets, unread, announce) {
     prior.forEach(item => {
       const msg = messages.find(message => message.id === item.id);
       if (msg) msg.unread = item.unread;
+      noteUnread();
     });
   }, prior);
 }
@@ -344,11 +347,19 @@ function markRead(id, whole) {
   setUnread(targets, false, true);
 }
 
-// The unread count for the Omarchy bar widget.
+// The unread count for the Omarchy bar widget. A selection change cannot
+// move it, so the messages are counted only after unread mail or the
+// profile changes.
 let reportedUnread = -1;
 let unreadReportTimer = 0;
+let unreadDirty = true;
+let reportedProfile = "";
+function noteUnread() { unreadDirty = true; }
 function reportUnread(force) {
   if (!omarchyLook || sideWindow) return;
+  if (!force && !unreadDirty && reportedProfile === activeProfile) return;
+  unreadDirty = false;
+  reportedProfile = activeProfile;
   clearTimeout(unreadReportTimer);
   unreadReportTimer = setTimeout(() => {
     const count = messages.filter(m => m.live && m.unread && messageBox(m) === "inbox" && accountInProfile(m.account)).length;
@@ -721,6 +732,7 @@ async function markFolderRead(acct, folder) {
     if (live) live.unread = 0;
   }
   local.forEach(m => { m.unread = false; });
+  noteUnread();
   render();
   toast("Marked all as read · " + boxLabel(folder, acct));
 }

@@ -6375,6 +6375,21 @@ test("on Omarchy: Settings makes Mailroom the mail app and puts unread in the ba
   same((await state()).mail, "Not the mail app", "can hand mail back");
 });
 
+test("on Omarchy: choosing a message does not recount the bar", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p, calls, clear }) => {
+  await wait(500);
+  const first = await calls("report_unread");
+  expect(first.length >= 1 && first[first.length - 1].count === 3, "the inbox count is reported once", first);
+  await clear();
+  await p.evaluate(() => { markReadWhen = "never"; selected = "m2"; render(); });
+  await wait(500);
+  same((await calls("report_unread")).length, 0, "choosing another message does not recount");
+  await clear();
+  await p.evaluate(() => setUnread([messages.find(m => m.id === "m1")], false, false));
+  await wait(500);
+  const again = await calls("report_unread");
+  expect(again.length >= 1 && again[again.length - 1].count === 2, "marking one read does", again);
+});
+
 test("a mailto: link opens a filled-in message; --check-mail checks", { fake: true, setup: () => {
   window.__launch = { kind: "compose", to: ["ada@example.org"], cc: ["bob@example.org"], bcc: [], subject: "Site visit", body: "Line one\n<b>Line</b> two" };
 } }, async ({ p, calls, clear }) => {

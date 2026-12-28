@@ -732,6 +732,7 @@ function moveConversation(conv, next, serverKind) {
     if (next === "inbox") m.previousBox = "";
     if (next === "trash" || next === "archive") m.unread = false;
   });
+  noteUnread();
   if (replyDraft && conv.messages.some(m => m.id === replyDraft.draftId)) replyDraft = null;
   stopPendingTimerIfIdle();
   let shown = "";
@@ -750,6 +751,7 @@ function moveConversation(conv, next, serverKind) {
       msg.box = item.box;
       msg.previousBox = item.previousBox;
       msg.unread = item.unread;
+      noteUnread();
     });
   }, prior, kind === "move" || kind === "junk" || kind === "phish" ? { id: folder ? folder.id : (kind === "junk" || kind === "phish" ? "" : next), key: next } : null);
   if (!undoing) {

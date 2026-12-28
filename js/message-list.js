@@ -1359,6 +1359,24 @@ function drawMoreList() {
   }
 }
 
+// The sticky date labels sit under the list header. Measuring it forces a
+// layout, so it is measured only when the header's text or width changes.
+let listHeadKey = "";
+function placeListHead() {
+  const head = document.querySelector(".list-head");
+  const list = document.querySelector(".list");
+  if (!head || !list) return;
+  const key = [
+    list.clientWidth,
+    document.body.dataset.density || "",
+    document.documentElement.dataset.look || "",
+    [...head.children].map(el => (el.hidden ? "0" : "1") + el.textContent).join("\n")
+  ].join("\n");
+  if (key === listHeadKey) return;
+  listHeadKey = key;
+  list.style.setProperty("--list-head-h", head.offsetHeight + "px");
+}
+
 function paintList() {
   const pinned = listPin;
   listPin = "";
@@ -1391,8 +1409,7 @@ function paintList() {
     summary.textContent = summaryText;
   }
   paintAsk();
-  const head = document.querySelector(".list-head");
-  if (head) document.querySelector(".list").style.setProperty("--list-head-h", head.offsetHeight + "px");
+  placeListHead();
   document.querySelector(".list").setAttribute("aria-label", "Messages");
   if (!items.length) {
     const empty = {
