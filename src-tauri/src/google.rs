@@ -15,11 +15,11 @@
 use crate::attach::{self, StagedRef};
 use crate::auth;
 use crate::compose::Mode;
-use crate::graph::{self, LiveFile, LiveFolder, LiveMessage, LivePerson, MailDelta, MailSearchHit, MailSearchPage, MovedId, OutgoingMail};
+use crate::graph::{self, LiveFile, LiveFolder, LiveMessage, LivePerson, MailDelta, MailSearchHit, MailSearchPage, MessagePatch, MovedId, OutgoingMail};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -1187,6 +1187,72 @@ pub fn anchor(email: &str, folder_id: &str) -> Result<String, String> {
     if trusted_history_link(&link) { Ok(link) } else { Err("Gmail did not say where its history is.".into()) }
 }
 
+/// What one history page means for a folder. A message that only gained or
+/// lost labels is a patch when the record already carries its labels. A new
+/// message, or a label change with no labels, is fetched. (#298)
+fn plan_history(records: &[Value], folder_id: &str) -> (Vec<String>, Vec<MessagePatch>, Vec<String>) {
+    let mut added = BTreeSet::new();
+    let mut labelled: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut bare = BTreeSet::new();
+    let mut deleted = BTreeSet::new();
+    for record in records {
+        let Some(fields) = record.as_object() else { continue };
+        for (key, value) in fields {
+            let items = value.as_array().into_iter().flatten();
+            match key.as_str() {
+                "messagesDeleted" => {
+                    for item in items {
+                        if let Some(id) = item["message"]["id"].as_str() {
+                            deleted.insert(id.to_string());
+                        }
+                    }
+                }
+                "messagesAdded" => {
+                    for item in items {
+                        if let Some(id) = item["message"]["id"].as_str() {
+                            added.insert(id.to_string());
+                        }
+                    }
+                }
+                "labelsAdded" | "labelsRemoved" => {
+                    for item in items {
+                        let Some(id) = item["message"]["id"].as_str() else { continue };
+                        match item["message"]["labelIds"].as_array() {
+                            Some(labels) => {
+                                labelled.insert(id.to_string(), labels.iter().filter_map(|label| label.as_str().map(str::to_string)).collect());
+                            }
+                            None => {
+                                bare.insert(id.to_string());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut fetch: Vec<String> = added.union(&bare).filter(|id| !deleted.contains(*id)).take(MAIL_CAP).cloned().collect();
+    fetch.sort();
+    let mut patched = Vec::new();
+    let mut removed: Vec<String> = deleted.into_iter().collect();
+    for (id, labels) in labelled {
+        if removed.iter().any(|gone| gone == &id) || added.contains(&id) || bare.contains(&id) {
+            continue;
+        }
+        if home_folder(&labels) == folder_id {
+            patched.push(MessagePatch {
+                id,
+                unread: Some(labels.iter().any(|label| label == "UNREAD")),
+                flagged: Some(labels.iter().any(|label| label == "STARRED")),
+                ..Default::default()
+            });
+        } else {
+            removed.push(id);
+        }
+    }
+    (fetch, patched, removed)
+}
+
 /// What changed in a folder since its history link.
 pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, String> {
     if !trusted_history_link(link) || folder_id == ARCHIVE {
@@ -1195,8 +1261,7 @@ pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, Strin
     let start = &link[HISTORY.len()..];
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
-    let mut touched = BTreeSet::new();
-    let mut deleted = BTreeSet::new();
+    let mut records = Vec::new();
     let mut latest = start.to_string();
     let mut page_token = String::new();
     for _ in 0..20 {
@@ -1205,19 +1270,8 @@ pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, Strin
             url.push_str(&format!("&pageToken={}", seg(&page_token)));
         }
         let page = call(&client, &token, "GET", &url, None).map_err(refused)?;
-        for record in page["history"].as_array().into_iter().flatten() {
-            for item in record["messagesDeleted"].as_array().into_iter().flatten() {
-                if let Some(id) = item["message"]["id"].as_str() {
-                    deleted.insert(id.to_string());
-                }
-            }
-            for key in ["messagesAdded", "labelsAdded", "labelsRemoved"] {
-                for item in record[key].as_array().into_iter().flatten() {
-                    if let Some(id) = item["message"]["id"].as_str() {
-                        touched.insert(id.to_string());
-                    }
-                }
-            }
+        if let Some(history) = page["history"].as_array() {
+            records.extend(history.iter().cloned());
         }
         if let Some(id) = page["historyId"].as_str() {
             latest = id.to_string();
@@ -1227,9 +1281,8 @@ pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, Strin
             break;
         }
     }
-    let ids: Vec<String> = touched.difference(&deleted).take(MAIL_CAP).cloned().collect();
+    let (ids, mut patched, mut removed) = plan_history(&records, folder_id);
     let fetched = parallel(&ids, |id| fetch_full(&client, &token, id));
-    let mut removed: Vec<String> = deleted.into_iter().collect();
     let mut changed = Vec::new();
     for (id, item) in ids.iter().zip(fetched) {
         match item {
@@ -1238,7 +1291,8 @@ pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, Strin
             Err(failure) => return Err(refused(failure)),
         }
     }
-    Ok(MailDelta { removed, changed, patched: Vec::new(), link: format!("{HISTORY}{latest}") })
+    patched.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(MailDelta { removed, changed, patched, link: format!("{HISTORY}{latest}") })
 }
 
 /// The ids Gmail has in a folder within the sync window, to find messages
@@ -2318,6 +2372,29 @@ mod tests {
         assert_eq!(recent_query("1970-01-01T00:00:00.000Z").unwrap().split(' ').next(), Some("after:0"));
         assert!(recent_query("2026-13-05T16:30:00Z").is_err());
         assert!(recent_query("soon").is_err());
+    }
+
+    #[test]
+    fn a_read_change_is_a_patch_and_a_new_message_is_fetched() {
+        let records = vec![json!({
+            "messagesAdded": [{ "message": { "id": "new", "labelIds": ["INBOX", "UNREAD"] } }],
+            "labelsRemoved": [{ "message": { "id": "read", "labelIds": ["INBOX"] }, "labelIds": ["UNREAD"] }],
+            "labelsAdded": [{ "message": { "id": "gone" } }, { "message": { "id": "read", "labelIds": ["INBOX", "STARRED"] } }],
+            "messagesDeleted": [{ "message": { "id": "dead" } }]
+        })];
+        let (fetch, patched, removed) = plan_history(&records, "INBOX");
+        assert_eq!(fetch, vec!["gone".to_string(), "new".to_string()]);
+        assert_eq!(patched.len(), 1);
+        assert_eq!(patched[0].id, "read");
+        assert_eq!(patched[0].unread, Some(false));
+        assert_eq!(patched[0].flagged, Some(true));
+        assert!(removed.iter().any(|id| id == "dead"));
+        // Archived out of the inbox: no fetch, just gone from this folder.
+        let left = vec![json!({ "labelsRemoved": [{ "message": { "id": "arch", "labelIds": ["STARRED"] } }] })];
+        let (fetch, patched, removed) = plan_history(&left, "INBOX");
+        assert!(fetch.is_empty());
+        assert!(patched.is_empty());
+        assert_eq!(removed, vec!["arch".to_string()]);
     }
 
     #[test]
