@@ -2839,30 +2839,31 @@ struct CalendarMemory {
     plain: HashSet<String>,
 }
 
-static CALENDAR_MEMORY: Mutex<CalendarMemory> = Mutex::new(CalendarMemory {
-    lists: HashMap::new(),
-    links: HashMap::new(),
-    plain: HashSet::new(),
-});
+fn calendar_memory() -> &'static Mutex<CalendarMemory> {
+    static MEMORY: std::sync::OnceLock<Mutex<CalendarMemory>> = std::sync::OnceLock::new();
+    MEMORY.get_or_init(|| {
+        Mutex::new(CalendarMemory { lists: HashMap::new(), links: HashMap::new(), plain: HashSet::new() })
+    })
+}
 
 fn calendar_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
 pub fn forget_calendar_list(email: &str) {
-    if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+    if let Ok(mut mem) = calendar_memory().lock() {
         mem.lists.remove(&calendar_email(email));
     }
 }
 
 fn cached_calendars(email: &str) -> Option<Vec<LiveCalendar>> {
-    let mem = CALENDAR_MEMORY.lock().ok()?;
+    let mem = calendar_memory().lock().ok()?;
     let (at, list) = mem.lists.get(&calendar_email(email))?;
     if at.elapsed() < CALENDAR_LIST_FOR && !list.is_empty() { Some(list.clone()) } else { None }
 }
 
 fn store_calendars(email: &str, list: &[LiveCalendar]) {
-    if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+    if let Ok(mut mem) = calendar_memory().lock() {
         mem.lists.insert(calendar_email(email), (Instant::now(), list.to_vec()));
     }
 }
@@ -2988,22 +2989,22 @@ fn read_graph_window(
 ) -> Result<(Vec<LiveEvent>, Vec<String>, bool), String> {
     let key = calendar_link_key(email, calendar_id, start, end);
     let plain = calendar_plain_key(email, calendar_id);
-    let skips_delta = CALENDAR_MEMORY.lock().ok().is_some_and(|mem| mem.plain.contains(&plain));
+    let skips_delta = calendar_memory().lock().ok().is_some_and(|mem| mem.plain.contains(&plain));
     if incremental && !skips_delta {
-        let stored = CALENDAR_MEMORY.lock().ok().and_then(|mem| mem.links.get(&key).cloned()).filter(|link| trusted_calendar_delta(link));
+        let stored = calendar_memory().lock().ok().and_then(|mem| mem.links.get(&key).cloned()).filter(|link| trusted_calendar_delta(link));
         let mut gone = false;
         if let Some(link) = stored.clone() {
             match calendar_delta_pages(client, token, &link) {
                 Ok(page) => {
                     if !page.delta.is_empty() {
-                        if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+                        if let Ok(mut mem) = calendar_memory().lock() {
                             mem.links.insert(key, page.delta);
                         }
                     }
                     return Ok((graph_events(&page.changed, calendar_id), page.removed, false));
                 }
                 Err(err) if delta_gone(&err) => {
-                    if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+                    if let Ok(mut mem) = calendar_memory().lock() {
                         mem.links.remove(&key);
                     }
                     gone = true;
@@ -3016,14 +3017,14 @@ fn read_graph_window(
                 match calendar_delta_pages(client, token, &url) {
                     Ok(page) => {
                         if !page.delta.is_empty() {
-                            if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+                            if let Ok(mut mem) = calendar_memory().lock() {
                                 mem.links.insert(key, page.delta);
                             }
                         }
                         return Ok((graph_events(&page.changed, calendar_id), Vec::new(), true));
                     }
                     Err(err) if crate::errors::refusal_status(&err) == Some(400) || delta_gone(&err) => {
-                        if let Ok(mut mem) = CALENDAR_MEMORY.lock() {
+                        if let Ok(mut mem) = calendar_memory().lock() {
                             mem.plain.insert(plain);
                         }
                     }

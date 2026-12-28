@@ -358,10 +358,10 @@ struct GoogleCalendars {
     links: HashMap<String, String>,
 }
 
-static GOOGLE_CALENDARS: Mutex<GoogleCalendars> = Mutex::new(GoogleCalendars {
-    lists: HashMap::new(),
-    links: HashMap::new(),
-});
+fn google_calendars() -> &'static Mutex<GoogleCalendars> {
+    static MEMORY: std::sync::OnceLock<Mutex<GoogleCalendars>> = std::sync::OnceLock::new();
+    MEMORY.get_or_init(|| Mutex::new(GoogleCalendars { lists: HashMap::new(), links: HashMap::new() }))
+}
 
 fn google_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
@@ -416,7 +416,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) ->
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
     let mail = google_email(email);
-    let (entries, listed) = if let Some(list) = GOOGLE_CALENDARS.lock().ok().and_then(|mem| {
+    let (entries, listed) = if let Some(list) = google_calendars().lock().ok().and_then(|mem| {
         mem.lists.get(&mail).and_then(|(at, list)| (at.elapsed() < CALENDAR_LIST_FOR && !list.is_empty()).then(|| list.clone()))
     }) {
         (list, false)
@@ -424,7 +424,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) ->
         let listed = pages(&client, &token, &format!("{CAL}/users/me/calendarList?maxResults=250"), "items", 4)?;
         let mut entries: Vec<(LiveCalendar, i64)> = listed.iter().filter_map(|value| calendar_from(value).map(|c| (c, default_reminder(value)))).collect();
         entries.sort_by(|a, b| b.0.is_default.cmp(&a.0.is_default).then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
-        if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+        if let Ok(mut mem) = google_calendars().lock() {
             mem.lists.insert(mail, (Instant::now(), entries.clone()));
         }
         (entries, true)
@@ -433,12 +433,12 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) ->
     let read = graph::by_threes(&jobs, |(id, fallback)| {
         let key = google_key(email, id, start, end);
         if incremental {
-            if let Some(saved) = GOOGLE_CALENDARS.lock().ok().and_then(|mem| mem.links.get(&key).cloned()) {
+            if let Some(saved) = google_calendars().lock().ok().and_then(|mem| mem.links.get(&key).cloned()) {
                 if let Ok(url) = events_sync_url(id, &saved) {
                     match event_pages(&client, &token, &url) {
                         Ok((items, next)) => {
                             if !next.is_empty() {
-                                if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+                                if let Ok(mut mem) = google_calendars().lock() {
                                     mem.links.insert(key, next);
                                 }
                             }
@@ -446,7 +446,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) ->
                             return Ok((events, removed, false));
                         }
                         Err(err) if err.contains("(410") => {
-                            if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+                            if let Ok(mut mem) = google_calendars().lock() {
                                 mem.links.remove(&key);
                             }
                         }
@@ -457,7 +457,7 @@ pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) ->
         }
         let (items, next) = event_pages(&client, &token, &events_list_url(id, &from, &to))?;
         if !next.is_empty() {
-            if let Ok(mut mem) = GOOGLE_CALENDARS.lock() {
+            if let Ok(mut mem) = google_calendars().lock() {
                 mem.links.insert(key, next);
             }
         }
