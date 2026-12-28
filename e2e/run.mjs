@@ -7199,6 +7199,7 @@ test("a long list draws the rows near you, and more as you scroll", { fake: fals
   same((await at()).top, before.top, "a repaint leaves the list where it was");
   for (let i = 0; i < 3; i++) { await p.evaluate(() => { const l = document.querySelector(".list"); l.scrollTop = l.scrollHeight; }); await wait(150); }
   same(await p.evaluate(() => [!!rows.querySelector('.row[data-id="long899"]'), !!document.getElementById("list-rest")]), [true, false], "the last one is there, and no gap");
+  expect((await at()).drawn < 250, "rows above the part in view are let go", await at());
   // Another folder starts from the top, with a short drawing again.
   await p.evaluate(() => { box = "sent"; render(); }); await wait(150);
   const sent = await at();

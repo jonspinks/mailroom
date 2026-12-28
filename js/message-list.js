@@ -1303,19 +1303,22 @@ function topResultIds(items) {
     .map(x => x.id);
 }
 
-// Only the conversations near the part in view are drawn. A gap as tall as
-// the rest stands below them, and drawMoreList fills it as it comes near:
-// thousands of rows made every layout slow, whatever had changed.
+// Only the conversations near the part in view are drawn. A gap stands
+// above and below them, and a scroll moves the window. Rows that have
+// gone past are let go, so a long scroll does not keep every one.
 const LIST_BATCH = 150;
-const LIST_AHEAD = 1500; // px kept drawn below the part in view
+const LIST_AHEAD = 1500; // px kept drawn past the part in view
 const LIST_ROW = 92; // contain-intrinsic-size of a conversation, in styles.css
-let listDrawn = LIST_BATCH;
 let listShownKey = "";
 let listOrder = []; // every conversation in list order, drawn or not
+let listPin = ""; // a thread the keys asked to draw, wherever the scroll is
+let listPinnedPaint = false;
+const listHeights = new Map();
+let listGroupHeight = 0;
 
 function renderList() {
   withListMemo(paintList);
-  drawMoreList();
+  if (!listPinnedPaint) drawMoreList();
 }
 
 // What the list is of. When that changes it starts from the top.
@@ -1325,21 +1328,45 @@ function listKey() {
     query, searchScope, searchAccount, searchFiles, searchFrom, searchTo].join("\n");
 }
 
+// Where a window over `spans` covers `scroll` and one viewport, plus the
+// rows kept drawn just outside it.
+function listSlice(spans, scroll, view) {
+  const n = spans.length;
+  const prefix = new Array(n + 1);
+  prefix[0] = 0;
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + spans[i].heading + spans[i].body;
+  const top = Math.max(0, scroll - LIST_AHEAD);
+  const bottom = scroll + Math.max(view, 1) + LIST_AHEAD;
+  let from = 0;
+  while (from < n && prefix[from + 1] <= top) from++;
+  let to = from;
+  while (to < n && prefix[to] < bottom) to++;
+  if (to === from && n) to = Math.min(n, from + 1);
+  return { from, to };
+}
+
 function drawMoreList() {
   const listEl = document.querySelector(".list");
-  const rest = document.getElementById("list-rest");
-  if (!listEl || !rest || !listEl.clientHeight) return;
-  const near = listEl.getBoundingClientRect().bottom + LIST_AHEAD - rest.getBoundingClientRect().top;
-  if (near <= 0) return;
-  listDrawn += LIST_BATCH + Math.ceil(near / LIST_ROW);
-  withListMemo(paintList);
+  if (!listEl || !listEl.clientHeight) return;
+  for (let i = 0; i < 3; i++) {
+    const box = listEl.getBoundingClientRect();
+    const above = document.getElementById("list-above");
+    const rest = document.getElementById("list-rest");
+    const intoAbove = above && above.getBoundingClientRect().bottom > box.top + 40;
+    const intoRest = rest && rest.getBoundingClientRect().top < box.bottom - 40;
+    if (!intoAbove && !intoRest) return;
+    withListMemo(paintList);
+  }
 }
 
 function paintList() {
+  const pinned = listPin;
+  listPin = "";
+  listPinnedPaint = false;
   const listEl = document.querySelector(".list");
   const key = listKey();
   const sameList = key === listShownKey;
-  if (!sameList) listDrawn = LIST_BATCH;
+  if (!sameList) listHeights.clear();
   listShownKey = key;
   const keepScroll = listEl && sameList ? listEl.scrollTop : 0;
   listOrder = [];
@@ -1483,8 +1510,6 @@ function paintList() {
     }
     return (b.day - a.day) || (b.seq - a.seq);
   }).map(item => item.conv);
-  let lastGroup = "";
-  const parts = [];
   const groupOf = new Map();
   const groupSize = new Map();
   orderedItems.forEach(c => {
@@ -1502,12 +1527,43 @@ function paintList() {
   }
   listGroupSeen = selected;
   listOrder = orderedItems.filter(c => !collapsedMailGroups.has(groupOf.get(c.id).id)).map(c => c.id);
-  // The selection is always drawn, with some of what follows it.
+  // The rows near the scroll, or near the conversation the keys just moved to.
   const thread = selected ? (messages.find(m => m.id === selected) || {}).thread : "";
-  const draw = Math.max(listDrawn, listOrder.indexOf(thread) + 1 + LIST_BATCH / 5);
-  let drawn = 0;
-  let gap = 0;
+  const spans = [];
+  let prevGroup = "";
   orderedItems.forEach(c => {
+    const group = groupOf.get(c.id);
+    const hidden = collapsedMailGroups.has(group.id);
+    const heading = group.id === prevGroup ? 0 : (listGroupHeight || LIST_ROW / 2);
+    prevGroup = group.id;
+    spans.push({ heading, body: hidden ? 0 : (listHeights.get(c.id) || LIST_ROW) });
+  });
+  const pinAt = pinned ? orderedItems.findIndex(c => c.id === pinned) : -1;
+  listPinnedPaint = pinAt >= 0;
+  const viewH = listEl ? listEl.clientHeight : 640;
+  const scroll = sameList ? keepScroll : 0;
+  let from;
+  let to;
+  if (pinAt >= 0) {
+    from = Math.max(0, pinAt - 2);
+    to = Math.min(orderedItems.length, pinAt + 1 + Math.floor(LIST_BATCH / 5));
+  } else {
+    const slice = listSlice(spans, scroll, viewH);
+    from = slice.from;
+    to = slice.to;
+  }
+  // A message opened from a link or a notification is drawn too, without
+  // keeping every row between it and the part in view.
+  const selAt = !listPinnedPaint && thread ? orderedItems.findIndex(c => c.id === thread) : -1;
+  const wanted = (index) => (index >= from && index < to) || index === selAt;
+  let lastGroup = "";
+  const parts = [];
+  let above = 0;
+  let gap = 0;
+  let hole = 0;
+  let carried = null;
+  let started = false;
+  orderedItems.forEach((c, index) => {
     const listed = listSummary(c);
     const shown = listed.shown;
     const head = listed.summary;
@@ -1517,14 +1573,28 @@ function paintList() {
     const hidden = collapsedMailGroups.has(group.id);
     const folds = hidden ? `<span class="group-count">${groupSize.get(group.id)}</span>` : "";
     const heading = group.id === lastGroup ? "" : `<button class="date-group" type="button" data-mail-group="${esc(group.id)}" aria-expanded="${hidden ? "false" : "true"}" aria-label="${esc((hidden ? "Expand " : "Collapse ") + group.label)}">${sectionChevron()}${esc(group.label)}${folds}</button>`;
+    const headingH = spans[index].heading;
+    const bodyH = spans[index].body;
     lastGroup = group.id;
-    if (drawn >= draw) {
-      gap += (heading ? LIST_ROW / 2 : 0) + (hidden ? 0 : LIST_ROW);
+    if (heading) carried = { id: group.id, html: heading, h: headingH };
+    if (!wanted(index)) {
+      if (!started) above += headingH + bodyH;
+      else hole += headingH + bodyH;
       return;
+    }
+    if (!started) {
+      // The day's label stays, so it can stick while the rows under it move.
+      if (carried && !heading) {
+        parts.push({ key: "group\n" + carried.id, html: carried.html });
+        above = Math.max(0, above - carried.h);
+      }
+      started = true;
+    } else if (hole) {
+      parts.push({ key: "hole", html: `<div id="list-hole" aria-hidden="true" style="height:${hole}px"></div>` });
+      hole = 0;
     }
     if (heading) parts.push({ key: "group\n" + group.id, html: heading });
     if (hidden) return;
-    drawn += 1;
     const twist = many
       ? `<button class="twist" type="button" data-twist="${c.id}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} conversation"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.2L8 6 4.2 9.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
       : `<span class="twist-gap"></span>`;
@@ -1561,6 +1631,8 @@ function paintList() {
       ${kids}
     </div>` });
   });
+  gap += hole;
+  if (above) parts.unshift({ key: "above", html: `<div id="list-above" aria-hidden="true" style="height:${above}px"></div>` });
   if (gap) parts.push({ key: "rest", html: `<div id="list-rest" aria-hidden="true" style="height:${gap}px"></div>` });
   if (sorted) {
     const count = items.reduce((n, c) => n + listSummary(c).shown.length, 0);
@@ -1568,6 +1640,12 @@ function paintList() {
   }
   if (moreListMail()) parts.push({ key: "older", html: `<button class="list-more" type="button" id="list-older">Older mail</button>` });
   placeListParts(parts);
+  const measuredGroup = rows.querySelector(".date-group");
+  if (measuredGroup && measuredGroup.offsetHeight) listGroupHeight = measuredGroup.offsetHeight;
+  rows.querySelectorAll(".conv").forEach(el => {
+    const id = (el.querySelector("[data-thread]") || {}).dataset;
+    if (id && id.thread && el.offsetHeight) listHeights.set(id.thread, el.offsetHeight);
+  });
   if (listEl && (keepScroll || !sameList)) listEl.scrollTop = keepScroll;
 }
 

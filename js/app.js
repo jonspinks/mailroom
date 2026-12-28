@@ -1408,8 +1408,8 @@ function stepConversation(dir, extend) {
   else if (dir === "last") at = order.length - 1;
   else at = at < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + dir));
   const lineOf = () => threadLines().find(el => el.dataset.thread === order[at]);
-  if (!lineOf() && at >= listDrawn) {
-    listDrawn = at + 1;
+  if (!lineOf()) {
+    listPin = order[at];
     renderList();
   }
   const row = lineOf();
@@ -2519,7 +2519,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.9.0";
+const APP_VERSION = "3.10.0";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
