@@ -9,7 +9,7 @@
     --text-badge: 10px;
     --text-label: 12px;
     --text-ui: 13.5px;
-    --text-body: 15px;
+    --text-body: 16px;
     --text-title: 18px;
     --weight-regular: 400;
     --weight-medium: 500;
@@ -300,7 +300,7 @@
     color: var(--ink);
     background: var(--bg);
     display: grid;
-    grid-template-rows: 48px 1fr;
+    grid-template-rows: 44px 1fr;
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -319,7 +319,7 @@
     background: var(--panel);
     border-bottom: 1px solid var(--line-strong);
   }
-  body.has-auth-banner { grid-template-rows: 48px auto 1fr; }
+  body.has-auth-banner { grid-template-rows: 44px auto 1fr; }
   .auth-banner {
     margin: 0;
     min-width: 0;
@@ -1024,7 +1024,7 @@
     align-items: center;
     column-gap: 0;
     row-gap: 2px;
-    padding: 8px 14px;
+    padding: 6px 14px;
   }
   .list-head .list-titles { display: contents; }
   .list-head h1 { grid-column: 2 / 4; grid-row: 1; }
@@ -1087,7 +1087,7 @@
     align-items: stretch;
   }
   .conv-line:hover { background: var(--hover); }
-  .conv-line:has(.row[aria-current="true"]) { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
+  .conv-line:has(.row[aria-current="true"]) { background: color-mix(in srgb, var(--blue) 14%, var(--panel)); }
   /* Rows off screen are not laid out (#80). A row keeps its element when it
      is selected or read (morphListNode), so double-click still finds it. */
   #rows > .conv { content-visibility: auto; contain-intrinsic-size: auto 66px; }
@@ -1114,7 +1114,7 @@
   .check-mail.spinning svg { animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .conv-title { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; padding: 13px 14px 9px 4px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-ui); font-weight: var(--weight-semibold); text-align: left; cursor: pointer; }
-  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); }
+  .conv-title .conv-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); }
   .conv-title .conv-count { flex: none; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); }
   .conv-title.unread .conv-subject { color: var(--ink); }
   .conv-title.picked { box-shadow: inset 3px 0 0 var(--blue); }
@@ -1128,7 +1128,7 @@
     border: 0;
     border-bottom: 1px solid var(--line);
     background: var(--panel);
-    padding: 12px 14px 14px;
+    padding: 16px 14px 18px;
     display: grid;
     grid-template-columns: 8px minmax(0, 1fr);
     gap: 10px;
@@ -1141,13 +1141,13 @@
   .more-folders svg { transition: transform 120ms; transform: rotate(0deg); }
   .more-folders[aria-expanded="true"] svg { transform: rotate(90deg); }
   body[data-list-density="compact"] .row { padding: 6px 14px 7px; }
-  body[data-list-density="roomy"] .row { padding: 14px 14px 16px; }
+  body[data-list-density="roomy"] .row { padding: 20px 14px 22px; }
   body[data-list-preview="none"] .conv .row .preview { display: none; }
   body[data-list-preview="2"] .conv .row .preview { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   body[data-list-density="compact"] .row .preview,
   body[data-list-density="compact"] .row-files { display: none; }
   body[data-list-density="compact"] .row-clip { display: inline-flex; align-items: center; }
-  .row[aria-current="true"] { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
+  .row[aria-current="true"] { background: color-mix(in srgb, var(--blue) 14%, var(--panel)); }
   .row-wrap { position: relative; min-width: 0; }
   .mail-ghost { position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none; opacity: 0.9; border-radius: min(4px, var(--r-max)); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 18px rgba(0, 0, 0, 0.18); }
   .mail-ghost-count { position: absolute; top: 6px; right: 8px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #0f6cbd; color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
@@ -1173,7 +1173,7 @@
   .row-wrap:hover .flag,
   .row-wrap:has(.row:focus-visible) .flag,
   .row-wrap:has(.row-act:focus-visible) .flag { visibility: hidden; }
-  .row-wrap:has(.row[aria-current="true"]) .row-actions { background: color-mix(in srgb, var(--blue) 10%, var(--panel)); }
+  .row-wrap:has(.row[aria-current="true"]) .row-actions { background: color-mix(in srgb, var(--blue) 14%, var(--panel)); }
   .row-wrap.child-wrap .row-actions { top: 2px; }
   .row-act {
     width: 28px;
@@ -1281,9 +1281,9 @@
   .pill { flex: none; }
   /* The subject is what a scan lands on. A read one is a step quieter; an
      unread one is the full ink. The accent stays on the unread dot. */
-  .subject { font-size: 14px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subject { font-size: 15px; font-weight: var(--weight-semibold); color: color-mix(in srgb, var(--ink) 80%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub-line:has(.clip) { align-items: center; }
-  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 70%, transparent); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 65%, transparent); font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .alpha { padding: 12px 14px 2px; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); }
   .thread-n { margin-left: 6px; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); flex: none; }
   .thread-meta { margin: 2px 0 0; font-size: var(--text-label); font-weight: var(--weight-regular); line-height: 16px; color: var(--muted); }
@@ -1563,7 +1563,7 @@
   .read-subject {
     flex: none;
     min-width: 0;
-    padding: 0 14px 16px;
+    padding: 0 14px 20px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
@@ -1586,7 +1586,12 @@
     color: var(--muted); font: 600 14px/1 inherit; letter-spacing: 1px; cursor: pointer;
   }
   .quote-toggle:hover, .quote-toggle[aria-expanded="true"] { color: var(--ink); }
-  .mail-quote { margin-top: 8px; }
+  .mail-quote {
+    margin-top: 8px;
+    padding: 2px 0 2px 12px;
+    border-left: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+  }
   .legal-toggle { font-size: var(--text-label); font-weight: var(--weight-regular); letter-spacing: 0; height: 20px; }
   .mail-legal { font-size: var(--text-label); line-height: 16px; color: var(--muted); }
   .mail-quote[hidden] { display: none !important; }
@@ -1626,7 +1631,7 @@
   /* A draft's remote pictures, parked while on screen (#72). */
   #compose-body { contain: paint; }
   #compose-body img[data-mr-parked] { display: inline-block; min-width: 28px; min-height: 20px; outline: 1px dashed var(--line); background: var(--hover); vertical-align: middle; }
-  .letter { margin-top: 18px; line-height: 1.5; font-size: var(--text-body); font-weight: var(--weight-regular); }
+  .letter { margin-top: 20px; line-height: 1.55; font-size: var(--text-body); font-weight: var(--weight-regular); }
   body[data-read-size="compact"] .letter { margin-top: 12px; line-height: 19px; font-size: var(--text-ui); }
   body[data-read-size="compact"] .letter-fit p { margin-block: 0 8px; }
   .letter.mail-fit, .history-body.mail-fit {
@@ -1994,7 +1999,7 @@
     border: 0;
     border-radius: min(4px, var(--r-max));
     text-align: left;
-    padding: 1px 6px 2px;
+    padding: 3px 8px 4px;
     overflow: hidden;
     min-width: 0;
     font-size: var(--text-label);
@@ -2133,7 +2138,7 @@
     border: 0;
     border-radius: min(4px, var(--r-max));
     text-align: left;
-    padding: 3px 6px;
+    padding: 4px 8px;
     font-size: 13px;
     font-weight: var(--weight-semibold);
   }
@@ -2878,7 +2883,7 @@
     z-index: 1;
   }
   .row-wrap.child-wrap .row-files { left: 64px; bottom: 5px; max-width: calc(100% - 80px); }
-  .row-wrap.has-files .row { padding-bottom: 42px; }
+  .row-wrap.has-files .row { padding-bottom: 46px; }
   .row-wrap.child-wrap.has-files .row { padding-bottom: 32px; }
   body[data-list-density="compact"] .row-wrap.has-files .row { padding-bottom: 7px; }
   .file-chip.compact {
@@ -3132,7 +3137,7 @@
     min-height: 120px;
     background: var(--field);
     border: 1px solid var(--line-strong);
-    padding: 10px 10px;
+    padding: 14px 12px;
     margin-bottom: 10px;
     outline: none;
   }
@@ -3180,7 +3185,12 @@
   }
   .history-head { margin: 0 0 10px; color: var(--muted); font-size: var(--text-label); line-height: 16px; }
   .history-head b { display: inline-block; min-width: 4.6em; font-weight: var(--weight-semibold); color: var(--faint); }
-  .history-body { font-size: var(--text-body); line-height: 1.45; }
+  .history-body {
+    font-size: 15px;
+    line-height: 1.5;
+    padding-left: 12px;
+    border-left: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  }
   .sig-live p, .letter p { margin: 0 0 12px; }
   .html-body { line-height: 1.45; }
   .body-write p,
@@ -3372,7 +3382,7 @@
   .who-line-row { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
   .who-line-row > b { flex: none; padding-top: 2px; }
   .recip-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .recip-chip { display: inline-block; max-width: 100%; padding: 4px 10px; border-radius: min(12px, var(--r-max)); background: var(--hover); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+  .recip-chip { display: inline-block; max-width: 100%; padding: 6px 12px; border-radius: min(12px, var(--r-max)); background: var(--hover); color: var(--ink); font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 22px; }
   .recip-chip.empty { color: var(--muted); background: transparent; padding-left: 0; }
   /* To, Cc and Bcc as chips (1.7.1). The box takes the look the bare input
      had in each layout; the input inside it only holds what is being typed. */
@@ -3637,7 +3647,7 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    margin: 12px 0 0;
+    margin: 20px 0 0;
     border: 0;
     border-radius: 0;
     padding: 0 14px 16px;
@@ -3660,7 +3670,7 @@
   .read-body > .inline-reply .html-body {
     min-height: 100%;
     box-sizing: border-box;
-    padding: 10px 10px;
+    padding: 14px 12px;
   }
   /* A reply opened from Drafts, including one put back by Undo, keeps the
      message being answered on screen. A full-height editor pushed that
