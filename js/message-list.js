@@ -769,17 +769,6 @@ function invalidateConversations() {
   if (listMemo) listMemo.conversations = null;
 }
 
-// Adding or removing a message changes which conversations exist. Field
-// changes that do the same call invalidateConversations themselves.
-messages.push = function () {
-  invalidateConversations();
-  return Array.prototype.push.apply(this, arguments);
-};
-messages.splice = function () {
-  invalidateConversations();
-  return Array.prototype.splice.apply(this, arguments);
-};
-
 function conversations() {
   if (listMemo && listMemo.conversations) return listMemo.conversations;
   if (convCache) return convCache;

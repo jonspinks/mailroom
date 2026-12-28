@@ -247,6 +247,16 @@ messages.forEach(m => {
   }
 });
 
+// message-list.js loads first, so this wrap has to wait until the array exists.
+messages.push = function () {
+  invalidateConversations();
+  return Array.prototype.push.apply(this, arguments);
+};
+messages.splice = function () {
+  invalidateConversations();
+  return Array.prototype.splice.apply(this, arguments);
+};
+
 let events = [
   { id: "stand", account: "timberworks", calendar: "cal-timberworks", day: 0, start: 9 * 60, end: 9 * 60 + 30, title: "Standup" },
   { id: "dentist", account: "personal", calendar: "cal-personal", day: 1, start: 11 * 60, end: 12 * 60, title: "Dentist", showAs: "oof" },
