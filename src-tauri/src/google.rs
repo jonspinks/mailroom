@@ -1217,12 +1217,23 @@ fn plan_history(records: &[Value], folder_id: &str) -> (Vec<String>, Vec<Message
                 "labelsAdded" | "labelsRemoved" => {
                     for item in items {
                         let Some(id) = item["message"]["id"].as_str() else { continue };
+                        let id = id.to_string();
                         match item["message"]["labelIds"].as_array() {
-                            Some(labels) => {
-                                labelled.insert(id.to_string(), labels.iter().filter_map(|label| label.as_str().map(str::to_string)).collect());
+                            Some(list) => {
+                                let labels: Vec<String> = list.iter().filter_map(|label| label.as_str().map(str::to_string)).collect();
+                                // Two events in one record can disagree, and the
+                                // record does not say which was last. Fetch it.
+                                let disagree = labelled.get(&id).is_some_and(|previous| previous != &labels);
+                                if disagree {
+                                    labelled.remove(&id);
+                                    bare.insert(id);
+                                } else if !labelled.contains_key(&id) && !bare.contains(&id) {
+                                    labelled.insert(id, labels);
+                                }
                             }
                             None => {
-                                bare.insert(id.to_string());
+                                labelled.remove(&id);
+                                bare.insert(id);
                             }
                         }
                     }
@@ -2378,12 +2389,14 @@ mod tests {
     fn a_read_change_is_a_patch_and_a_new_message_is_fetched() {
         let records = vec![json!({
             "messagesAdded": [{ "message": { "id": "new", "labelIds": ["INBOX", "UNREAD"] } }],
-            "labelsRemoved": [{ "message": { "id": "read", "labelIds": ["INBOX"] }, "labelIds": ["UNREAD"] }],
-            "labelsAdded": [{ "message": { "id": "gone" } }, { "message": { "id": "read", "labelIds": ["INBOX", "STARRED"] } }],
+            "labelsRemoved": [{ "message": { "id": "read", "labelIds": ["INBOX", "STARRED"] }, "labelIds": ["UNREAD"] }],
+            "labelsAdded": [{ "message": { "id": "gone" } }, { "message": { "id": "both", "labelIds": ["INBOX"] } }],
             "messagesDeleted": [{ "message": { "id": "dead" } }]
+        }), json!({
+            "labelsRemoved": [{ "message": { "id": "both", "labelIds": ["INBOX", "UNREAD"] } }]
         })];
         let (fetch, patched, removed) = plan_history(&records, "INBOX");
-        assert_eq!(fetch, vec!["gone".to_string(), "new".to_string()]);
+        assert_eq!(fetch, vec!["both".to_string(), "gone".to_string(), "new".to_string()]);
         assert_eq!(patched.len(), 1);
         assert_eq!(patched[0].id, "read");
         assert_eq!(patched[0].unread, Some(false));
