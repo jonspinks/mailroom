@@ -925,7 +925,9 @@ function showRowMenu(x, y, id, child) {
     <button type="button" role="menuitem" data-act="to-inbox">Move to Inbox</button>` : ""}${junked ? `
     <button type="button" role="menuitem" data-act="not-junk">Not junk</button>` : ""}${reportable ? `
     <button type="button" role="menuitem" data-act="report-junk">Report junk</button>` : ""}${phishable ? `
-    <button type="button" role="menuitem" data-act="report-phish">Report phishing</button>` : ""}`;
+    <button type="button" role="menuitem" data-act="report-phish">Report phishing</button>` : ""}
+    <div class="menu-rule"></div>
+    <button type="button" role="menuitem" data-act="copy-markdown">Copy as Markdown</button>`;
   menu.dataset.id = id;
   menu.dataset.child = child ? "1" : "";
   menu.dataset.menu = "mail";

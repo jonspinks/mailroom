@@ -149,12 +149,14 @@ function askSources() {
 
 function askCardHtml() {
   if (!askAnswer) return "";
-  return `<div class="ask-card" id="ask-card"><div class="ask-card-bar"><span>Answer</span><button type="button" class="linkish" id="ask-dismiss">Close</button></div><div class="ask-copy">${esc(askAnswer)}</div></div>`;
+  return `<div class="ask-card" id="ask-card"><div class="ask-card-bar"><span>Answer</span><button type="button" class="linkish" id="ask-copy-md">Copy</button><button type="button" class="linkish" id="ask-dismiss">Close</button></div><div class="ask-copy">${markdownShown(askAnswer)}</div></div>`;
 }
 
 function bindAskCard() {
   const btn = document.getElementById("ask-dismiss");
   if (btn) btn.onclick = () => { askAnswer = ""; render(); };
+  const copy = document.getElementById("ask-copy-md");
+  if (copy) copy.onclick = () => copyMarkdownText(askAnswer);
 }
 
 function syncAskQuery() {
@@ -398,7 +400,7 @@ function cancelAi() {
 function showAskLive(text) {
   askAnswer = text;
   const copy = document.querySelector("#ask-card .ask-copy");
-  if (copy) copy.textContent = text;
+  if (copy) copy.innerHTML = markdownShown(text);
   else if (view === "mail") render();
 }
 
@@ -555,10 +557,10 @@ function assistLogHtml() {
   }
   const turns = assistTurns.map((turn, index) => {
     if (turn.role === "user") return `<div class="assist-turn user">${esc(turn.text)}</div>`;
-    return `<div class="assist-turn assistant"><div>${esc(turn.text)}</div>${turn.failed ? `<button type="button" class="assist-insert" data-assist-retry="${index}">Try again</button>` : `<button type="button" class="assist-insert" data-assist-insert="${index}">Insert</button>`}</div>`;
+    return `<div class="assist-turn assistant"><div>${markdownShown(turn.text)}</div>${turn.failed ? `<button type="button" class="assist-insert" data-assist-retry="${index}">Try again</button>` : `<button type="button" class="assist-insert" data-assist-copy="${index}">Copy</button><button type="button" class="assist-insert" data-assist-insert="${index}">Insert</button>`}</div>`;
   }).join("");
   const live = !assistBusy ? "" : assistLive
-    ? `<div class="assist-turn assistant"><div>${esc(assistLive)}</div></div>`
+    ? `<div class="assist-turn assistant"><div>${markdownShown(assistLive)}</div></div>`
     : `<div class="assist-turn assistant pending">Writing…</div>`;
   return turns + live;
 }
@@ -723,7 +725,7 @@ function insertAssistText(text, quiet) {
     sel.removeAllRanges();
     sel.addRange(range);
   }
-  document.execCommand("insertHTML", false, plainToParagraphs(clean));
+  document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean) : plainToParagraphs(clean));
   body.dispatchEvent(new Event("input", { bubbles: true }));
   if (!quiet) toast("Inserted into the message.");
   return true;
@@ -927,6 +929,12 @@ function bindAssist() {
   const log = document.getElementById("assist-log");
   if (log) log.addEventListener("click", (ev) => {
     if (ev.target.closest("[data-assist-retry]")) { retryAssist(); return; }
+    const copy = ev.target.closest("[data-assist-copy]");
+    if (copy) {
+      const turn = assistTurns[Number(copy.dataset.assistCopy)];
+      if (turn) copyMarkdownText(turn.text);
+      return;
+    }
     const btn = ev.target.closest("[data-assist-insert]");
     if (!btn) return;
     const turn = assistTurns[Number(btn.dataset.assistInsert)];

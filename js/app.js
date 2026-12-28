@@ -1859,6 +1859,7 @@ document.getElementById("row-menu").onclick = (ev) => {
   if (focusAct) { moveFocus(actionTargets(id, child), focusAct[2], !!focusAct[1]); return; }
   // As a double-click on the row does.
   if (btn.dataset.act === "open-window") popOutMessage(id);
+  else if (btn.dataset.act === "copy-markdown") copyMessageMarkdown(messages.find(m => m.id === id));
   else if (btn.dataset.act === "to-inbox") moveToInbox(actionTargets(id, child));
   else if (btn.dataset.act === "report-junk") reportJunk(actionTargets(id, child));
   else if (btn.dataset.act === "report-phish") reportPhish(actionTargets(id, child));
@@ -2518,7 +2519,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.8.0";
+const APP_VERSION = "3.8.1";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

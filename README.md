@@ -80,6 +80,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.8.** Opening a message groups the list once, not once for the row, again for the letter, and again for the paint.
 
+**New in 3.8.1.** Copy as Markdown puts a letter on the clipboard the way Slack renders it. An assistant answer is drawn the same way.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
