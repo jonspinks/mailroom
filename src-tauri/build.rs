@@ -98,6 +98,7 @@ fn main() {
             "pop_compose",
             "saved_inbox",
             "sync_calendar",
+            "event_notes",
             "create_calendar",
             "search_events",
             "sync_contacts",
