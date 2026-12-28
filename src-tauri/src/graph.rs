@@ -17,7 +17,7 @@ const FOLDER_SELECT: &str =
 const WELL_KNOWN_FOLDERS: [&str; 6] = ["inbox", "drafts", "outbox", "sentitems", "archive", "deleteditems"];
 const MAX_FOLDER_DEPTH: i64 = 4;
 const MAX_FOLDER_PAGES: usize = 8;
-const MAIL_PAGE: usize = 40;
+const MAIL_PAGE: usize = 100;
 const MAIL_SYNC_PAGES: usize = 25;
 const CALENDAR_LIST_PAGES: usize = 4;
 const CALENDAR_EVENT_PAGES: usize = 20;
@@ -1081,30 +1081,63 @@ pub fn pull_mail_delta(token: &str, start: &str) -> Result<MailDelta, String> {
 const ANCHOR_PAGES: usize = 60;
 const ANCHOR_PAGE_SIZE: usize = 100;
 
+/// One walk of a folder's delta: the messages to store, and the link when
+/// Graph has finished the window. The link is empty when the walk stops
+/// early. Each page takes a fresh token. (#300)
+pub struct DeltaFill {
+    pub messages: Vec<LiveMessage>,
+    pub link: String,
+}
+
+pub fn fill_from_delta(email: &str, folder_id: &str, since: &str) -> Result<DeltaFill, String> {
+    let (messages, link) = walk_anchor(email, folder_id, since, true)?;
+    Ok(DeltaFill { messages, link })
+}
+
 /// A delta link for a folder (2026-10-27). For mail, Graph doesn't honour
 /// `$deltatoken=latest`: it lists the whole folder first, ten messages a page
 /// unless asked. Busy folders (Inbox, Sent Items, Deleted Items) ran out of
 /// pages and never got a link, so mail moved or deleted elsewhere stayed in
-/// the cache. Start from the sync window, ask for big pages, and walk them;
-/// what they list is already merged by the caller's catch-up.
-pub fn anchor_mail_delta(token: &str, folder_id: &str, since: &str) -> Result<String, String> {
+/// the cache. Start from the sync window, ask for big pages, and walk them.
+pub fn anchor_mail_delta(email: &str, folder_id: &str, since: &str) -> Result<String, String> {
+    let (_messages, link) = walk_anchor(email, folder_id, since, false)?;
+    if link.is_empty() {
+        return Err("Graph did not return a delta link.".into());
+    }
+    Ok(link)
+}
+
+fn walk_anchor(email: &str, folder_id: &str, since: &str, keep: bool) -> Result<(Vec<LiveMessage>, String), String> {
     let mut url = anchor_delta_url(folder_id, since)?;
     let client = http_client()?;
+    let cap = MAIL_PAGE * MAIL_SYNC_PAGES;
+    let mut messages = Vec::new();
     let mut seen = 0usize;
     for page_no in 0..ANCHOR_PAGES {
         if page_no > 0 && !trusted_delta_link(&url) {
             return Err(format!("Graph sent an unexpected next link after {page_no} pages."));
         }
-        let page = graph_get_paged(&client, token, &url, Some(ANCHOR_PAGE_SIZE)).map_err(delta_error)?;
+        let token = auth::access_token_for(email)?;
+        let page = graph_get_paged(&client, &token, &url, Some(ANCHOR_PAGE_SIZE)).map_err(delta_error)?;
         let parsed = parse_delta_page(&page);
         seen += parsed.changed.len() + parsed.removed.len() + parsed.patched.len();
+        if keep && messages.len() < cap {
+            let room = cap - messages.len();
+            messages.extend(parsed.changed.into_iter().take(room));
+        }
         if !parsed.delta_link.is_empty() {
-            return Ok(parsed.delta_link);
+            return Ok((messages, parsed.delta_link));
         }
         if parsed.next_link.is_empty() {
+            if keep {
+                return Ok((messages, String::new()));
+            }
             return Err(format!("Graph ended without a delta link after {} pages, {seen} messages.", page_no + 1));
         }
         url = parsed.next_link;
+    }
+    if keep {
+        return Ok((messages, String::new()));
     }
     Err(format!("Graph did not return a delta link within {ANCHOR_PAGES} pages, {seen} messages."))
 }
@@ -1744,13 +1777,13 @@ const WINDOW_ID_PAGES: usize = 20;
 /// sends them.
 pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<String>, String> {
     let mut url = window_ids_url(folder_id, since)?;
-    let token = auth::access_token_for(email)?;
     let client = http_client()?;
     let mut out = Vec::new();
     for page_no in 0..WINDOW_ID_PAGES {
         if page_no > 0 && !trusted_mail_link(&url) {
             break;
         }
+        let token = auth::access_token_for(email)?;
         let page = graph_get(&client, &token, &url)?;
         for item in page["value"].as_array().cloned().unwrap_or_default() {
             if let Some(id) = item["id"].as_str().map(str::trim).filter(|id| !id.is_empty()) {
@@ -1764,6 +1797,29 @@ pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<Strin
     }
     Ok(out)
 }
+
+/// The window listing for a backfill. Later rounds of the same folder reuse
+/// it; `forget_window_ids` drops it when the round is finished. (#300)
+pub fn window_ids_once(email: &str, folder_id: &str, since: &str) -> Result<Vec<String>, String> {
+    let key = window_key(email, folder_id, since);
+    if let Some(ids) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).get(&key).cloned() {
+        return Ok(ids);
+    }
+    let ids = window_ids(email, folder_id, since)?;
+    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).insert(key, ids.clone());
+    Ok(ids)
+}
+
+pub fn forget_window_ids(email: &str, folder_id: &str, since: &str) {
+    let key = window_key(email, folder_id, since);
+    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).remove(&key);
+}
+
+fn window_key(email: &str, folder_id: &str, since: &str) -> String {
+    format!("{}\n{}\n{}", email.trim().to_lowercase(), folder_id.trim(), since.trim())
+}
+
+static WINDOW_IDS: std::sync::Mutex<HashMap<String, Vec<String>>> = std::sync::Mutex::new(HashMap::new());
 
 /// List rows for these ids, with the folder each is in. One that has gone
 /// since is left out. Twenty at a time: one $batch instead of one GET each (#296).
@@ -5090,7 +5146,7 @@ mod tests {
             "https://graph.microsoft.com/v1.0/me/mailFolders/abc/messages?$select=contentBytes"
         ));
         assert!(!trusted_mail_link("https://evil.example/v1.0/me/mailFolders/abc/messages"));
-        assert_eq!(MAIL_PAGE, 40);
+        assert_eq!(MAIL_PAGE, 100);
         assert_eq!(MAIL_SYNC_PAGES, 25);
     }
 

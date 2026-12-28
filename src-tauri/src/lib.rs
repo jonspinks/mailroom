@@ -250,14 +250,13 @@ impl Drop for AnchorClaim {
     }
 }
 
-/// The anchor walks the folder a second time, after the fill that is already
-/// stored, so it runs on its own thread and the folder shows without waiting
-/// for it. Until the link is saved a poll finds none and merges the last day
-/// again, as it always did; it does not start a second walk.
-fn anchor_graph(email: &str, folder_id: &str, since: &str, token: &str) {
+/// The anchor walks the folder when the fill did not already save a link.
+/// It runs on its own thread. Until the link is saved a poll finds none and
+/// merges the last day again; it does not start a second walk.
+fn anchor_graph(email: &str, folder_id: &str, since: &str, _token: &str) {
     anchor_in_background(email, folder_id, {
-        let (folder_id, since, token) = (folder_id.to_string(), since.to_string(), token.to_string());
-        move || graph::anchor_mail_delta(&token, &folder_id, &since)
+        let (email, folder_id, since) = (email.to_string(), folder_id.to_string(), since.to_string());
+        move || graph::anchor_mail_delta(&email, &folder_id, &since)
     });
 }
 
@@ -539,14 +538,25 @@ fn catch_up_graph(email: &str, folder_id: &str, full_since: &str) -> Result<Fold
     if let Some(stamp) = state.newest.as_deref().and_then(graph::overlap_stamp) {
         changed = graph::fetch_folder(email, folder_id, &stamp)?;
         store::upsert_folder_messages(email, folder_id, &changed)?;
+        let token = auth::access_token_for(email).unwrap_or(token);
+        anchor_graph(email, folder_id, full_since, &token);
     } else if state.messages == 0 {
-        changed = graph::fetch_folder(email, folder_id, full_since)?;
-        // No recount from the cached rows: the folder keeps the server's counts.
-        store::replace_folder_messages(email, folder_id, &changed)?;
+        // One delta walk fills the folder and keeps the link. A second walk
+        // runs only when that walk did not reach a link. (#300)
+        let fill = graph::fill_from_delta(email, folder_id, full_since)?;
+        store::replace_folder_messages(email, folder_id, &fill.messages)?;
+        if graph::trusted_delta_link(&fill.link) {
+            let _ = store::save_delta_link(email, folder_id, &fill.link);
+        } else {
+            let token = auth::access_token_for(email).unwrap_or(token);
+            anchor_graph(email, folder_id, full_since, &token);
+        }
+        changed = fill.messages;
         replaced = true;
+    } else {
+        let token = auth::access_token_for(email).unwrap_or(token);
+        anchor_graph(email, folder_id, full_since, &token);
     }
-    let token = auth::access_token_for(email).unwrap_or(token);
-    anchor_graph(email, folder_id, full_since, &token);
     Ok(FolderCatchUp { removed: Vec::new(), changed, replaced })
 }
 
@@ -791,11 +801,14 @@ async fn backfill_mail(email: String, folder_id: String, since: Option<String>) 
 const GRAPH_BACKFILL_BATCH: usize = 40;
 
 fn backfill_graph(key: &str, folder: &str, since: &str, cached: &[graph::LiveMessage]) -> Result<BackfillResult, String> {
-    let have: std::collections::HashSet<&str> = cached.iter().map(|m| m.id.as_str()).collect();
-    let server = graph::window_ids(key, folder, since)?;
-    let missing: Vec<String> = server.iter().filter(|id| !have.contains(id.as_str())).cloned().collect();
+    let _ = cached;
+    let have_ids = store::folder_message_ids(key, folder)?;
+    let server = graph::window_ids_once(key, folder, since)?;
+    let missing: Vec<String> = server.iter().filter(|id| !have_ids.contains(id.as_str())).cloned().collect();
     if missing.is_empty() {
-        return Ok(BackfillResult { added: 0, have: cached.len(), total: server.len(), remaining: 0 });
+        graph::forget_window_ids(key, folder, since);
+        let have = store::folder_message_count(key, folder)?;
+        return Ok(BackfillResult { added: 0, have, total: server.len(), remaining: 0 });
     }
     let batch: Vec<String> = missing.iter().take(GRAPH_BACKFILL_BATCH).cloned().collect();
     let rows: Vec<graph::LiveMessage> = graph::messages_by_id(key, &batch)?
@@ -806,10 +819,11 @@ fn backfill_graph(key: &str, folder: &str, since: &str, cached: &[graph::LiveMes
     if !rows.is_empty() {
         store::upsert_folder_messages(key, folder, &rows)?;
     }
-    let have = store::load_folder_headers(key, folder)?.len();
-    // Ids that moved away before they were fetched are not asked for again
-    // in this call; the next one finds them gone from the window.
+    let have = store::folder_message_count(key, folder)?;
     let remaining = missing.len().saturating_sub(batch.len());
+    if remaining == 0 {
+        graph::forget_window_ids(key, folder, since);
+    }
     google::log(&format!("graph backfill for a folder of {key}: +{} ({have} cached, {} in window, {remaining} to go)", rows.len(), server.len()));
     Ok(BackfillResult { added: rows.len(), have, total: server.len(), remaining })
 }
