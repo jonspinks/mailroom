@@ -45,7 +45,7 @@ fn every_command_is_in_the_manifest_and_allowed() {
         .split("tauriInvoke(\"")
         .skip(1)
         .map(|rest| rest[..rest.find('"').unwrap()].to_string())
-        .filter(|name| !name.starts_with("plugin:")) // core:default covers these
+        .filter(|name| !name.starts_with("plugin:")) // core:app:allow-version covers these
         .collect();
 
     assert!(registered.contains("remote_image"), "the handler list didn't parse");
@@ -54,4 +54,33 @@ fn every_command_is_in_the_manifest_and_allowed() {
     assert_eq!(missing(&allowed), Vec::<String>::new(), "registered but not allowed in capabilities/default.json");
     let unknown: Vec<_> = called.difference(&registered).cloned().collect();
     assert_eq!(unknown, Vec::<String>::new(), "the page calls commands that aren't registered");
+}
+
+fn permissions(path: &str) -> BTreeSet<String> {
+    quoted(between(&read(path), "\"permissions\"", "]"))
+}
+
+/// A popped-out window must not be able to sign out or install an update.
+/// Those stay on the main window (#308).
+#[test]
+fn side_windows_cannot_sign_out_or_update() {
+    let kept = ["allow-sign-out", "allow-run-update", "allow-save-client-id", "allow-save-ai-key", "allow-clear-ai-key"];
+    for (file, windows) in [
+        ("capabilities/compose.json", "compose"),
+        ("capabilities/read.json", "read"),
+        ("capabilities/assist.json", "assist"),
+    ] {
+        let text = read(file);
+        assert!(text.contains(&format!("\"{windows}\"")), "{file} should name its window");
+        let perms = permissions(file);
+        for name in kept {
+            assert!(!perms.contains(name), "{file} allows {name}");
+        }
+    }
+    let main = permissions("capabilities/default.json");
+    for name in kept {
+        assert!(main.contains(name), "the main window no longer allows {name}");
+    }
+    assert!(!read("capabilities/default.json").contains("core:default"), "core:default is the whole core surface");
+    assert!(main.contains("allow-sign-in"));
 }
