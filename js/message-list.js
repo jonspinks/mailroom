@@ -1293,7 +1293,7 @@ function topResultIds(items) {
 // thousands of rows made every layout slow, whatever had changed.
 const LIST_BATCH = 150;
 const LIST_AHEAD = 1500; // px kept drawn below the part in view
-const LIST_ROW = 62; // contain-intrinsic-size of a conversation, in styles.css
+const LIST_ROW = 92; // contain-intrinsic-size of a conversation, in styles.css
 let listDrawn = LIST_BATCH;
 let listShownKey = "";
 let listOrder = []; // every conversation in list order, drawn or not

@@ -68,6 +68,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.4.** A saved mailbox that will not open is set aside, and Mailroom fills a fresh one from the server. The old second copy of the inbox is no longer written.
 
+**New in 3.4.1.** Each conversation is a quiet card. The subject is larger, the preview is quieter, and the open row carries a bar in the accent colour. The letter, the reply, and calendar titles have more room.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
