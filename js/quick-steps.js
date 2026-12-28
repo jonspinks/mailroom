@@ -93,7 +93,7 @@ function stepProblem(step) {
 
 // A folder read afresh can replace a message object while a step waits.
 function messageNow(m) {
-  return messages.includes(m) ? m : messages.find(item => item.id === m.id && item.account === m.account) || null;
+  return messages.includes(m) ? m : messageById(m.id, m.account) || null;
 }
 
 function sameNames(a, b) {

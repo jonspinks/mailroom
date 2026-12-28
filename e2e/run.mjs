@@ -6481,6 +6481,28 @@ test("a mailto: link opens a filled-in message; --check-mail checks", { fake: tr
   same((await calls("sync_inbox")).length, 1, "checks for mail");
 });
 
+test("a message is found by its id without walking the list", { fake: true }, async ({ p }) => {
+  const result = await p.evaluate(() => {
+    const direct = messages.find(m => m.id === "m1");
+    const indexed = messageById("m1");
+    messages.push({ id: "extra", account: "timberworks", thread: "extra", subject: "Extra", box: "inbox", unread: true, seq: 1 });
+    messages.push({ id: "extra", account: "personal", thread: "extra-b", subject: "Other", box: "inbox", unread: false, seq: 2 });
+    const first = messageById("extra").account;
+    const second = messageById("extra", "personal").subject;
+    const at = messages.findIndex(m => m.account === "personal" && m.id === "extra");
+    const prev = messages[at];
+    forgetMessage(prev);
+    messages[at] = { id: "extra", account: "personal", subject: "Replaced" };
+    rememberMessage(messages[at]);
+    const replaced = messageById("extra", "personal").subject;
+    const still = messageById("extra").subject;
+    messages.splice(messages.findIndex(m => m.id === "extra" && m.account === "timberworks"), 1);
+    messages.splice(messages.findIndex(m => m.id === "extra"), 1);
+    return { same: indexed === direct, first, second, replaced, still, gone: messageById("extra") };
+  });
+  same(result, { same: true, first: "timberworks", second: "Other", replaced: "Replaced", still: "Extra", gone: null }, "the index matches a walk, keeps both accounts, and follows a replacement");
+});
+
 test("choosing a message does not group the list again", { fake: true }, async ({ p }) => {
   await wait(400);
   const counts = await p.evaluate(() => {

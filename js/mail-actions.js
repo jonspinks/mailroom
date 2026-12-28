@@ -317,7 +317,7 @@ function setUnread(targets, unread, announce) {
   pushMailAction(changed, unread ? "unread" : "read", () => {
     invalidateConversations();
     prior.forEach(item => {
-      const msg = messages.find(message => message.id === item.id);
+      const msg = messageById(item.id);
       if (msg) msg.unread = item.unread;
       noteUnread();
     });
@@ -325,7 +325,7 @@ function setUnread(targets, unread, announce) {
 }
 
 function markUnread(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (msg) setUnread([msg], true, true);
 }
 
@@ -345,7 +345,7 @@ function withThreadSent(list) {
 }
 
 function markRead(id, whole) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg) return;
   const targets = whole
     ? withThreadSent(messages.filter(m => m.thread === msg.thread && messageBox(m) === messageBox(msg) && m.account === msg.account))
@@ -644,7 +644,7 @@ async function openFromLink(address, id) {
   const match = accountByEmail(email);
   if (!match) return toast(LINK_NO_ACCOUNT);
   const [accountId, acct] = match;
-  let msg = messages.find(m => m.account === accountId && m.id === messageId && !m.pendingSend);
+  let msg = messageWhere(messageId, accountId, m => !m.pendingSend);
   let notice = LINK_NOT_FOUND;
   if (!msg && inDesktop() && acct.signedIn) {
     let hit = null;
@@ -655,7 +655,7 @@ async function openFromLink(address, id) {
     }
     if (serial !== linkSerial) return;
     if (hit && typeof hit === "object" && typeof hit.id === "string" && LINK_ID.test(hit.id)) {
-      msg = messages.find(m => m.account === accountId && m.id === hit.id && !m.pendingSend) || placeLinkedMessage(accountId, hit);
+      msg = messageWhere(hit.id, accountId, m => !m.pendingSend) || placeLinkedMessage(accountId, hit);
     }
   }
   if (!msg) {
@@ -930,7 +930,7 @@ function showRowMenu(x, y, id, child) {
     <button type="button" role="menuitem" data-act="quick-step" data-step="${esc(step.id)}" title="${esc(stepSummary(step))}">${esc(step.name)}</button>`).join("")}
     <div class="menu-rule"></div>` : "")(targets.some(m => m.draft || m.pendingSend) ? [] : stepsFor(targets))}${sweepSource(one) ? `
     <button type="button" role="menuitem" data-act="sweep">Sweep…</button>` : ""}
-    ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messages.find(x => x.id === id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
+    ${google ? "" : `<button type="button" role="menuitem" data-act="rule">Create rule…</button>`}${(() => { const m = messageById(id); const email = m && String(m.email || "").toLowerCase(); return email && !ownAddresses().has(email) && !m.draft ? `
     <button type="button" role="menuitem" data-act="alert-sender">Always alert me for mail from ${esc(m.from || email)}</button>` : ""; })()}${focusedInbox && !google && targets.some(m => serverMessage(m) && messageBox(m) === "inbox") ? (() => {
       const to = targets.every(m => focusOf(m) === "other") ? "focused" : "other";
       const label = to === "other" ? "Other" : "Focused";

@@ -715,9 +715,9 @@ function fileChips(names) {
 }
 
 function historyMessages(msgId) {
-  const msg = messages.find(m => m.id === msgId);
+  const msg = messageById(msgId);
   if (!msg) return [];
-  const target = msg.draft && msg.replyTo ? messages.find(m => m.id === msg.replyTo) : msg;
+  const target = msg.draft && msg.replyTo ? messageById(msg.replyTo) : msg;
   if (!target || target.draft) return [];
   return messages
     .filter(item => item.thread === target.thread && !item.draft && item.seq <= target.seq)
@@ -1850,9 +1850,9 @@ function applyList(write, ordered) {
 
 const POP_ORIGINAL_FIELDS = ["id", "thread", "seq", "box", "account", "live", "from", "email", "initials", "color", "subject", "preview", "time", "received", "date", "to", "cc", "toName", "body", "bodyHtml", "files", "attachments", "hasAttachment", "replyTo", "draft", "allowRemote"];
 function popOriginals(msgId) {
-  const msg = msgId ? messages.find(m => m.id === msgId) : null;
+  const msg = msgId ? messageById(msgId) : null;
   if (!msg) return [];
-  const target = msg.draft && msg.replyTo ? messages.find(m => m.id === msg.replyTo) : null;
+  const target = msg.draft && msg.replyTo ? messageById(msg.replyTo) : null;
   return [msg, target].filter(Boolean).map(m => {
     const copy = {};
     POP_ORIGINAL_FIELDS.forEach(key => { if (m[key] !== undefined) copy[key] = m[key]; });
@@ -2016,7 +2016,7 @@ function pickedFileType(file, name) {
 // server, on the original message or on the draft itself.
 function composeFileSource(draft, name) {
   if (!draft) return null;
-  const byId = id => (id ? messages.find(m => m.id === id) : null);
+  const byId = id => (id ? messageById(id) : null);
   const original = byId(draft.msgId);
   const candidates = [original, original && byId(original.replyTo), byId(draft.draftId), byId(draft.serverDraftId)];
   for (const msg of candidates) {
@@ -2234,7 +2234,7 @@ async function performDraftSave(ctx, fields) {
       tauriInvoke("discard_draft", { email: old.email, draftId: d.serverDraftId }).catch(() => {});
       d.serverDraftId = "";
     }
-    const original = fields.replyTo ? messages.find(m => m.id === fields.replyTo) : null;
+    const original = fields.replyTo ? messageById(fields.replyTo) : null;
     const threaded = !!(original && serverMessage(original) && original.account === accountId);
     const id = await tauriInvoke("save_draft", {
       email: acct.email,
@@ -2259,7 +2259,7 @@ async function performDraftSave(ctx, fields) {
       d.serverDraftId = id;
       d.serverDraftAccount = accountId;
       if (!d.serverDraftMode || moved) d.serverDraftMode = mode;
-      const local = d.draftId ? messages.find(m => m.id === d.draftId && !m.live) : null;
+      const local = d.draftId ? messageWhere(d.draftId, null, m => !m.live) : null;
       if (local) {
         local.serverDraftId = id;
         local.serverDraftMode = d.serverDraftMode;
@@ -4010,7 +4010,7 @@ async function openPopCompose() {
   else if (kind === "reply" && legacy && (!msgId || legacy.msgId === msgId)) draft = Object.assign({ kind: "reply" }, legacy);
   if (saved && (!msgId || saved.msgId === msgId)) adoptPopOriginals(saved.originals);
   if (!draft && kind === "reply") {
-    const msg = messages.find(m => m.id === msgId);
+    const msg = messageById(msgId);
     if (!msg) {
       popRoot.innerHTML = `<div class="pop-compose"><p>That message is not in this mock.</p></div>`;
       return;

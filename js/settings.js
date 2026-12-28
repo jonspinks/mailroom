@@ -795,7 +795,7 @@ function renderRules(body) {
 
 // A rule for mail from this sender, ready to finish in Settings.
 function createRuleFrom(id) {
-  const msg = messages.find(m => m.id === id);
+  const msg = messageById(id);
   if (!msg || !msg.email) return;
   ruleDraft = { account: msg.account, from: [msg.email], name: "From " + (msg.from || msg.email) };
   showSettings("rules");

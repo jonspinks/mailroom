@@ -411,7 +411,7 @@ function mountReadSignatures(root) {
     // mail the attribute is the sender's, and drawing it would load their
     // pictures past the remote-content block.
     const card = el.closest("[data-pick]");
-    const owner = card && messages.find(m => m.id === card.dataset.pick);
+    const owner = card && messageById(card.dataset.pick);
     if (!owner || !(owner.draft || owner.pendingSend || messageBox(owner) === "drafts" || messageBox(owner) === "outbox")) return;
     const raw = storedSignatureSource(el);
     if (!raw || (el.shadowRoot && el._mailSig === raw)) return;
