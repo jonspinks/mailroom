@@ -1456,6 +1456,7 @@ function listMessageSig(m) {
     m.time || "",
     m.flagNote || "",
     m.due || "",
+    m.size || 0,
     m.importance || "",
     m.email || "",
     messageBox(m),
