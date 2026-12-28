@@ -1802,24 +1802,27 @@ pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<Strin
 /// it; `forget_window_ids` drops it when the round is finished. (#300)
 pub fn window_ids_once(email: &str, folder_id: &str, since: &str) -> Result<Vec<String>, String> {
     let key = window_key(email, folder_id, since);
-    if let Some(ids) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).get(&key).cloned() {
+    if let Some(ids) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).as_ref().and_then(|map| map.get(&key).cloned()) {
         return Ok(ids);
     }
     let ids = window_ids(email, folder_id, since)?;
-    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).insert(key, ids.clone());
+    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).get_or_insert_with(HashMap::new).insert(key, ids.clone());
     Ok(ids)
 }
 
 pub fn forget_window_ids(email: &str, folder_id: &str, since: &str) {
     let key = window_key(email, folder_id, since);
-    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).remove(&key);
+    if let Some(map) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).as_mut() {
+        map.remove(&key);
+    }
 }
 
 fn window_key(email: &str, folder_id: &str, since: &str) -> String {
     format!("{}\n{}\n{}", email.trim().to_lowercase(), folder_id.trim(), since.trim())
 }
 
-static WINDOW_IDS: std::sync::Mutex<HashMap<String, Vec<String>>> = std::sync::Mutex::new(HashMap::new());
+/// `HashMap::new` is not const here, so the map is made on first use.
+static WINDOW_IDS: std::sync::Mutex<Option<HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
 
 /// List rows for these ids, with the folder each is in. One that has gone
 /// since is left out. Twenty at a time: one $batch instead of one GET each (#296).
