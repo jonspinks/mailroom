@@ -127,6 +127,7 @@ function syncDraftMessage() {
   if (!replyDraft || !replyDraft.draftId) return;
   const draft = messages.find(m => m.id === replyDraft.draftId);
   if (!draft) return;
+  const before = [draft.subject, draft.preview, draft.account, draft.to, draft.cc, draft.serverDraftId || "", draft.thread].join("\n");
   draft.account = fromAccountId(replyDraft.from) || draft.account;
   draft.sendFrom = sendFromAddress(replyDraft.from);
   draft.to = replyDraft.to;
@@ -146,6 +147,8 @@ function syncDraftMessage() {
   draft.preview = draft.body.slice(0, 90) || (draft.meeting ? describeSlot(draft.meeting) : "Draft");
   const person = contacts.find(c => c.email === draft.to);
   draft.toName = person ? person.name : (draft.to || "");
+  const after = [draft.subject, draft.preview, draft.account, draft.to, draft.cc, draft.serverDraftId || "", draft.thread].join("\n");
+  if (before !== after) invalidateConversations();
   paintOpenSubject(draft);
 }
 

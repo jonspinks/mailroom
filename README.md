@@ -90,6 +90,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.2.** A mail check that finds nothing leaves the list and the folders as they are.
 
+**New in 3.10.3.** Choosing a message no longer groups the whole list again. A folder change or a mark-as-read still does, once.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

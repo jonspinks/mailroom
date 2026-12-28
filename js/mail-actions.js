@@ -65,12 +65,17 @@ function queuedBox(entry) {
 
 // A folder or cache load can bring the old state back while a change waits:
 // put the change on again, and mark the rows.
+let actionsApplied = false;
 function applyQueuedActions() {
-  invalidateConversations();
   if (!actionQueue || !actionQueue.length) {
+    if (!actionsApplied) return;
     messages.forEach(m => { if (m.pendingAction) m.pendingAction = false; });
+    actionsApplied = false;
+    invalidateConversations();
     return;
   }
+  actionsApplied = true;
+  invalidateConversations();
   const waiting = new Set();
   actionQueue.forEach(entry => {
     const ids = new Set(entry.messageIds);

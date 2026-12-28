@@ -1258,6 +1258,7 @@ async function flushCategoryPicks() {
   const same = (a, b) => a.length === b.length && a.every(c => b.includes(c));
   const changed = list.filter((m, i) => !same(m.categories || [], before[i]));
   if (!changed.length) return;
+  invalidateConversations();
   render();
   const added = new Set();
   const removed = new Set();
@@ -1273,6 +1274,7 @@ async function flushCategoryPicks() {
     }
   } catch (err) {
     list.forEach((m, i) => { m.categories = before[i]; });
+    invalidateConversations();
     render();
     return toast(String(err && err.message || err));
   }
@@ -1350,6 +1352,7 @@ async function addCategories(list, name) {
   if (!targets.length || targets.some(m => m.account !== targets[0].account)) return;
   const before = targets.map(m => (m.categories || []).slice());
   targets.forEach(m => { m.categories = (m.categories || []).concat(name); });
+  invalidateConversations();
   render();
   const groups = new Map();
   targets.forEach(m => {
@@ -1364,6 +1367,7 @@ async function addCategories(list, name) {
     }
   } catch (err) {
     targets.forEach((m, i) => { m.categories = before[i]; });
+    invalidateConversations();
     render();
     return toast(String(err && err.message || err));
   }
@@ -2188,7 +2192,6 @@ async function applyMailEvent() {
 
 function render() {
   if (settleLeftRead()) return; // it rendered
-  invalidateConversations();
   closeCalendarColour();
   capturePaneCompose();
   if (view === "mail") captureReplyDraft();
@@ -2521,7 +2524,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.2";
+const APP_VERSION = "3.10.3";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
