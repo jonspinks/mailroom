@@ -4923,7 +4923,7 @@ mod tests {
     fn attachment_urls_select_metadata_and_skip_file_bytes() {
         let folder = messages_url("in/box", "").unwrap();
         assert!(folder.contains("/mailFolders/in%2Fbox/messages?"));
-        assert!(folder.contains("$top=40"));
+        assert!(folder.contains("$top=100"));
         assert!(folder.contains("$expand=attachments($select=id,name,contentType,size,isInline)"));
         assert!(!folder.contains("$filter"));
         assert!(!folder.contains("contentBytes"));
@@ -5122,7 +5122,7 @@ mod tests {
     fn messages_url_keeps_a_sync_window_and_rejects_a_bad_stamp() {
         let window = messages_url("in/box", "2026-07-17T00:00:00.000Z").unwrap();
         assert!(window.contains("/mailFolders/in%2Fbox/messages?"));
-        assert!(window.contains("$top=40"));
+        assert!(window.contains("$top=100"));
         assert!(window.contains("$orderby=receivedDateTime%20desc"));
         assert!(window.contains("$filter=receivedDateTime%20ge%202026-07-17T00%3A00%3A00.000Z"));
         assert!(window.contains("$expand=attachments($select=id,name,contentType,size,isInline)"));
