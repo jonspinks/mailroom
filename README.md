@@ -60,6 +60,10 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.2.** The folder list, signatures and account calendars are their own scripts. The window still calls the app in one place.
 
+**New in 3.2.1.** The tray and the single-instance check keep reading the bus when a message has a header they do not recognise.
+
+**New in 3.2.2.** The Outbox, a meeting guessed from a thread, flags, offline actions and the event form are their own scripts too.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 
