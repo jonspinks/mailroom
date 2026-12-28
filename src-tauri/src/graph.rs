@@ -1024,7 +1024,7 @@ fn parse_patch(value: &serde_json::Value) -> Option<MessagePatch> {
 }
 
 pub fn delta_gone(err: &str) -> bool {
-    err.contains("(410")
+    crate::errors::refusal_status(err) == Some(410)
 }
 
 fn delta_error(err: String) -> String {
@@ -5403,6 +5403,7 @@ mod tests {
         assert_eq!(reach, "Could not reach Microsoft Graph.");
         assert!(!reach.contains("deltatoken"));
         assert!(!delta_gone("Graph refused the request (404)."));
+        assert!(!delta_gone("Graph refused the request (502 Bad Gateway). {\"note\":\"(410)\"}"));
     }
 
     #[test]

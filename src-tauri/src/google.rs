@@ -1170,7 +1170,7 @@ pub fn trusted_history_link(link: &str) -> bool {
 
 /// Gmail forgets history after about a week; then the folder syncs afresh.
 pub fn history_gone(err: &str) -> bool {
-    err.contains("(404")
+    crate::errors::refusal_status(err) == Some(404)
 }
 
 /// Where a folder's changes start from now. Archive has no label of its own,

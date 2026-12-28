@@ -96,6 +96,15 @@ fn log(r: &Refusal) {
     crate::google::log(&line);
 }
 
+/// The status in a Graph or Google refusal. The digits after the known
+/// prefix, not a "(410" that happens to sit in the service's own message.
+pub fn refusal_status(raw: &str) -> Option<u16> {
+    const PREFIXES: [&str; 2] = ["Graph refused the request (", "Google refused the request ("];
+    let rest = PREFIXES.iter().find_map(|prefix| raw.find(prefix).map(|at| &raw[at + prefix.len()..]))?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

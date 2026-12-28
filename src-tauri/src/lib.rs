@@ -18,6 +18,7 @@ mod migrate;
 mod msgheaders;
 mod notify;
 mod omarchy;
+mod provider;
 mod pdftext;
 mod remoteimg;
 mod senderauth;
@@ -29,6 +30,7 @@ mod tray;
 
 use auth::AccountStatus;
 use graph::{LiveCalendar, LiveContact, LiveEvent, LiveFile, LiveFolder, LiveMessage, MailSearchPage};
+use provider::{FolderCatchUp, MailCache, MailSource};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -82,13 +84,6 @@ struct InboxResult {
 
 /// How many messages the list paints before the reader asks for older ones.
 const LIST_PAGE: i64 = 100;
-
-struct FolderCatchUp {
-    removed: Vec<String>,
-    changed: Vec<LiveMessage>,
-    /// The folder was empty, so this sync replaced it. The list should paint the newest page.
-    replaced: bool,
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -396,15 +391,18 @@ fn keep_server_counts(email: &str, folder_id: &str, changed: bool) {
 /// The returned delta is what the list should merge. A full replace is flagged
 /// so the list paints the newest page instead of the whole folder.
 fn catch_up_folder(email: &str, folder_id: &str, full_since: &str) -> Result<FolderCatchUp, String> {
-    if auth::is_google(email) {
-        return catch_up_gmail(email, folder_id, full_since);
+    let caught = if auth::is_google(email) {
+        provider::catch_up(email, folder_id, full_since, &GmailSource, &LiveCache)?
+    } else {
+        provider::catch_up(email, folder_id, full_since, &GraphSource, &LiveCache)?
+    };
+    if !auth::is_google(email) {
+        if !caught.replaced {
+            cache_current_threads(email, &caught.changed);
+        }
+        let changed = caught.replaced || !caught.removed.is_empty() || !caught.changed.is_empty();
+        keep_server_counts(email, folder_id, changed);
     }
-    let caught = catch_up_graph(email, folder_id, full_since)?;
-    if !caught.replaced {
-        cache_current_threads(email, &caught.changed);
-    }
-    let changed = caught.replaced || !caught.removed.is_empty() || !caught.changed.is_empty();
-    keep_server_counts(email, folder_id, changed);
     Ok(caught)
 }
 
@@ -505,100 +503,99 @@ fn filter_removals(removed: Vec<String>, server: &[String]) -> Vec<String> {
     removed.into_iter().filter(|id| !still.contains(id.as_str())).collect()
 }
 
-fn catch_up_graph(email: &str, folder_id: &str, full_since: &str) -> Result<FolderCatchUp, String> {
-    let token = auth::access_token_for(email)?;
-    if let Some(link) = store::load_delta_link(email, folder_id)? {
-        if graph::trusted_delta_link(&link) {
-            match graph::pull_mail_delta(&token, &link) {
-                Ok(mut delta) => {
-                    delta.removed = checked_removals(email, folder_id, full_since, delta.removed);
-                    // Patches first: the delta link moves on in apply_delta.
-                    let patched = store::patch_messages(email, folder_id, &delta.patched)?;
-                    store::apply_delta(email, folder_id, &delta.removed, &delta.changed, &delta.link)?;
-                    let mut changed = delta.changed;
-                    changed.extend(patched);
-                    return Ok(FolderCatchUp {
-                        removed: delta.removed,
-                        changed,
-                        replaced: false,
-                    });
-                }
-                Err(err) if graph::delta_gone(&err) => {
-                    store::clear_delta_link(email, folder_id)?;
-                }
-                Err(err) => return Err(err),
-            }
-        } else {
-            store::clear_delta_link(email, folder_id)?;
-        }
+struct LiveCache;
+
+impl MailCache for LiveCache {
+    fn load_link(&self, email: &str, folder: &str) -> Result<Option<String>, String> {
+        store::load_delta_link(email, folder)
     }
-    let state = store::folder_sync_state(email, folder_id)?;
-    let mut changed = Vec::new();
-    let mut replaced = false;
-    if let Some(stamp) = state.newest.as_deref().and_then(graph::overlap_stamp) {
-        changed = graph::fetch_folder(email, folder_id, &stamp)?;
-        store::upsert_folder_messages(email, folder_id, &changed)?;
-        let token = auth::access_token_for(email).unwrap_or(token);
-        anchor_graph(email, folder_id, full_since, &token);
-    } else if state.messages == 0 {
-        // One delta walk fills the folder and keeps the link. A second walk
-        // runs only when that walk did not reach a link. (#300)
-        let fill = graph::fill_from_delta(email, folder_id, full_since)?;
-        store::replace_folder_messages(email, folder_id, &fill.messages)?;
-        if graph::trusted_delta_link(&fill.link) {
-            let _ = store::save_delta_link(email, folder_id, &fill.link);
-        } else {
-            let token = auth::access_token_for(email).unwrap_or(token);
-            anchor_graph(email, folder_id, full_since, &token);
-        }
-        changed = fill.messages;
-        replaced = true;
-    } else {
-        let token = auth::access_token_for(email).unwrap_or(token);
-        anchor_graph(email, folder_id, full_since, &token);
+    fn clear_link(&self, email: &str, folder: &str) -> Result<(), String> {
+        store::clear_delta_link(email, folder)
     }
-    Ok(FolderCatchUp { removed: Vec::new(), changed, replaced })
+    fn state(&self, email: &str, folder: &str) -> Result<store::FolderSyncState, String> {
+        store::folder_sync_state(email, folder)
+    }
+    fn patch(&self, email: &str, folder: &str, patches: &[graph::MessagePatch]) -> Result<Vec<LiveMessage>, String> {
+        store::patch_messages(email, folder, patches)
+    }
+    fn apply(&self, email: &str, folder: &str, removed: &[String], changed: &[LiveMessage], link: &str) -> Result<(), String> {
+        store::apply_delta(email, folder, removed, changed, link)
+    }
+    fn upsert(&self, email: &str, folder: &str, items: &[LiveMessage]) -> Result<(), String> {
+        store::upsert_folder_messages(email, folder, items)
+    }
+    fn replace(&self, email: &str, folder: &str, items: &[LiveMessage]) -> Result<(), String> {
+        store::replace_folder_messages(email, folder, items)
+    }
+    fn recount(&self, email: &str, folder: &str) -> Result<(), String> {
+        store::refresh_folder_counts(email, folder)
+    }
 }
 
-/// The same catching up for a Gmail folder, from its history.
-fn catch_up_gmail(email: &str, folder_id: &str, full_since: &str) -> Result<FolderCatchUp, String> {
-    if let Some(link) = store::load_delta_link(email, folder_id)? {
-        if google::trusted_history_link(&link) {
-            match google::pull(email, folder_id, &link) {
-                Ok(delta) => {
-                    // Patches first: the history link moves on in apply_delta.
-                    let patched = store::patch_messages(email, folder_id, &delta.patched)?;
-                    store::apply_delta(email, folder_id, &delta.removed, &delta.changed, &delta.link)?;
-                    let mut changed = delta.changed;
-                    changed.extend(patched);
-                    let mut removed = delta.removed;
-                    removed.extend(reconcile_gmail_if_due(email, folder_id, full_since));
-                    return Ok(FolderCatchUp { removed, changed, replaced: false });
-                }
-                Err(err) if google::history_gone(&err) => store::clear_delta_link(email, folder_id)?,
-                Err(err) => return Err(err),
-            }
-        } else {
-            store::clear_delta_link(email, folder_id)?;
-        }
+struct GraphSource;
+
+impl MailSource for GraphSource {
+    fn trusted(&self, link: &str) -> bool {
+        graph::trusted_delta_link(link)
     }
-    let state = store::folder_sync_state(email, folder_id)?;
-    if let Some(stamp) = state.newest.as_deref().and_then(graph::overlap_stamp) {
-        let changed = google::fetch_folder(email, folder_id, &stamp)?;
-        store::upsert_folder_messages(email, folder_id, &changed)?;
-        let removed = reconcile_gmail_if_due(email, folder_id, full_since);
-        anchor_folder(email, folder_id, full_since);
-        return Ok(FolderCatchUp { removed, changed, replaced: false });
+    fn pull(&self, email: &str, _folder: &str, link: &str) -> Result<graph::MailDelta, String> {
+        let token = auth::access_token_for(email)?;
+        graph::pull_mail_delta(&token, link)
     }
-    if state.messages == 0 {
-        let changed = google::fetch_folder_first(email, folder_id, full_since)?;
-        store::replace_folder_messages(email, folder_id, &changed)?;
-        store::refresh_folder_counts(email, folder_id)?;
-        anchor_folder(email, folder_id, full_since);
-        return Ok(FolderCatchUp { removed: Vec::new(), changed, replaced: true });
+    fn expired(&self, err: &str) -> bool {
+        graph::delta_gone(err)
     }
-    anchor_folder(email, folder_id, full_since);
-    Ok(FolderCatchUp { removed: Vec::new(), changed: Vec::new(), replaced: false })
+    fn confirm_removals(&self, email: &str, folder: &str, since: &str, removed: Vec<String>) -> Vec<String> {
+        checked_removals(email, folder, since, removed)
+    }
+    fn fetch_since(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
+        graph::fetch_folder(email, folder, since)
+    }
+    fn fetch_empty(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
+        graph::fetch_folder(email, folder, since)
+    }
+    fn extra_removed(&self, _email: &str, _folder: &str, _since: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn anchor(&self, email: &str, folder: &str, since: &str) {
+        let Ok(token) = auth::access_token_for(email) else { return };
+        anchor_graph(email, folder, since, &token);
+    }
+    fn recount_replace(&self) -> bool {
+        false
+    }
+}
+
+struct GmailSource;
+
+impl MailSource for GmailSource {
+    fn trusted(&self, link: &str) -> bool {
+        google::trusted_history_link(link)
+    }
+    fn pull(&self, email: &str, folder: &str, link: &str) -> Result<graph::MailDelta, String> {
+        google::pull(email, folder, link)
+    }
+    fn expired(&self, err: &str) -> bool {
+        google::history_gone(err)
+    }
+    fn confirm_removals(&self, _email: &str, _folder: &str, _since: &str, removed: Vec<String>) -> Vec<String> {
+        removed
+    }
+    fn fetch_since(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
+        google::fetch_folder(email, folder, since)
+    }
+    fn fetch_empty(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
+        google::fetch_folder_first(email, folder, since)
+    }
+    fn extra_removed(&self, email: &str, folder: &str, since: &str) -> Vec<String> {
+        reconcile_gmail_if_due(email, folder, since)
+    }
+    fn anchor(&self, email: &str, folder: &str, since: &str) {
+        anchor_folder(email, folder, since);
+    }
+    fn recount_replace(&self) -> bool {
+        true
+    }
 }
 
 /// Drop cached Gmail messages that have left a folder, within the sync
