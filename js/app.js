@@ -2264,18 +2264,15 @@ document.getElementById("check-mail").onclick = () => checkMailNow();
 // list and a readable message folds the folders away for as long as it stays
 // that narrow, and brings back your choice when it widens. A click while
 // narrow holds until the window next crosses that width.
-// Your choice is kept per view, so the folders can stay hidden in Calendar
-// and open in Mail, and it survives a restart (2.0, #140).
-// Only the four views are keys, read and written by name, so nothing from
-// storage or the page can reach another property.
-const FOLDER_VIEWS = ["mail", "calendar", "people", "settings"];
-var foldersWantedBy = (() => {
-  const want = new Map(FOLDER_VIEWS.map(v => [v, true]));
+// One choice for every view, and it survives a restart. An older copy kept
+// a choice per view; Mail's is the one kept.
+var foldersWanted = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem("mailroom-folders-open") || "{}");
-    FOLDER_VIEWS.forEach(v => { if (saved && saved[v] === false) want.set(v, false); });
+    const saved = JSON.parse(localStorage.getItem("mailroom-folders-open") || "null");
+    if (saved && typeof saved.open === "boolean") return saved.open;
+    if (saved && typeof saved.mail === "boolean") return saved.mail;
   } catch (e) {}
-  return want;
+  return true;
 })();
 var foldersManual = null;
 var foldersNarrow = null;
@@ -2284,13 +2281,13 @@ var foldersNarrow = null;
 const READING_COMFORT = 600;
 const CALENDAR_COMFORT = 640;
 function foldersWantedNow() {
-  return foldersWantedBy.get(view) !== false;
+  return foldersWanted !== false;
 }
 function setFoldersOpen(open) {
   if (foldersNarrow) foldersManual = open;
   else {
-    if (FOLDER_VIEWS.includes(view)) foldersWantedBy.set(view, !!open);
-    try { localStorage.setItem("mailroom-folders-open", JSON.stringify(Object.fromEntries(foldersWantedBy))); } catch (e) {}
+    foldersWanted = !!open;
+    try { localStorage.setItem("mailroom-folders-open", JSON.stringify({ open: foldersWanted })); } catch (e) {}
   }
   if (foldersNarrow === null) showFolders(open);
   else fitFolders();
@@ -2530,7 +2527,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.14";
+const APP_VERSION = "3.10.15";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

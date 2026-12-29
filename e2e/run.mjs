@@ -2231,7 +2231,7 @@ test("Flagged and Snoozed lead Favorites, span folders, and their row actions wo
   same(await p.evaluate(() => loadSnoozes().length), 0, "and no longer waits to wake");
 });
 
-test("the rest of the 1.8 review: Reply all leads, one place per action, recipients, account marks, folders per view, short events (#140)", { fake: false }, async ({ p }) => {
+test("the rest of the 1.8 review: Reply all leads, one place per action, recipients, account marks, folders stay collapsed, short events (#140)", { fake: false }, async ({ p }) => {
   // Account names carry their colour mark when several are in view.
   await p.click('[data-set-profile="all"]'); await wait(300);
   expect(await p.$$eval("#folder-nav .acct-label.section .acct-mark", m => m.length) >= 2, "each account heading has its mark");
@@ -2250,13 +2250,13 @@ test("the rest of the 1.8 review: Reply all leads, one place per action, recipie
   // Reply all leads when it is on the bar.
   const lead = await p.evaluate(() => { const r = document.getElementById("reply"), ra = document.querySelector(".tool-btn#reply-all"); return ra ? [getComputedStyle(ra).fontWeight, getComputedStyle(r).fontWeight] : null; });
   if (lead) expect(Number(lead[0]) > Number(lead[1]), "Reply all is the bold one", lead);
-  // The folder pane remembers its state per view.
+  // Collapsing the folder pane is one choice for every view.
   await p.click("#hide-folders"); await wait(200);
   await p.click("#rail-cal"); await wait(300);
-  same(await p.evaluate(() => document.body.dataset.folders), "open", "Calendar keeps its own choice");
+  same(await p.evaluate(() => document.body.dataset.folders), "closed", "Calendar stays closed");
   await p.click("#rail-mail"); await wait(300);
-  same(await p.evaluate(() => document.body.dataset.folders), "closed", "Mail is still closed");
-  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-folders-open")).mail), false, "and it is saved");
+  same(await p.evaluate(() => document.body.dataset.folders), "closed", "Mail stays closed");
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-folders-open")).open), false, "and it is saved");
   // Under about 1100px Mail folds the folders away by itself.
   await p.evaluate(() => setFoldersOpen(true)); await wait(100);
   await p.setViewport({ width: 1050, height: 800 }); await wait(400);
