@@ -110,6 +110,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
 
+**New in 3.10.18.** Send is the same size in new mail, an inline reply and a popped-out reply. It was a 24px button beside 32px icons.
+
 **New in 3.10.17.** A United States holiday stays in the all-day row. It was drawing as a timed block from 19:00 to midnight on Plan2 and Engrained.
 
 **New in 3.10.16.** A folder row has more room, and the open one carries the same accent wash and bar as the open message.
