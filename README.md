@@ -110,6 +110,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
 
+**New in 3.10.19.** The search field is taller, and the folder header has more room between the views, the account switch and New mail. A collapsed folder pane keeps the same icon size.
+
 **New in 3.10.18.** Send is the same size in new mail, an inline reply and a popped-out reply. It was a 24px button beside 32px icons.
 
 **New in 3.10.17.** A United States holiday stays in the all-day row. It was drawing as a timed block from 19:00 to midnight on Plan2 and Engrained.
