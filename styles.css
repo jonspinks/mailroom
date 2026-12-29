@@ -3466,13 +3466,16 @@
   .settings .assistant-pick { min-height: 32px; }
   .settings .empty-accounts { font-size: var(--text-ui); line-height: 20px; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .compose-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-  .compose-bar .icon-btn { color: var(--muted); }
+  .compose-bar { display: flex; align-items: center; gap: 6px; min-height: 44px; margin-bottom: 10px; }
+  .compose-bar .icon-btn { width: 32px; height: 32px; color: var(--muted); }
+  .compose-bar .icon-btn svg { width: 18px; height: 18px; }
+  .compose-bar .compose-save { font-size: var(--text-ui); }
   .compose-bar .primary {
-    height: 24px;
-    padding: 0 10px;
+    height: 36px;
+    padding: 0 18px;
     border: 0;
-    font-size: var(--text-ui);
+    border-radius: min(var(--r-sm), var(--r-max));
+    font-size: 15px;
     font-weight: var(--weight-semibold);
     line-height: 20px;
   }
@@ -3925,9 +3928,10 @@
     flex: none;
     margin: 0;
     min-height: 52px;
-    padding: 10px 16px;
+    padding: 8px 16px;
     border-bottom: 1px solid var(--line);
   }
+  .pop-form .mail-tips { margin: 8px 16px; }
   .pop-form .pop-row {
     position: relative;
     display: flex;
