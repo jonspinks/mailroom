@@ -3568,14 +3568,25 @@ fn event_from_value(value: &serde_json::Value, calendar_id: &str) -> Option<Live
     if id.is_empty() {
         return None;
     }
-    let all_day = value.get("isAllDay").and_then(|item| item.as_bool()).unwrap_or(false);
+    let title = value.get("subject").and_then(|item| item.as_str()).unwrap_or("").trim();
+    let show_as = show_as_of(value.get("showAs").and_then(|item| item.as_str()).unwrap_or(""));
+    // Graph's own all-day flag, or a holiday calendar that forgot it. Those
+    // land as midnight UTC to a later midnight. In Eastern time that is
+    // 19:00–24:00, so a United States holiday paints as a full day on
+    // whichever calendar it was added to. A real 19:00–19:00 meeting keeps
+    // its title and is not free, so it stays timed.
+    let flagged = value.get("isAllDay").and_then(|item| item.as_bool()).unwrap_or(false);
+    let whole = utc_whole_days(value.get("start")?, value.get("end")?);
+    let all_day = flagged || (whole.is_some() && (show_as == "free" || title.is_empty()));
     let (start, end) = if all_day {
-        (event_date(value.get("start")?)?, event_date(value.get("end")?)?)
+        if flagged {
+            (event_date(value.get("start")?)?, event_date(value.get("end")?)?)
+        } else {
+            whole?
+        }
     } else {
         (event_instant(value.get("start")?)?, event_instant(value.get("end")?)?)
     };
-    let title = value.get("subject").and_then(|item| item.as_str()).unwrap_or("").trim();
-    let show_as = show_as_of(value.get("showAs").and_then(|item| item.as_str()).unwrap_or(""));
     let notes = event_notes(value);
     let organizer_name = value["organizer"]["emailAddress"]["name"].as_str().unwrap_or("").trim().to_string();
     let organizer_email = value["organizer"]["emailAddress"]["address"].as_str().unwrap_or("").trim().to_string();
@@ -3681,6 +3692,60 @@ fn event_date(value: &serde_json::Value) -> Option<String> {
     } else {
         None
     }
+}
+
+/// A clock time of midnight UTC, as a calendar date. Graph writes a holiday
+/// this way, with or without a trailing Z.
+pub(crate) fn utc_stamp_day(stamp: &str) -> Option<String> {
+    let stamp = stamp.trim();
+    if !(stamp.ends_with('Z') || stamp.ends_with('z')) {
+        return None;
+    }
+    let bare = stamp.trim_end_matches(['Z', 'z']);
+    let (date, time) = bare.split_once('T')?;
+    let clock = time.split('.').next().unwrap_or(time);
+    if date.len() == 10 && date.as_bytes().get(4) == Some(&b'-') && clock == "00:00:00" {
+        Some(date.to_string())
+    } else {
+        None
+    }
+}
+
+pub(crate) fn utc_stamp_span(start: &str, end: &str) -> Option<(String, String)> {
+    let start_day = utc_stamp_day(start)?;
+    let end_day = utc_stamp_day(end)?;
+    if end_day > start_day { Some((start_day, end_day)) } else { None }
+}
+
+fn utc_midnight_day(value: &serde_json::Value) -> Option<String> {
+    let date_time = value.get("dateTime")?.as_str()?.trim();
+    if date_time.is_empty() {
+        return None;
+    }
+    let zone = value.get("timeZone").and_then(|item| item.as_str()).unwrap_or("").trim();
+    let utc_zone = zone.is_empty()
+        || zone.eq_ignore_ascii_case("UTC")
+        || zone.eq_ignore_ascii_case("tzone://Microsoft/Utc");
+    if !utc_zone {
+        return None;
+    }
+    if let Some(day) = utc_stamp_day(date_time) {
+        return Some(day);
+    }
+    let (date, time) = date_time.split_once('T')?;
+    let clock = time.split('.').next().unwrap_or(time);
+    if date.len() == 10 && date.as_bytes().get(4) == Some(&b'-') && clock == "00:00:00" {
+        Some(date.to_string())
+    } else {
+        None
+    }
+}
+
+/// Start and end are both midnight UTC, and the end date is later.
+fn utc_whole_days(start: &serde_json::Value, end: &serde_json::Value) -> Option<(String, String)> {
+    let start_day = utc_midnight_day(start)?;
+    let end_day = utc_midnight_day(end)?;
+    if end_day > start_day { Some((start_day, end_day)) } else { None }
 }
 
 fn stamp_has_offset(stamp: &str) -> bool {
@@ -5502,6 +5567,50 @@ mod tests {
         assert_eq!(whole.title, "(No title)");
         assert_eq!(whole.show_as, "oof");
         assert!(event_from_value(&serde_json::json!({ "id": "gone", "isCancelled": true }), "cal-1").is_none());
+
+        let holiday = event_from_value(
+            &serde_json::json!({
+                "id": "xmas",
+                "subject": "Christmas Day",
+                "isAllDay": false,
+                "showAs": "free",
+                "start": { "dateTime": "2026-12-25T00:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-12-26T00:00:00.0000000", "timeZone": "UTC" }
+            }),
+            "plan2",
+        )
+        .unwrap();
+        assert!(holiday.all_day);
+        assert_eq!((holiday.start.as_str(), holiday.end.as_str(), holiday.title.as_str()), ("2026-12-25", "2026-12-26", "Christmas Day"));
+        assert_eq!(holiday.show_as, "free");
+
+        let blank = event_from_value(
+            &serde_json::json!({
+                "id": "break",
+                "subject": "",
+                "start": { "dateTime": "2026-12-24T00:00:00.0000000Z", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-12-31T00:00:00.0000000Z", "timeZone": "UTC" }
+            }),
+            "engrained",
+        )
+        .unwrap();
+        assert!(blank.all_day);
+        assert_eq!((blank.start.as_str(), blank.end.as_str()), ("2026-12-24", "2026-12-31"));
+        assert_eq!(blank.title, "(No title)");
+
+        let dinner = event_from_value(
+            &serde_json::json!({
+                "id": "dinner",
+                "subject": "Dinner",
+                "showAs": "busy",
+                "start": { "dateTime": "2026-12-24T00:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-12-25T00:00:00.0000000", "timeZone": "UTC" }
+            }),
+            "plan2",
+        )
+        .unwrap();
+        assert!(!dinner.all_day);
+        assert!(dinner.start.ends_with('Z'));
 
         let html = event_from_value(
             &serde_json::json!({

@@ -110,6 +110,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
 
+**New in 3.10.17.** A United States holiday stays in the all-day row. It was drawing as a timed block from 19:00 to midnight on Plan2 and Engrained.
+
 **New in 3.10.16.** A folder row has more room, and the open one carries the same accent wash and bar as the open message.
 
 **New in 3.10.15.** Collapsing the folder pane stays collapsed in Mail, Calendar, People and Settings.
