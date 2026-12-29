@@ -110,6 +110,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
 
+**New in 3.10.15.** Collapsing the folder pane stays collapsed in Mail, Calendar, People and Settings.
+
 **New in 3.10.14.** Saved sign-ins and assistant keys use keyring 4. The unused zbus 4.4 line is gone.
 
 **New in 3.10.13.** A calendar note is cut to the last whole line from the hour height, not by measuring the row. A note with a rule is measured once.
