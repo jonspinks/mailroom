@@ -2,6 +2,8 @@ use crate::auth;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const MESSAGE_SELECT: &str = "id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,bodyPreview,isRead,flag,body,hasAttachments,categories,importance,inferenceClassification";
 /// A folder fill. The letter is fetched when it is opened. `bodyPreview` is
@@ -2760,28 +2762,6 @@ pub fn contact_body(name: &str, address: &str, phone: &str, title: &str, company
     Ok(body)
 }
 
-pub fn fetch_calendar(email: &str, start: &str, end: &str) -> Result<(Vec<LiveCalendar>, Vec<LiveEvent>), String> {
-    let token = auth::access_token_for(email)?;
-    let client = http_client()?;
-    let listed = graph_pages(
-        &client,
-        &token,
-        "https://graph.microsoft.com/v1.0/me/calendars?$top=50&$select=id,name,color,isDefaultCalendar,allowedOnlineMeetingProviders,canEdit,owner",
-        CALENDAR_LIST_PAGES,
-    )?;
-    let mut calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
-    calendars.sort_by(|left, right| right.is_default.cmp(&left.is_default).then(left.name.cmp(&right.name)));
-    let jobs = calendars
-        .iter()
-        .take(24)
-        .map(|calendar| Ok((calendar.id.clone(), calendar_view_url(&calendar.id, start, end)?)))
-        .collect::<Result<Vec<_>, String>>()?;
-    let pages = by_threes(&jobs, |(_, url)| graph_pages(&client, &token, url, CALENDAR_EVENT_PAGES));
-    let read = jobs.iter().zip(pages).map(|((id, _), page)| (id.as_str(), page)).collect();
-    let events = events_of_readable(read)?;
-    Ok((calendars, events))
-}
-
 /// The event's own text, for the editor. The grid only asked for the preview.
 pub fn read_event_notes(email: &str, event_id: &str) -> Result<String, String> {
     let id = event_id.trim();
@@ -2845,7 +2825,259 @@ pub fn create_calendar(email: &str, name: &str, color: &str) -> Result<LiveCalen
             .json(&serde_json::json!({ "color": color }))
             .send_graph(&token);
     }
+    forget_calendar_list(email);
     Ok(calendar)
+}
+
+/// A calendar list is asked for once an hour. A refresh after that uses the
+/// copy. Making a calendar drops the copy, so the next sync sees it.
+const CALENDAR_LIST_FOR: Duration = Duration::from_secs(3600);
+
+struct CalendarMemory {
+    lists: HashMap<String, (Instant, Vec<LiveCalendar>)>,
+    links: HashMap<String, String>,
+    plain: HashSet<String>,
+}
+
+fn calendar_memory() -> &'static Mutex<CalendarMemory> {
+    static MEMORY: std::sync::OnceLock<Mutex<CalendarMemory>> = std::sync::OnceLock::new();
+    MEMORY.get_or_init(|| {
+        Mutex::new(CalendarMemory { lists: HashMap::new(), links: HashMap::new(), plain: HashSet::new() })
+    })
+}
+
+fn calendar_email(email: &str) -> String {
+    email.trim().to_ascii_lowercase()
+}
+
+pub fn forget_calendar_list(email: &str) {
+    if let Ok(mut mem) = calendar_memory().lock() {
+        mem.lists.remove(&calendar_email(email));
+    }
+}
+
+fn cached_calendars(email: &str) -> Option<Vec<LiveCalendar>> {
+    let mem = calendar_memory().lock().ok()?;
+    let (at, list) = mem.lists.get(&calendar_email(email))?;
+    if at.elapsed() < CALENDAR_LIST_FOR && !list.is_empty() { Some(list.clone()) } else { None }
+}
+
+fn store_calendars(email: &str, list: &[LiveCalendar]) {
+    if let Ok(mut mem) = calendar_memory().lock() {
+        mem.lists.insert(calendar_email(email), (Instant::now(), list.to_vec()));
+    }
+}
+
+fn calendar_link_key(email: &str, calendar_id: &str, start: &str, end: &str) -> String {
+    format!("{}\n{}\n{}\n{}", calendar_email(email), calendar_id, start.trim(), end.trim())
+}
+
+fn calendar_plain_key(email: &str, calendar_id: &str) -> String {
+    format!("{}\n{}", calendar_email(email), calendar_id)
+}
+
+/// Graph's calendar delta. `$select` is not supported, so this is the
+/// refresh, not the first paint: the first paint still uses `calendarView`.
+pub fn calendar_delta_url(calendar_id: &str, start: &str, end: &str) -> Result<String, String> {
+    let id = calendar_id.trim();
+    if id.is_empty() {
+        return Err("Choose a calendar.".into());
+    }
+    if start.trim().len() < 10 || end.trim().len() < 10 {
+        return Err("Choose a date.".into());
+    }
+    Ok(format!(
+        "https://graph.microsoft.com/v1.0/me/calendars/{}/calendarView/delta?startDateTime={}&endDateTime={}",
+        path_segment(id),
+        path_segment(start.trim()),
+        path_segment(end.trim())
+    ))
+}
+
+pub fn trusted_calendar_delta(url: &str) -> bool {
+    const MAX_LEN: usize = 16384;
+    if url.len() > MAX_LEN || url.len() < 16 {
+        return false;
+    }
+    if url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return false;
+    }
+    if !url.starts_with("https://graph.microsoft.com/") {
+        return false;
+    }
+    let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    path.contains("/calendarview/delta") && !url.to_ascii_lowercase().contains("contentbytes")
+}
+
+pub struct CalendarDeltaPage {
+    pub changed: Vec<serde_json::Value>,
+    pub removed: Vec<String>,
+    pub next: String,
+    pub delta: String,
+}
+
+pub fn parse_calendar_delta(value: &serde_json::Value) -> CalendarDeltaPage {
+    let mut changed = Vec::new();
+    let mut removed = Vec::new();
+    if let Some(items) = value.get("value").and_then(|item| item.as_array()) {
+        for item in items {
+            if item.get("@removed").is_some() {
+                if let Some(id) = item.get("id").and_then(|id| id.as_str()).map(str::trim).filter(|id| !id.is_empty()) {
+                    removed.push(id.to_string());
+                }
+            } else {
+                changed.push(item.clone());
+            }
+        }
+    }
+    let take = |name: &str| {
+        let url = value.get(name).and_then(|item| item.as_str()).unwrap_or("");
+        if trusted_calendar_delta(url) { url.to_string() } else { String::new() }
+    };
+    CalendarDeltaPage { changed, removed, next: take("@odata.nextLink"), delta: take("@odata.deltaLink") }
+}
+
+fn calendar_delta_pages(client: &reqwest::blocking::Client, token: &str, start: &str) -> Result<CalendarDeltaPage, String> {
+    let mut changed = Vec::new();
+    let mut removed = Vec::new();
+    let mut url = start.to_string();
+    let mut delta = String::new();
+    for _ in 0..CALENDAR_EVENT_PAGES {
+        if !trusted_calendar_delta(&url) {
+            return Err("That calendar link is not from Microsoft.".into());
+        }
+        let page = graph_get_paged(client, token, &url, Some(50)).map_err(|err| consent_message(&err))?;
+        let parsed = parse_calendar_delta(&page);
+        changed.extend(parsed.changed);
+        removed.extend(parsed.removed);
+        if !parsed.delta.is_empty() {
+            delta = parsed.delta;
+            break;
+        }
+        if parsed.next.is_empty() {
+            break;
+        }
+        url = parsed.next;
+    }
+    Ok(CalendarDeltaPage { changed, removed, next: String::new(), delta })
+}
+
+/// What a calendar sync tells the page. `replaced` calendars were read in
+/// full. The rest of `events` are changes, and `removed` left the window.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarWindow {
+    pub calendars: Vec<LiveCalendar>,
+    pub events: Vec<LiveEvent>,
+    pub replaced: Vec<String>,
+    pub removed: Vec<String>,
+    pub listed: bool,
+}
+
+fn graph_events(items: &[serde_json::Value], calendar_id: &str) -> Vec<LiveEvent> {
+    items.iter().filter_map(|item| event_from_value(item, calendar_id)).collect()
+}
+
+fn read_graph_window(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    email: &str,
+    calendar_id: &str,
+    start: &str,
+    end: &str,
+    incremental: bool,
+) -> Result<(Vec<LiveEvent>, Vec<String>, bool), String> {
+    let key = calendar_link_key(email, calendar_id, start, end);
+    let plain = calendar_plain_key(email, calendar_id);
+    let skips_delta = calendar_memory().lock().ok().is_some_and(|mem| mem.plain.contains(&plain));
+    if incremental && !skips_delta {
+        let stored = calendar_memory().lock().ok().and_then(|mem| mem.links.get(&key).cloned()).filter(|link| trusted_calendar_delta(link));
+        let mut gone = false;
+        if let Some(link) = stored.clone() {
+            match calendar_delta_pages(client, token, &link) {
+                Ok(page) => {
+                    if !page.delta.is_empty() {
+                        if let Ok(mut mem) = calendar_memory().lock() {
+                            mem.links.insert(key, page.delta);
+                        }
+                    }
+                    return Ok((graph_events(&page.changed, calendar_id), page.removed, false));
+                }
+                Err(err) if delta_gone(&err) => {
+                    if let Ok(mut mem) = calendar_memory().lock() {
+                        mem.links.remove(&key);
+                    }
+                    gone = true;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if stored.is_none() || gone {
+            if let Ok(url) = calendar_delta_url(calendar_id, start, end) {
+                match calendar_delta_pages(client, token, &url) {
+                    Ok(page) => {
+                        if !page.delta.is_empty() {
+                            if let Ok(mut mem) = calendar_memory().lock() {
+                                mem.links.insert(key, page.delta);
+                            }
+                        }
+                        return Ok((graph_events(&page.changed, calendar_id), Vec::new(), true));
+                    }
+                    Err(err) if crate::errors::refusal_status(&err) == Some(400) || delta_gone(&err) => {
+                        if let Ok(mut mem) = calendar_memory().lock() {
+                            mem.plain.insert(plain);
+                        }
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    let items = graph_pages(client, token, &calendar_view_url(calendar_id, start, end)?, CALENDAR_EVENT_PAGES)?;
+    Ok((graph_events(&items, calendar_id), Vec::new(), true))
+}
+
+pub fn fetch_calendar(email: &str, start: &str, end: &str, incremental: bool) -> Result<CalendarWindow, String> {
+    let token = auth::access_token_for(email)?;
+    let client = http_client()?;
+    let (calendars, listed) = if let Some(list) = cached_calendars(email) {
+        (list, false)
+    } else {
+        let listed = graph_pages(
+            &client,
+            &token,
+            "https://graph.microsoft.com/v1.0/me/calendars?$top=50&$select=id,name,color,isDefaultCalendar,allowedOnlineMeetingProviders,canEdit,owner",
+            CALENDAR_LIST_PAGES,
+        )?;
+        let mut calendars = listed.iter().filter_map(|item| calendar_from_value(item, email)).collect::<Vec<_>>();
+        calendars.sort_by(|left, right| right.is_default.cmp(&left.is_default).then(left.name.cmp(&right.name)));
+        store_calendars(email, &calendars);
+        (calendars, true)
+    };
+    let jobs = calendars.iter().take(24).map(|calendar| calendar.id.clone()).collect::<Vec<_>>();
+    let read = by_threes(&jobs, |id| read_graph_window(&client, &token, email, id, start, end, incremental));
+    let mut window = CalendarWindow { calendars, events: Vec::new(), replaced: Vec::new(), removed: Vec::new(), listed };
+    let mut failed = 0usize;
+    let mut first_error = None;
+    for (id, result) in jobs.iter().zip(read) {
+        match result {
+            Ok((events, removed, full)) => {
+                window.events.extend(events);
+                window.removed.extend(removed);
+                if full {
+                    window.replaced.push(id.clone());
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                first_error.get_or_insert(err);
+            }
+        }
+    }
+    match first_error {
+        Some(err) if failed == jobs.len() && !jobs.is_empty() => Err(err),
+        _ => Ok(window),
+    }
 }
 
 // ---- Searching the calendar on the server (2.0, #138) ----------------------
@@ -5071,6 +5303,27 @@ mod tests {
         assert!(calendar_view_url("cal", "today", "2026-10-20T00:00:00Z").is_err());
         assert_eq!(CALENDAR_LIST_PAGES, 4);
         assert_eq!(CALENDAR_EVENT_PAGES, 20);
+        let delta = calendar_delta_url("cal/id", "2026-10-19T07:00:00.000Z", "2026-10-26T07:00:00.000Z").unwrap();
+        assert!(delta.contains("/me/calendars/cal%2Fid/calendarView/delta?"));
+        assert!(!delta.contains("$select"), "a delta cannot ask for a subset");
+        assert!(trusted_calendar_delta(&delta));
+        let kept = "https://graph.microsoft.com/v1.0/me/calendarView/delta?$deltatoken=abc";
+        assert!(trusted_calendar_delta(kept));
+        assert!(!trusted_calendar_delta("http://graph.microsoft.com/v1.0/me/calendarView/delta?$deltatoken=abc"));
+        assert!(!trusted_calendar_delta("https://evil.example/calendarView/delta?$deltatoken=abc"));
+        let page = parse_calendar_delta(&serde_json::json!({
+            "value": [
+                { "id": "moved", "subject": "Kiln" },
+                { "id": "gone", "@removed": { "reason": "deleted" } },
+                { "id": " ", "@removed": { "reason": "deleted" } }
+            ],
+            "@odata.deltaLink": kept,
+            "@odata.nextLink": "https://evil.example/calendarView/delta?$skiptoken=abc"
+        }));
+        assert_eq!(page.changed.len(), 1);
+        assert_eq!(page.removed, vec!["gone".to_string()]);
+        assert_eq!(page.delta, kept);
+        assert!(page.next.is_empty(), "a delta link from somewhere else is ignored");
     }
 
     #[test]

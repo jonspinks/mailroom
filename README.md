@@ -108,6 +108,8 @@ Mailroom was quit, the next time you open it.
 
 **New in 3.10.11.** A few opened letters stay. An older one is read again from the cache.
 
+**New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
+
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
 

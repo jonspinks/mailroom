@@ -4767,6 +4767,22 @@ test("an old opened letter is dropped and the one on screen stays", { fake: true
   same(got.again, 1, "opening it reads it again");
 });
 
+test("a calendar refresh keeps an event it was not told about", { fake: true }, async ({ p }) => {
+  const got = await p.evaluate(() => {
+    const start = new Date();
+    start.setHours(10, 0, 0, 0);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    const row = (id, title, calendar) => ({ id, eventId: id, account: "refresh", calendar, live: true, day: dayFromDate(start), start: 9 * 60, end: 10 * 60, title });
+    events.push(row("stay-1", "Stay", "cal"), row("old-1", "Old", "cal"), row("go-1", "Go", "cal"), row("other-1", "Other", "other"));
+    installLiveEvents("refresh", [{ id: "old-1", calendarId: "cal", title: "New", start: start.toISOString(), end: end.toISOString(), allDay: false }], Date.now(), { replaced: [], removed: ["go-1"] });
+    const left = events.filter(e => e.account === "refresh").map(e => e.eventId + ":" + e.title).sort();
+    installLiveEvents("refresh", [], Date.now());
+    return { left, wiped: events.filter(e => e.account === "refresh").length };
+  });
+  same(got.left, ["old-1:New", "other-1:Other", "stay-1:Stay"], "a change replaces that event, and the others stay");
+  same(got.wiped, 0, "a full read still replaces the account");
+});
+
 test("list rows keep their element when selected or read, and rows off screen are not laid out (#80)", { fake: true }, async ({ p }) => {
   await wait(400);
   await p.evaluate(() => { window.__row = document.querySelector('.row[data-id="m1"]'); window.__wrap = window.__row.closest(".conv"); });
