@@ -3693,6 +3693,60 @@ test("event notes end on a whole line at every hour height (#139)", { fake: true
   expect(seen.some(n => n > 0), "the notes show at some height", seen);
 });
 
+test("a calendar paint cuts plain notes without measuring them (#299)", { fake: true, tz: true }, async ({ p }) => {
+  await p.setViewport({ width: 1400, height: 1300 });
+  await p.evaluate(() => {
+    let reads = 0;
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.closest && this.closest(".event")) reads++;
+      return rect.apply(this, arguments);
+    };
+    const lines = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = function () { reads++; return lines.apply(this, arguments); };
+    window.__noteReads = () => reads;
+    window.__resetNoteReads = () => { reads = 0; };
+    calFocus = new Date(Date.now() + 86400000);
+    setView("calendar");
+    calView = "week";
+    events.find(e => e.title === "Single").notes = Array.from({ length: 30 }, (_, i) => "Agenda line " + (i + 1)).join("\n");
+    render();
+  });
+  await wait(400);
+  const plain = await p.evaluate(() => {
+    const id = events.find(e => e.title === "Single").id;
+    const first = window.__noteReads();
+    window.__resetNoteReads();
+    render();
+    const again = window.__noteReads();
+    const body = document.querySelector('.event[data-event="' + CSS.escape(id) + '"] .event-body');
+    const box = body.getBoundingClientRect();
+    const block = body.closest(".event").getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const straddle = [...range.getClientRects()].filter(r => r.height > 0 && r.top < box.bottom - 0.5 && r.bottom > box.bottom + 0.5).length;
+    return { first, again, shown: getComputedStyle(body).display !== "none", straddle, inside: box.bottom <= block.bottom + 0.5, lines: Math.round(box.height / 16) };
+  });
+  same(plain.first, 0, "the first paint does not measure a plain note");
+  same(plain.again, 0, "the next paint does not measure it either");
+  expect(plain.shown && plain.lines > 0, "the notes show", plain);
+  same(plain.straddle, 0, "no line is cut through");
+  expect(plain.inside, "the notes stay inside the block");
+  const ruled = await p.evaluate((line) => {
+    events.find(e => e.title === "Single").notes = "Agenda\n\n" + line + "\n\nMore of the agenda";
+    window.__resetNoteReads();
+    render();
+    const first = window.__noteReads();
+    window.__resetNoteReads();
+    render();
+    const body = document.querySelector('.event[data-event="' + CSS.escape(events.find(e => e.title === "Single").id) + '"] .event-body');
+    return { first, again: window.__noteReads(), rules: body.querySelectorAll(".note-rule").length };
+  }, "_".repeat(80));
+  expect(ruled.first > 0, "a note with a rule is measured once", ruled.first);
+  same(ruled.again, 0, "the same ruled note is not measured again");
+  same(ruled.rules, 1, "the rule is still drawn");
+});
+
 test("an all-day event fills its day", { fake: true, tz: true, setup: () => { window.__allDay = true; } }, async ({ p }) => {
   await p.evaluate(() => { calFocus = new Date(Date.now() + 86400000); setView("calendar"); calView = "week"; render(); }); await wait(1000);
   const [chip, cell] = await p.evaluate(() => { const c = document.querySelector('.chip[data-event="hol-1"]'); return [c.getBoundingClientRect().width, c.parentElement.clientWidth]; });

@@ -1420,49 +1420,102 @@ function shownHour() {
   return scroll.scrollTop / hour;
 }
 
-// An event's notes end on a whole line (1.9.2, #139). The other lines of a
-// block show or hide by container height in CSS; the notes, which can hold
-// rules and any number of lines, are cut back here to the last line box
-// that fits, after every paint and whenever the hour height changes. All
-// reads come before all writes, so the grid is laid out twice, not once per
-// event.
-function clampEventNotes(root) {
+// An event's notes end on a whole line (1.9.2, #139). The title, the time,
+// the place and the guests already show or hide from the event's height.
+// The notes are the only part that can run on. A title is at most two
+// lines, so the cut is the last 16px line that fits under that, taken from
+// the hour height. A short title leaves a blank line of room rather than
+// the paint measuring the row. A note with a rule is not on that grid, so
+// that one is measured, and the next paint of the same note reuses the cut.
+const NOTE_LINE = 16;
+const noteRuleCuts = new Map();
+
+function noteEventPx(block, hourPx) {
+  const pct = parseFloat(block.style.height);
+  if (!pct || !(hourPx > 0)) return 0;
+  return (pct / 100) * hourPx * 24;
+}
+
+function plainNoteCut(block, hourPx) {
+  const eventPx = noteEventPx(block, hourPx);
+  if (eventPx <= 50) return null;
+  const inner = eventPx - 7;
+  let before = NOTE_LINE * 2 + NOTE_LINE;
+  if (block.querySelector(":scope > .event-where")) before += NOTE_LINE;
+  let after = 0;
+  if (block.querySelector(":scope > .event-show")) after += NOTE_LINE;
+  if (eventPx > 66 && block.querySelector(":scope > .event-people")) after += NOTE_LINE;
+  const room = inner - before - after - 2 - 1;
+  if (room < 8) return 0;
+  const lines = Math.floor((room + 0.5) / NOTE_LINE);
+  return lines > 0 ? lines * NOTE_LINE : 0;
+}
+
+function applyNoteCut(body, cut) {
+  if (cut == null) return;
+  if (cut === 0) body.style.display = "none";
+  else body.style.maxHeight = cut + "px";
+}
+
+function measureNoteCut(body) {
+  if (getComputedStyle(body).display === "none") return null;
+  const block = body.closest(".event");
+  const style = getComputedStyle(block);
+  const inner = block.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+  let before = 0, after = 0, past = false;
+  for (const el of block.children) {
+    if (el === body) { past = true; continue; }
+    if (el.matches("[data-resize]")) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.position === "absolute") continue;
+    const h = el.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+    if (past) after += h; else before += h;
+  }
+  const room = inner - before - after - (parseFloat(getComputedStyle(body).marginTop) || 0);
+  const top = body.getBoundingClientRect().top;
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  let fit = 0;
+  for (const r of range.getClientRects()) {
+    const bottom = r.bottom - top;
+    if (r.height > 0 && bottom <= room + 0.5 && bottom > fit) fit = bottom;
+  }
+  return fit >= 8 ? Math.round(fit) : 0;
+}
+
+function clampEventNotes(root, hourPx) {
   const scope = root || document.getElementById("cal");
   if (!scope) return;
   const bodies = [...scope.querySelectorAll(".event .event-body")];
   if (!bodies.length) return;
-  bodies.forEach(body => { body.style.maxHeight = ""; body.style.display = ""; });
-  const cuts = bodies.map(body => {
-    if (getComputedStyle(body).display === "none") return null;
+  const rules = [];
+  const cuts = new Map();
+  let salt = "";
+  for (const body of bodies) {
     const block = body.closest(".event");
-    const style = getComputedStyle(block);
-    const inner = block.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
-    let before = 0, after = 0, past = false;
-    for (const el of block.children) {
-      if (el === body) { past = true; continue; }
-      if (el.matches("[data-resize]")) continue;
-      const cs = getComputedStyle(el);
-      if (cs.display === "none" || cs.position === "absolute") continue;
-      const h = el.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
-      if (past) after += h; else before += h;
+    if (!body.querySelector(".note-rule")) {
+      cuts.set(body, plainNoteCut(block, hourPx));
+      continue;
     }
-    const room = inner - before - after - (parseFloat(getComputedStyle(body).marginTop) || 0);
-    const top = body.getBoundingClientRect().top;
-    const range = document.createRange();
-    range.selectNodeContents(body);
-    let fit = 0;
-    for (const r of range.getClientRects()) {
-      const bottom = r.bottom - top;
-      if (r.height > 0 && bottom <= room + 0.5 && bottom > fit) fit = bottom;
+    if (!salt) {
+      const grid = scope.querySelector(".timegrid");
+      salt = (hourPx || 0).toFixed(3) + "x" + (grid ? grid.clientWidth : 0);
     }
-    return fit >= 8 ? Math.round(fit) : 0;
+    const key = salt + "\n" + block.style.height + "\n" + block.style.width + "\n" + body.innerHTML;
+    const saved = noteRuleCuts.get(block.dataset.event);
+    if (saved && saved.key === key) {
+      cuts.set(body, saved.cut);
+      continue;
+    }
+    rules.push({ body, block, key });
+  }
+  rules.forEach(item => { item.body.style.maxHeight = ""; item.body.style.display = ""; });
+  rules.forEach(item => {
+    const cut = measureNoteCut(item.body);
+    noteRuleCuts.set(item.block.dataset.event, { key: item.key, cut });
+    cuts.set(item.body, cut);
   });
-  bodies.forEach((body, i) => {
-    const cut = cuts[i];
-    if (cut === null) return;
-    if (cut === 0) body.style.display = "none";
-    else if (body.scrollHeight > cut + 0.5) body.style.maxHeight = cut + "px";
-  });
+  bodies.forEach(body => applyNoteCut(body, cuts.get(body)));
 }
 
 function applyHourScale() {
@@ -1489,7 +1542,7 @@ function applyHourScale() {
   } else if (spacer) spacer.remove();
   const maxTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
   scroll.scrollTop = Math.min(calTopHour * hour, maxTop);
-  clampEventNotes(scroll);
+  clampEventNotes(scroll, hour);
 }
 
 // Side by side only where events overlap. Each run of events that overlap
