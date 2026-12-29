@@ -1365,8 +1365,12 @@ mod tests {
 
     #[test]
     fn keyring_keeps_a_secret_for_a_new_entry() {
-        let entry = keyring::Entry::new("mailroom-probe", "probe").expect("entry");
-        // No Secret Service (a CI machine, say): nothing to test here.
+        // No Secret Service, as on CI. keyring 4 says so from Entry::new and
+        // remembers it. A locked or missing collection still fails on the write.
+        let Ok(entry) = keyring::Entry::new("mailroom-probe", "probe") else {
+            eprintln!("skipped: no keyring on this machine");
+            return;
+        };
         if entry.set_password("probe").is_err() {
             eprintln!("skipped: no keyring on this machine");
             return;
