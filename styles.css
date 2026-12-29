@@ -608,7 +608,7 @@
     min-height: 0;
     overflow: hidden;
   }
-  body[data-view="calendar"] .shell { grid-template-columns: max(240px, var(--folders-width, 220px)) minmax(0, 1fr); }
+  body[data-view="calendar"] .shell { grid-template-columns: var(--folders-width, 220px) minmax(0, 1fr); }
   body[data-view="calendar"] .list,
   body[data-view="calendar"] .reading,
   body[data-view="calendar"] .pane-split { display: none; }
@@ -674,9 +674,8 @@
   }
   .rail button svg { flex: none; width: 18px; height: 18px; }
   .rail .tab-label { display: none; white-space: nowrap; }
-  /* The open view is named once the row has room; every tab is named in a
-     wide pane. */
-  @container (min-width: 168px) { .rail button[aria-pressed="true"] .tab-label { display: inline; } }
+  /* Names appear together, or not at all. Naming only the open view made
+     Calendar the one with a word, and the pane grew to fit it. */
   @container (min-width: 256px) { .rail .tab-label { display: inline; } }
   .rail button[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, var(--panel)); color: var(--ink); box-shadow: inset 3px 0 0 var(--blue); }
   .rail button:hover { background: var(--hover); }
@@ -4109,7 +4108,6 @@
   }
   .sync-note-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sync-note .sync-spin { width: 12px; height: 12px; border-width: 1.5px; }
-  body[data-view="calendar"] .sync-note { width: max(240px, var(--folders-width, 220px)); }
   /* Folder pane hidden: a small pill in the bottom left corner instead. */
   body[data-folders="closed"] .sync-note {
     position: fixed;
@@ -4143,7 +4141,7 @@
     .reading, .pane-split { display: none; }
     body[data-view="mail"][data-open="1"] .list { display: none; }
     body[data-view="mail"][data-open="1"] .reading { display: flex; }
-    body[data-view="calendar"] .shell,
+    body[data-view="calendar"] .shell { grid-template-columns: 200px minmax(0, 1fr); }
     body[data-view="settings"] .shell { grid-template-columns: 220px minmax(0, 1fr); }
     body[data-folders="closed"] .shell { grid-template-columns: 48px minmax(0, 1fr); }
     body[data-folders="closed"][data-view="mail"] .shell,

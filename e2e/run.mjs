@@ -5478,11 +5478,20 @@ test("Mail, Calendar and People are tabs at the top of the folder pane, with no 
   same(l.folders, 0, "the folder pane starts at the window's left edge");
   expect(l.tabs.every(Boolean), "all four buttons are shown with the pane open");
   same(new Set(l.tabs.map(t => t.y)).size, 1, "in one row");
-  same(l.labels, [true, false, false], "the open view's tab is named at the default width");
-  same(await p.evaluate(() => { const b = document.getElementById("rail-mail"); const i = b.querySelector("svg").getBoundingClientRect(), t = b.querySelector(".tab-label").getBoundingClientRect(); return Math.abs((i.top + i.bottom) / 2 - (t.top + t.bottom) / 2) < 3 && t.left > i.left; }), true, "the label sits beside its icon, not under it");
+  same(l.labels, [false, false, false], "at the default width the tabs are icons, not one named view");
   same(await p.evaluate(() => { const n = document.querySelector(".rail"); return n.scrollWidth <= n.clientWidth; }), true, "the row fits without overflowing");
+  const pane = () => p.$eval("#folders", e => Math.round(e.getBoundingClientRect().width));
+  const wide = await pane();
+  await p.click("#rail-cal"); await wait(200);
+  same(await pane(), wide, "Calendar does not resize the folder pane");
+  same((await layout()).labels, [false, false, false], "Calendar is not the only named tab");
+  await p.click("#rail-people"); await wait(200);
+  same(await pane(), wide, "People does not resize the folder pane");
+  await p.click("#rail-mail"); await wait(200);
+  same(await pane(), wide, "Mail does not resize the folder pane");
   await p.evaluate(() => applyFoldersWidth(320, false)); await wait(200);
   same((await layout()).labels, [true, true, true], "every tab is named in a wide pane");
+  same(await p.evaluate(() => { const b = document.getElementById("rail-mail"); const i = b.querySelector("svg").getBoundingClientRect(), t = b.querySelector(".tab-label").getBoundingClientRect(); return Math.abs((i.top + i.bottom) / 2 - (t.top + t.bottom) / 2) < 3 && t.left > i.left; }), true, "the label sits beside its icon, not under it");
   same(await p.evaluate(() => { const n = document.querySelector(".rail"); return n.scrollWidth <= n.clientWidth; }), true, "and still fits");
   const overflowAt = [];
   for (let w = 180; w <= 420; w += 4) {
