@@ -677,9 +677,9 @@
      wide pane. */
   @container (min-width: 168px) { .rail button[aria-pressed="true"] .tab-label { display: inline; } }
   @container (min-width: 256px) { .rail .tab-label { display: inline; } }
-  .rail button[aria-pressed="true"] { background: var(--row-on); color: var(--ink); box-shadow: var(--chip-shadow); }
+  .rail button[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, var(--panel)); color: var(--ink); box-shadow: inset 3px 0 0 var(--blue); }
   .rail button:hover { background: var(--hover); }
-  .rail button[aria-pressed="true"]:hover { background: var(--row-on); }
+  .rail button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--blue) 24%, var(--panel)); }
   body[data-folders="closed"] .rail { flex-direction: column; container-type: normal; gap: 4px; width: 100%; }
   body[data-folders="closed"] .rail button { width: 40px; height: 40px; padding: 0; }
   body[data-folders="closed"] .rail button svg { width: 20px; height: 20px; }
@@ -691,7 +691,7 @@
   #rail-favs[hidden], #rail-favs button[hidden] { display: none; }
   #rail-favs button { position: relative; flex: none; }
   #rail-favs button svg { width: 18px; height: 18px; }
-  #rail-favs button[aria-current="true"] { background: var(--row-on); color: var(--ink); box-shadow: var(--chip-shadow); }
+  #rail-favs button[aria-current="true"] { background: color-mix(in srgb, var(--blue) 18%, var(--panel)); color: var(--ink); box-shadow: inset 3px 0 0 var(--blue); }
   #rail-favs .acct-mark { position: absolute; left: 2px; top: 14px; margin: 0; }
   .slim-letter { width: 20px; height: 20px; display: grid; place-items: center; border: 1.3px solid currentColor; border-radius: min(var(--r-sm), var(--r-max)); font-size: var(--text-label); line-height: 1; }
   #rail-favs .cat-dot { width: 12px; height: 12px; }
@@ -858,18 +858,19 @@
     border: 0;
     background: transparent;
     border-radius: min(var(--r-sm), var(--r-max));
-    padding: 7px 8px;
+    padding: 10px 12px;
     display: flex;
     align-items: center;
     gap: 8px;
     font-size: var(--text-ui);
   }
   .nav-item:hover, .acct-item:hover { background: var(--hover); }
-  .nav-item[aria-current="true"], .acct-item[aria-current="true"] {
-    background: var(--row-on);
+  .nav-item[aria-current="true"], .acct-item[aria-current="true"],
+  .nav-item[aria-current="true"]:hover, .acct-item[aria-current="true"]:hover {
+    background: color-mix(in srgb, var(--blue) 18%, var(--panel));
     color: var(--ink);
     font-weight: var(--weight-semibold);
-    box-shadow: var(--chip-shadow);
+    box-shadow: inset 3px 0 0 var(--blue);
   }
   .folder-sub { padding-left: 18px; }
   .folder-sub[data-depth="1"] { padding-left: 32px; }
@@ -886,7 +887,12 @@
   .folder-row > .acct-item { width: auto; flex: 1; min-width: 0; white-space: nowrap; }
   .folder-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folder-row:hover > .acct-item { background: var(--hover); }
-  .folder-row > .acct-item[aria-current="true"] { background: var(--row-on); color: var(--ink); box-shadow: var(--chip-shadow); }
+  .folder-row > .acct-item[aria-current="true"],
+  .folder-row:hover > .acct-item[aria-current="true"] {
+    background: color-mix(in srgb, var(--blue) 18%, var(--panel));
+    color: var(--ink);
+    box-shadow: inset 3px 0 0 var(--blue);
+  }
   .folder-row:hover > .acct-item,
   .folder-row:focus-within > .acct-item,
   .folder-row:has([aria-current="true"]) > .acct-item { padding-right: 28px; }
@@ -972,7 +978,7 @@
   button.acct-label.section {
     width: 100%;
     margin: 10px 0 2px;
-    padding: 4px 6px;
+    padding: 8px 8px;
     border: 0;
     background: transparent;
     border-radius: min(var(--r-sm), var(--r-max));
