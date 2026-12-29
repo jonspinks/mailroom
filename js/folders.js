@@ -823,7 +823,7 @@ function fitSlimFavorites() {
   const more = document.getElementById("slim-more");
   if (!more) return;
   const favs = [...slimFavs.querySelectorAll(".slim-fav")];
-  const room = Math.floor((slimFavs.clientHeight - 8 + 4) / 44); // 40px and a 4px gap, under 8px of padding
+  const room = Math.floor((slimFavs.clientHeight - 8 + 4) / 36); // 32px and a 4px gap, under 8px of padding
   const fits = favs.length <= room ? favs.length : Math.max(0, room - 1);
   favs.forEach((btn, i) => { btn.hidden = i >= fits; });
   more.hidden = favs.length <= room;

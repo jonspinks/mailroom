@@ -305,7 +305,7 @@
     color: var(--ink);
     background: var(--bg);
     display: grid;
-    grid-template-rows: 44px 1fr;
+    grid-template-rows: 52px 1fr;
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -324,7 +324,7 @@
     background: var(--panel);
     border-bottom: 1px solid var(--line-strong);
   }
-  body.has-auth-banner { grid-template-rows: 44px auto 1fr; }
+  body.has-auth-banner { grid-template-rows: 52px auto 1fr; }
   .auth-banner {
     margin: 0;
     min-width: 0;
@@ -402,7 +402,7 @@
     place-items: center;
   }
   .mark svg { display: block; }
-  .search-wrap { position: relative; flex: 1; min-width: 0; max-width: 560px; margin: 0 auto; font-size: var(--text-ui); }
+  .search-wrap { position: relative; flex: 1; min-width: 0; max-width: 680px; margin: 0 auto; font-size: var(--text-ui); }
   #q-suggest { position: absolute; z-index: 7; top: calc(100% + 6px); left: 0; right: 0; margin-top: 0; }
   #q-suggest[hidden] { display: none; }
   #q-suggest button.active { background: var(--row-on); }
@@ -415,20 +415,21 @@
   .search {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     background: var(--search);
     border: 1px solid transparent;
     border-radius: min(var(--r-sm), var(--r-max));
-    height: 32px;
-    padding: 0 4px 0 10px;
+    height: 40px;
+    padding: 0 6px 0 14px;
+    font-size: 15px;
   }
   .search-toggle {
     border: 0;
     background: transparent;
     color: var(--muted);
-    font-size: var(--text-label);
+    font-size: var(--text-ui);
     font-weight: var(--weight-semibold);
-    padding: 2px 6px;
+    padding: 4px 8px;
     border-radius: min(var(--r-sm), var(--r-max));
     flex: none;
   }
@@ -547,7 +548,7 @@
     font-size: var(--text-label);
   }
   .search:focus-within { border-color: var(--blue); background: var(--field); }
-  .search svg { color: var(--search-icon); flex: none; width: 14px; height: 14px; }
+  .search svg { color: var(--search-icon); flex: none; width: 16px; height: 16px; }
   .search input {
     border: 0;
     outline: 0;
@@ -575,15 +576,15 @@
   }
   .seg button { padding: 4px 12px; border-radius: min(6px, var(--r-max)); }
   .seg button[aria-pressed="true"] { background: var(--seg-on); box-shadow: var(--chip-shadow); color: var(--ink); font-weight: var(--weight-semibold); }
-  .profile-switch { width: 100%; margin: 0 0 12px; }
+  .profile-switch { width: 100%; margin: 0 0 16px; }
   .profile-switch button {
     flex: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding-left: 6px;
-    padding-right: 6px;
+    min-height: 32px;
+    padding: 6px 8px;
     font-size: var(--text-ui);
     white-space: nowrap;
   }
@@ -634,9 +635,9 @@
      #132). It keeps the open pane's surface and edge, and the menu button
      stays where it was, so folding reads as the same pane getting narrower
      rather than a different one taking its place (2.0.4). */
-  body[data-folders="closed"] .folders { padding: 8px 4px; overflow: visible; }
+  body[data-folders="closed"] .folders { padding: 8px; overflow: visible; }
   body[data-folders="closed"] .folder-tools { margin: 0; flex: 1 1 auto; flex-direction: column; align-items: center; gap: 4px; }
-  body[data-folders="closed"] #hide-folders { width: 40px; height: 40px; flex: none; }
+  body[data-folders="closed"] #hide-folders { width: 32px; height: 32px; flex: none; }
   .folders, .list, .reading, .calendar, .settings {
     min-width: 0;
     min-height: 0;
@@ -656,7 +657,7 @@
   }
   #rail-settings { margin-left: auto; }
   .rail button {
-    height: 28px;
+    height: 32px;
     min-width: 30px;
     padding: 0 6px;
     border: 0;
@@ -681,18 +682,17 @@
   .rail button:hover { background: var(--hover); }
   .rail button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--blue) 24%, var(--panel)); }
   body[data-folders="closed"] .rail { flex-direction: column; container-type: normal; gap: 4px; width: 100%; }
-  body[data-folders="closed"] .rail button { width: 40px; height: 40px; padding: 0; }
-  body[data-folders="closed"] .rail button svg { width: 20px; height: 20px; }
+  body[data-folders="closed"] .rail button { width: 32px; height: 32px; padding: 0; }
   body[data-folders="closed"] .rail .tab-label { display: none; }
   body[data-folders="closed"] #rail-settings { margin: auto 0 0; }
   /* Favorites while the folders are hidden (#226). The column takes the room
      left over, and the script shows as many as fit. */
-  #rail-favs { flex: 1 1 0; min-height: 0; width: 40px; margin-top: 4px; padding-top: 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; overflow: hidden; border-top: 1px solid var(--line); }
+  #rail-favs { flex: 1 1 0; min-height: 0; width: 32px; margin-top: 4px; padding-top: 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; overflow: hidden; border-top: 1px solid var(--line); }
   #rail-favs[hidden], #rail-favs button[hidden] { display: none; }
   #rail-favs button { position: relative; flex: none; }
   #rail-favs button svg { width: 18px; height: 18px; }
   #rail-favs button[aria-current="true"] { background: color-mix(in srgb, var(--blue) 18%, var(--panel)); color: var(--ink); box-shadow: inset 3px 0 0 var(--blue); }
-  #rail-favs .acct-mark { position: absolute; left: 2px; top: 14px; margin: 0; }
+  #rail-favs .acct-mark { position: absolute; left: 2px; top: 10px; margin: 0; }
   .slim-letter { width: 20px; height: 20px; display: grid; place-items: center; border: 1.3px solid currentColor; border-radius: min(var(--r-sm), var(--r-max)); font-size: var(--text-label); line-height: 1; }
   #rail-favs .cat-dot { width: 12px; height: 12px; }
   .slim-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 3px; box-sizing: border-box; border-radius: min(var(--r), var(--r-max)); background: var(--blue); color: var(--on-accent); font-size: 10px; line-height: 15px; text-align: center; }
@@ -754,13 +754,15 @@
     top: 0;
     z-index: 1;
     display: flex;
+    align-items: center;
     justify-content: flex-start;
-    margin: 0 0 8px;
+    gap: 4px;
+    margin: 0 0 14px;
     background: var(--side);
   }
   .folder-tools > button {
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border: 0;
     border-radius: min(var(--r-sm), var(--r-max));
     background: transparent;
@@ -782,7 +784,7 @@
     height: 36px;
     font-size: var(--text-ui);
     font-weight: var(--weight-semibold);
-    margin-bottom: 12px;
+    margin-bottom: 16px;
   }
   .new-mail:hover { filter: brightness(1.05); }
   .mini-cal { margin: 2px 0 14px; }
@@ -2494,7 +2496,7 @@
   .command-list .move-choice[aria-selected="true"] { background: var(--selected); }
   .command-list .move-choice .folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .command-list .move-choice .meta { margin-left: auto; padding-left: 12px; font-size: var(--text-label); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
-  .command-list kbd.meta, .search-kbd { font: inherit; font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line-strong); border-radius: min(var(--r-sm), var(--r-max)); padding: 0 5px; line-height: 16px; }
+  .command-list kbd.meta, .search-kbd { font: inherit; font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line-strong); border-radius: min(var(--r-sm), var(--r-max)); padding: 2px 8px; line-height: 20px; }
   .search-kbd { flex: none; background: transparent; cursor: pointer; }
   .search-kbd:hover { color: var(--ink); }
   .suggest-none { margin: 0; padding: 10px; color: var(--muted); font-size: var(--text-ui); }
