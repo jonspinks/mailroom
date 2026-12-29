@@ -224,9 +224,25 @@ pub fn event_from(value: &Value, calendar_id: &str, fallback_reminder: i64) -> O
     if id.is_empty() {
         return None;
     }
-    let all_day = value["start"]["date"].is_string();
-    let (start, end) = if all_day {
-        (value["start"]["date"].as_str()?.to_string(), value["end"]["date"].as_str()?.to_string())
+    let summary = value["summary"].as_str().unwrap_or("").trim();
+    let free = value["transparency"].as_str() == Some("transparent");
+    let dated = value["start"]["date"].as_str().filter(|date| date.len() >= 10);
+    // A holiday feed sometimes arrives as midnight UTC instead of a date.
+    // That is 19:00–24:00 in Eastern time. A titled busy meeting at that
+    // hour stays timed.
+    let stamped = if dated.is_some() {
+        None
+    } else {
+        match (value["start"]["dateTime"].as_str(), value["end"]["dateTime"].as_str()) {
+            (Some(start), Some(end)) if free || summary.is_empty() => crate::graph::utc_stamp_span(start, end),
+            _ => None,
+        }
+    };
+    let all_day = dated.is_some() || stamped.is_some();
+    let (start, end) = if let Some(date) = dated {
+        (date.to_string(), value["end"]["date"].as_str()?.to_string())
+    } else if let Some(span) = stamped {
+        span
     } else {
         (utc(value["start"]["dateTime"].as_str()?)?, utc(value["end"]["dateTime"].as_str()?)?)
     };
@@ -269,7 +285,7 @@ pub fn event_from(value: &Value, calendar_id: &str, fallback_reminder: i64) -> O
         .and_then(|p| p["uri"].as_str());
     let join_url = value["hangoutLink"].as_str().or(video).filter(|url| url.starts_with("https://")).unwrap_or("").to_string();
     let master = value["recurringEventId"].as_str().unwrap_or("");
-    let title = value["summary"].as_str().unwrap_or("").trim();
+    let title = summary;
     Some(LiveEvent {
         id: event_key(calendar_id, id),
         calendar_id: calendar_id.to_string(),
@@ -1915,6 +1931,18 @@ BEGIN:VEVENT\r\nDTSTART:20261126T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let day = event_from(&all_day, "primary", -1).unwrap();
         assert!(day.all_day && day.show_as == "free" && day.is_organizer);
         assert_eq!((day.start.as_str(), day.end.as_str()), ("2026-12-25", "2026-12-26"));
+        let midnight = json!({
+            "id": "d2", "summary": "Winter Break", "transparency": "transparent",
+            "start": { "dateTime": "2026-12-24T00:00:00Z" }, "end": { "dateTime": "2026-12-31T00:00:00Z" }
+        });
+        let span = event_from(&midnight, "en.usa#holiday@group.v.calendar.google.com", -1).unwrap();
+        assert!(span.all_day && span.show_as == "free");
+        assert_eq!((span.start.as_str(), span.end.as_str(), span.title.as_str()), ("2026-12-24", "2026-12-31", "Winter Break"));
+        let evening = json!({
+            "id": "d3", "summary": "Dinner",
+            "start": { "dateTime": "2026-12-24T00:00:00Z" }, "end": { "dateTime": "2026-12-25T00:00:00Z" }
+        });
+        assert!(!event_from(&evening, "primary", -1).unwrap().all_day);
         assert!(event_from(&json!({ "id": "x", "status": "cancelled" }), "primary", -1).is_none());
     }
 
