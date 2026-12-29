@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.23"
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+keyring = "4"
 ksni = { version = "0.4", features = ["blocking"] }
 notify-rust = "4"
 rand = "0.10"
