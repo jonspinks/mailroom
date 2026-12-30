@@ -5,6 +5,7 @@
 //! its saved settings from the data folder). Each step only runs while the
 //! old thing exists and the new one does not, so it is safe on every start.
 
+use crate::auth::Vault;
 use std::path::{Path, PathBuf};
 
 pub const OLD_NAME: &str = "nowtlook";
@@ -67,42 +68,39 @@ fn old_app_running() -> bool {
     })
 }
 
-/// Copy each secret saved under the old service name to the new one, check
-/// it reads back, then delete the old item. Where the new one already
-/// exists it wins and the old item just goes.
-#[cfg(target_os = "linux")]
+/// Move what the keyring holds under the old service name to the new one,
+/// through the same store the rest of the app uses. A keyring that is not
+/// there, not ready or left locked moves nothing and stops nothing: the old
+/// items stay where they are, and the next start asks again.
 fn move_keyring(old_name: &str, new_name: &str) -> usize {
-    use dbus_secret_service::{EncryptionType, SecretService};
-    use std::collections::HashMap;
-    let Ok(service) = SecretService::connect(EncryptionType::Plain) else { return 0 };
-    let Ok(found) = service.search_items(HashMap::from([("service", old_name)])) else { return 0 };
+    use crate::auth::Service;
+    let Ok(users) = crate::auth::keyring_users(old_name) else { return 0 };
+    move_secrets(&users, &Service(old_name), &Service(new_name))
+}
+
+/// Copy each secret saved under the old name to the new one (a save reads
+/// it back), then delete the old item. Where the new one already exists it
+/// wins and the old item just goes. Anything that can't be read or saved
+/// now is left for a later start.
+fn move_secrets(users: &[String], old: &dyn Vault, new: &dyn Vault) -> usize {
     let mut moved = 0;
-    // A locked item is left for a start when the keyring is open.
-    for item in found.unlocked.iter() {
-        let Ok(attrs) = item.get_attributes() else { continue };
-        let Some(user) = attrs.get("username") else { continue };
-        let Ok(new) = keyring::Entry::new(new_name, user) else { continue };
-        if new.get_password().is_err() {
-            let Ok(secret) = item.get_secret() else { continue };
-            let Ok(secret) = String::from_utf8(secret) else { continue };
-            if new.set_password(&secret).is_err() {
-                continue;
+    for user in users {
+        match new.get(user) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let Ok(Some(secret)) = old.get(user) else { continue };
+                if new.set(user, &secret).is_err() {
+                    continue;
+                }
+                new.mark_used();
             }
-            let Ok(again) = keyring::Entry::new(new_name, user) else { continue };
-            if again.get_password().ok().as_deref() != Some(secret.as_str()) {
-                continue;
-            }
+            Err(_) => continue,
         }
-        if item.delete().is_ok() {
+        if old.delete(user).is_ok() {
             moved += 1;
         }
     }
     moved
-}
-
-#[cfg(not(target_os = "linux"))]
-fn move_keyring(_old_name: &str, _new_name: &str) -> usize {
-    0
 }
 
 /// Everything that has to happen before the webview starts.
@@ -188,22 +186,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn old_secrets_move_once_and_wait_for_a_keyring_that_is_not_ready() {
+        use crate::auth::{FakeVault, Shut};
+        let users = vec!["tokens".to_string(), "both".to_string()];
+        let (old, new) = (FakeVault::default(), FakeVault::default());
+        old.held.borrow_mut().insert("tokens".into(), "secret-1".into());
+        old.held.borrow_mut().insert("both".into(), "stale".into());
+        new.held.borrow_mut().insert("both".into(), "current".into());
+        // Not ready, or locked: nothing moves, nothing is lost, no panic.
+        for why in [Shut::Away, Shut::Locked] {
+            new.down.set(Some(why));
+            assert_eq!(move_secrets(&users, &old, &new), 0);
+            new.down.set(None);
+            old.down.set(Some(why));
+            assert_eq!(move_secrets(&users, &old, &new), 0);
+            old.down.set(None);
+            assert_eq!(old.held.borrow().len(), 2, "an old item went before it was moved");
+            assert_eq!(new.held.borrow().get("tokens"), None);
+        }
+        // The next start, with the keyring open, moves them.
+        assert_eq!(move_secrets(&users, &old, &new), 2);
+        assert_eq!(new.held.borrow().get("tokens").map(String::as_str), Some("secret-1"));
+        assert_eq!(new.held.borrow().get("both").map(String::as_str), Some("current"), "the new name's own item wins");
+        assert!(old.held.borrow().is_empty());
+        assert!(new.used(), "a keyring that took them is this machine's");
+        // What is left to find under the old name is all that is asked for.
+        let left: Vec<String> = old.held.borrow().keys().cloned().collect();
+        assert_eq!(move_secrets(&left, &old, &new), 0, "nothing moves twice");
+    }
+
+    #[test]
+    fn a_missing_keyring_does_not_stop_the_start() {
+        // As on CI: no Secret Service. Nothing to move, and no error.
+        if crate::auth::keyring_users("mailroom-test-old").is_err() {
+            assert_eq!(move_keyring("mailroom-test-old", "mailroom-test-new"), 0);
+        }
+    }
+
     /// Needs the session keyring, so not run by default:
     ///   cargo test keyring_items_move -- --ignored
     #[test]
     #[ignore]
     fn keyring_items_move() {
-        let (old, new) = ("mailroom-test-old", "mailroom-test-new");
-        keyring::Entry::new(old, "tokens").unwrap().set_password("secret-1").unwrap();
-        keyring::Entry::new(old, "both").unwrap().set_password("stale").unwrap();
-        keyring::Entry::new(new, "both").unwrap().set_password("current").unwrap();
-        assert_eq!(move_keyring(old, new), 2);
-        assert_eq!(keyring::Entry::new(new, "tokens").unwrap().get_password().unwrap(), "secret-1");
-        assert_eq!(keyring::Entry::new(new, "both").unwrap().get_password().unwrap(), "current");
-        assert!(keyring::Entry::new(old, "tokens").unwrap().get_password().is_err());
-        assert!(keyring::Entry::new(old, "both").unwrap().get_password().is_err());
-        assert_eq!(move_keyring(old, new), 0);
-        let _ = keyring::Entry::new(new, "tokens").unwrap().delete_credential();
-        let _ = keyring::Entry::new(new, "both").unwrap().delete_credential();
+        use crate::auth::Service;
+        let (old, new) = (Service("mailroom-test-old"), Service("mailroom-test-new"));
+        old.set("tokens", "secret-1").unwrap();
+        old.set("both", "stale").unwrap();
+        new.set("both", "current").unwrap();
+        assert_eq!(move_keyring(old.0, new.0), 2);
+        assert_eq!(new.get("tokens"), Ok(Some("secret-1".to_string())));
+        assert_eq!(new.get("both"), Ok(Some("current".to_string())));
+        assert_eq!(old.get("tokens"), Ok(None));
+        assert_eq!(old.get("both"), Ok(None));
+        assert_eq!(move_keyring(old.0, new.0), 0);
+        let _ = new.delete("tokens");
+        let _ = new.delete("both");
     }
 }

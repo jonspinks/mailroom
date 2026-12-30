@@ -3,7 +3,9 @@
 // moved from app.js (#212). It loads before app.js, which still opens the
 // assistant's window and hands it the draft from compose.
 
-let aiKeys = { grok: false, claude: false, grokAdded: "", claudeAdded: "" };
+// grokShut and claudeShut: why the keyring would not say whether a key is
+// saved (locked, or not answering). Empty when it answered.
+let aiKeys = { grok: false, claude: false, grokAdded: "", claudeAdded: "", grokShut: "", claudeShut: "" };
 
 function applyAiStatus(status) {
   if (!status) return;
@@ -12,7 +14,9 @@ function applyAiStatus(status) {
     grok: !!status.grok,
     claude: !!status.claude,
     grokAdded: status.grok && status.grokAdded ? String(status.grokAdded) : "",
-    claudeAdded: status.claude && status.claudeAdded ? String(status.claudeAdded) : ""
+    claudeAdded: status.claude && status.claudeAdded ? String(status.claudeAdded) : "",
+    grokShut: !status.grok && status.grokShut ? String(status.grokShut) : "",
+    claudeShut: !status.claude && status.claudeShut ? String(status.claudeShut) : ""
   };
   // With only one assistant set up, that is the one to use.
   if (!aiKeys[aiProvider] && aiKeys[aiProvider === "claude" ? "grok" : "claude"]) aiProvider = aiProvider === "claude" ? "grok" : "claude";
@@ -51,6 +55,12 @@ function assistantAddedText(iso) {
 function assistantSavedCopy(provider) {
   const iso = provider === "claude" ? aiKeys.claudeAdded : aiKeys.grokAdded;
   return assistantAddedText(iso) || "Saved on this computer.";
+}
+
+// Under a field with no key showing: "Not saved." only when the keyring
+// said so. A keyring that is locked or not answering may hold one.
+function assistantMissingCopy(provider) {
+  return (provider === "claude" ? aiKeys.claudeShut : aiKeys.grokShut) || "Not saved.";
 }
 let aiProvider = "grok";
 let askAnswer = "";
@@ -964,7 +974,7 @@ function assistantField(provider, label, hint) {
       <span id="${provider}-key-state">${esc(saved ? assistantSavedCopy(provider) : "")}</span>
       <button class="ghost" type="button" id="clear-${provider}-key">Remove</button>
     </div>
-    <span class="field-hint" id="${provider}-key-missing"${saved ? " hidden" : ""}>Not saved.</span>`;
+    <span class="field-hint" id="${provider}-key-missing"${saved ? " hidden" : ""}>${esc(assistantMissingCopy(provider))}</span>`;
 }
 
 function paintAssistantState() {
@@ -978,6 +988,7 @@ function paintAssistantState() {
     if (state) state.textContent = saved ? assistantSavedCopy(provider) : "";
     if (line) line.hidden = !saved;
     if (missing) missing.hidden = saved;
+    if (missing) missing.textContent = assistantMissingCopy(provider);
     if (button && input) button.disabled = !input.value.trim();
   });
 }

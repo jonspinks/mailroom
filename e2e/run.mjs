@@ -7269,6 +7269,18 @@ test("Settings > Appearance holds the theme, density, preview, folder list and r
   expect(await p.evaluate(() => typeof commandChoices === "function"), "the command bar is there");
 });
 
+test("Settings > Assistants says a locked keyring is why no key shows, and Not saved only when there is none", { fake: true, setup: () => {
+  window.__ai = { grok: false, claude: true, claudeAdded: "2026-10-01T09:30:00Z", grokShut: "The keyring is locked, so the saved key can't be read. Unlock it and try again." };
+} }, async ({ p }) => {
+  await p.evaluate(() => showSettings("assistants")); await wait(400);
+  same(await p.$eval("#grok-key-missing", e => [e.hidden, e.textContent]), [false, "The keyring is locked, so the saved key can't be read. Unlock it and try again."], "a keyring that would not say is not \"Not saved.\"");
+  same(await p.$eval("#claude-key-missing", e => e.hidden), true, "a saved key shows as before");
+  expect((await p.$eval("#claude-key-state", e => e.textContent)).startsWith("Added 1 October 2026"), "with when it was added");
+  // The keyring answers: no key there after all.
+  await p.evaluate(() => { window.__ai = { grok: false, claude: true, claudeAdded: "2026-10-01T09:30:00Z" }; showSettings("assistants"); }); await wait(400);
+  same(await p.$eval("#grok-key-missing", e => [e.hidden, e.textContent]), [false, "Not saved."], "an answer of no key reads as it always did");
+});
+
 test("the Settings list has a heading that reads as a title, not a page", { fake: true }, async ({ p }) => {
   await p.evaluate(() => showSettings("mail")); await wait(300);
   const got = await p.evaluate(() => {

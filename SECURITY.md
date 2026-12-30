@@ -50,8 +50,24 @@ Mailroom does.
 - Sign-in uses OAuth with PKCE and a check of the `state` value, through a
   listener on 127.0.0.1 that lives only for the sign-in. You register your
   own Microsoft and Google apps; no client secret is shared with anyone else.
-- Tokens and AI keys are kept in the system keyring (Secret Service), not in
-  files. The mail cache is a private SQLite file in your home folder.
+- Tokens and AI keys are kept in the system keyring (Secret Service). A
+  keyring that is locked, or installed but not answering, is waited for:
+  Mailroom says so and writes nothing to disk behind it. They go to a file
+  only your user can read (mode 0600, in `~/.config/mailroom`) in these
+  cases only:
+  - the session bus has no Secret Service at all: nothing owns
+    `org.freedesktop.secrets` and nothing can be started for it. That is a
+    computer with no keyring installed, one whose keyring has been removed
+    (noted in `~/.local/state/mailroom/mailroom.log`), or a password
+    manager that provides the keyring only while it runs and is closed;
+  - the session bus could not be asked, on a computer whose keyring has
+    never held a Mailroom secret (`~/.config/mailroom/keyring-used` records
+    that it has);
+  - a keyring that has never held one is not answering, and the secret is
+    already in such a file.
+
+  The file moves into the keyring, and is deleted, the next time the keyring
+  answers. The mail cache is a private SQLite file in your home folder.
 
 **The AI assistant** (only if you add a key)
 - Mail goes to the model as quoted data between marker lines that the mail

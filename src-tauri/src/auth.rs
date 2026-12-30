@@ -818,6 +818,29 @@ pub(crate) enum Shut {
     Away,
 }
 
+/// Whether the session bus has a Secret Service to wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Bus {
+    /// Something owns org.freedesktop.secrets, or the bus can start it.
+    There,
+    /// Nothing owns the name and nothing can be started for it: no keyring
+    /// is installed, or the one that was has been removed.
+    Absent,
+    /// The bus itself could not be asked.
+    #[default]
+    Unknown,
+}
+
+/// Where a secret is kept, once the keyring has been asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Place {
+    Keyring,
+    /// A keyring to wait for: nothing is written to a file behind it.
+    Wait(Shut),
+    /// No keyring to wait for: a private file.
+    File,
+}
+
 /// The keyring as Mailroom uses it, so a test can stand in for it.
 pub(crate) trait Vault {
     fn get(&self, user: &str) -> Result<Option<String>, Shut>;
@@ -829,6 +852,9 @@ pub(crate) trait Vault {
     /// write the secret to a file.
     fn used(&self) -> bool;
     fn mark_used(&self);
+    /// Whether there is a Secret Service on the session bus at all. Only
+    /// asked when the keyring could not be reached.
+    fn bus(&self) -> Bus;
 }
 
 /// The Secret Service. keyring 4's own `Entry::new` sets its store up once
@@ -864,14 +890,13 @@ fn drop_keyring_store() {
     *KEYRING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
-/// Do one thing with an entry. A store whose connection has gone (the
-/// keyring was restarted) is thrown away and made again, once.
-fn with_entry<T>(service: &str, user: &str, work: impl Fn(&keyring_core::Entry) -> keyring_core::Result<T>) -> keyring_core::Result<T> {
+/// Do one thing with the store. One whose connection has gone (the keyring
+/// was restarted) is thrown away and made again, once.
+fn with_store<T>(work: impl Fn(&Arc<keyring_core::api::CredentialStore>) -> keyring_core::Result<T>) -> keyring_core::Result<T> {
     let mut again = true;
     loop {
         let store = keyring_store()?;
-        let done = keyring_core::Entry::new_in_store(&store, service, user).and_then(|entry| work(&entry));
-        match done {
+        match work(&store) {
             Err(keyring_core::Error::PlatformFailure(_)) if again => {
                 drop_keyring_store();
                 again = false;
@@ -885,6 +910,10 @@ fn with_entry<T>(service: &str, user: &str, work: impl Fn(&keyring_core::Entry) 
             Ok(value) => return Ok(value),
         }
     }
+}
+
+fn with_entry<T>(service: &str, user: &str, work: impl Fn(&keyring_core::Entry) -> keyring_core::Result<T>) -> keyring_core::Result<T> {
+    with_store(|store| keyring_core::Entry::new_in_store(store, service, user).and_then(|entry| work(&entry)))
 }
 
 fn shut(err: keyring_core::Error) -> Shut {
@@ -922,19 +951,65 @@ fn keyring_delete(service: &str, user: &str) -> Result<(), Shut> {
     }
 }
 
+/// Who has a secret saved under a service name: how the items the app's old
+/// name left behind are found. Finding a locked item asks to unlock it.
+pub(crate) fn keyring_users(service: &str) -> Result<Vec<String>, Shut> {
+    let found = with_store(|store| store.search(&std::collections::HashMap::from([("service", service)]))).map_err(shut)?;
+    let mut users = Vec::new();
+    for entry in found {
+        let Ok(attrs) = entry.get_attributes() else { continue };
+        let Some(user) = attrs.get("username") else { continue };
+        if !users.contains(user) {
+            users.push(user.clone());
+        }
+    }
+    Ok(users)
+}
+
 fn keyring_mark() -> PathBuf {
     config_dir().join("keyring-used")
 }
 
-impl Vault for SecretService {
+#[cfg(target_os = "linux")]
+const SECRETS_NAME: &str = "org.freedesktop.secrets";
+
+/// Ask the session bus itself, which answers at once and starts nothing:
+/// does anything own the Secret Service's name, or could it be started?
+#[cfg(target_os = "linux")]
+fn secret_service_on_bus() -> Bus {
+    let Ok(session) = zbus::blocking::Connection::session() else { return Bus::Unknown };
+    let Ok(bus) = zbus::blocking::fdo::DBusProxy::new(&session) else { return Bus::Unknown };
+    let Ok(name) = zbus::names::BusName::try_from(SECRETS_NAME) else { return Bus::Unknown };
+    match bus.name_has_owner(name) {
+        Ok(true) => return Bus::There,
+        Ok(false) => {}
+        Err(_) => return Bus::Unknown,
+    }
+    match bus.list_activatable_names() {
+        Ok(names) if names.iter().any(|name| name.as_str() == SECRETS_NAME) => Bus::There,
+        Ok(_) => Bus::Absent,
+        Err(_) => Bus::Unknown,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn secret_service_on_bus() -> Bus {
+    Bus::Unknown
+}
+
+/// The keyring under one service name: "mailroom", or what the app was
+/// called before.
+pub(crate) struct Service<'a>(pub &'a str);
+
+impl Vault for Service<'_> {
     fn get(&self, user: &str) -> Result<Option<String>, Shut> {
-        keyring_get("mailroom", user)
+        keyring_get(self.0, user)
     }
     fn set(&self, user: &str, secret: &str) -> Result<(), Shut> {
-        keyring_set("mailroom", user, secret)
+        keyring_set(self.0, user, secret)
     }
     fn delete(&self, user: &str) -> Result<(), Shut> {
-        keyring_delete("mailroom", user)
+        keyring_delete(self.0, user)
     }
     fn used(&self) -> bool {
         keyring_mark().exists()
@@ -944,6 +1019,38 @@ impl Vault for SecretService {
         if !path.exists() && fs::create_dir_all(config_dir()).is_ok() {
             let _ = fs::write(path, "");
         }
+    }
+    fn bus(&self) -> Bus {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let bus = secret_service_on_bus();
+        // The keyring this computer used has been taken away. Said once.
+        if bus == Bus::Absent && self.used() && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let note = "no Secret Service on the session bus, though this computer has used one: sign-ins and keys are kept in private files until one is back";
+            eprintln!("mailroom: {note}");
+            crate::google::log(note);
+        }
+        bus
+    }
+}
+
+impl Vault for SecretService {
+    fn get(&self, user: &str) -> Result<Option<String>, Shut> {
+        Service("mailroom").get(user)
+    }
+    fn set(&self, user: &str, secret: &str) -> Result<(), Shut> {
+        Service("mailroom").set(user, secret)
+    }
+    fn delete(&self, user: &str) -> Result<(), Shut> {
+        Service("mailroom").delete(user)
+    }
+    fn used(&self) -> bool {
+        Service("mailroom").used()
+    }
+    fn mark_used(&self) {
+        Service("mailroom").mark_used()
+    }
+    fn bus(&self) -> Bus {
+        Service("mailroom").bus()
     }
 }
 
@@ -956,12 +1063,38 @@ pub(crate) fn shut_text(why: Shut, doing: &str) -> String {
     }
 }
 
-/// Whether a keyring that gave no answer is one to wait for: locked, or
-/// away on a machine where it has held Mailroom's secrets before. Away on a
-/// machine that has never had one means there is none, and a private file
-/// is used instead.
-pub(crate) fn wait_for(vault: &dyn Vault, why: Shut) -> bool {
-    why == Shut::Locked || vault.used()
+/// Where a secret belongs, from what the keyring answered (`asked`), what
+/// the session bus says, whether the keyring has held Mailroom's secrets
+/// before (`marked`: the `keyring-used` file) and whether the secret's
+/// private file is there (`filed`).
+///
+/// A keyring that answered is used. A locked one is waited for. One that
+/// could not be reached:
+/// - no Secret Service on the bus at all: a file, marked or not. The
+///   keyring is not installed, or has been removed.
+/// - one on the bus: waited for, so nothing is written to a file behind it.
+///   Only a computer whose keyring has never held a secret and that already
+///   keeps this one in a file goes on using the file.
+/// - the bus could not be asked: the mark decides, as it did before the bus
+///   was asked at all.
+pub(crate) fn place(bus: Bus, marked: bool, filed: bool, asked: Result<(), Shut>) -> Place {
+    match (asked, bus) {
+        (Ok(()), _) => Place::Keyring,
+        (Err(Shut::Locked), _) => Place::Wait(Shut::Locked),
+        (Err(Shut::Away), Bus::Absent) => Place::File,
+        (Err(Shut::Away), Bus::There) if filed && !marked => Place::File,
+        (Err(Shut::Away), Bus::There) => Place::Wait(Shut::Away),
+        (Err(Shut::Away), Bus::Unknown) if marked => Place::Wait(Shut::Away),
+        (Err(Shut::Away), Bus::Unknown) => Place::File,
+    }
+}
+
+/// Whether a keyring that gave no answer is one to wait for, rather than a
+/// reason to use the private file at `path`. See `place`.
+pub(crate) fn wait_for(vault: &dyn Vault, why: Shut, path: &std::path::Path) -> bool {
+    // The bus is only asked when the answer turns on it.
+    let bus = if why == Shut::Away { vault.bus() } else { Bus::Unknown };
+    matches!(place(bus, vault.used(), path.exists(), Err(why)), Place::Wait(_))
 }
 
 /// Save a secret in the keyring. Only a machine with no keyring keeps it in
@@ -976,7 +1109,7 @@ pub(crate) fn save_secret(vault: &dyn Vault, user: &str, secret: &str, path: &st
             }
             Ok(())
         }
-        Err(why) if wait_for(vault, why) => Err(shut_text(why, &format!("the {what} can't be saved"))),
+        Err(why) if wait_for(vault, why, path) => Err(shut_text(why, &format!("the {what} can't be saved"))),
         Err(_) => {
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir).map_err(|err| err.to_string())?;
@@ -989,13 +1122,17 @@ pub(crate) fn save_secret(vault: &dyn Vault, user: &str, secret: &str, path: &st
 /// Remove a secret from the keyring and its file. A keyring copy that can't
 /// be removed now is said, or it would be back at the next start.
 pub(crate) fn forget_secret(vault: &dyn Vault, user: &str, path: &std::path::Path, what: &str) -> Result<(), String> {
-    let asked = vault.delete(user);
+    // Asked before the file goes: whether there is one is part of the answer.
+    let waiting = match vault.delete(user) {
+        Err(why) if wait_for(vault, why, path) => Some(why),
+        _ => None,
+    };
     if path.exists() {
         fs::remove_file(path).map_err(|err| err.to_string())?;
     }
-    match asked {
-        Err(why) if wait_for(vault, why) => Err(shut_text(why, &format!("the {what} can't be removed"))),
-        _ => Ok(()),
+    match waiting {
+        Some(why) => Err(shut_text(why, &format!("the {what} can't be removed"))),
+        None => Ok(()),
     }
 }
 
@@ -1048,7 +1185,7 @@ fn read_saved_with(vault: &dyn Vault, path: &std::path::Path) -> Saved {
             }
         }
         Ok(None) => Saved::Nothing,
-        Err(why) if wait_for(vault, why) => Saved::Locked(shut_text(why, "the saved sign-in can't be read")),
+        Err(why) if wait_for(vault, why, path) => Saved::Locked(shut_text(why, "the saved sign-in can't be read")),
         Err(_) => Saved::Unreachable,
     };
     if !path.exists() {
@@ -1305,6 +1442,7 @@ pub(crate) struct FakeVault {
     pub held: std::cell::RefCell<BTreeMap<String, String>>,
     pub down: std::cell::Cell<Option<Shut>>,
     pub used: std::cell::Cell<bool>,
+    pub bus: std::cell::Cell<Bus>,
 }
 
 #[cfg(test)]
@@ -1338,6 +1476,9 @@ impl Vault for FakeVault {
     }
     fn mark_used(&self) {
         self.used.set(true);
+    }
+    fn bus(&self) -> Bus {
+        self.bus.get()
     }
 }
 
@@ -1670,6 +1811,84 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "one");
         forget_secret(&fresh, TOKENS, &path, "sign-in").unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn where_a_secret_goes_for_every_bus_mark_file_and_answer() {
+        for bus in [Bus::There, Bus::Absent, Bus::Unknown] {
+            for marked in [false, true] {
+                for filed in [false, true] {
+                    let at = format!("{bus:?}, marked {marked}, filed {filed}");
+                    // A keyring that answered is used, and a locked one is
+                    // waited for, whatever else is so.
+                    assert_eq!(place(bus, marked, filed, Ok(())), Place::Keyring, "{at}");
+                    assert_eq!(place(bus, marked, filed, Err(Shut::Locked)), Place::Wait(Shut::Locked), "{at}");
+                    let want = match (bus, marked, filed) {
+                        // No Secret Service at all: a file, even where one
+                        // was used before.
+                        (Bus::Absent, _, _) => Place::File,
+                        // One is there and has never held a secret, and the
+                        // file is already how this computer keeps it.
+                        (Bus::There, false, true) => Place::File,
+                        // One is there but not answering: no file behind it.
+                        (Bus::There, _, _) => Place::Wait(Shut::Away),
+                        // The bus could not be asked: the mark decides.
+                        (Bus::Unknown, true, _) => Place::Wait(Shut::Away),
+                        (Bus::Unknown, false, _) => Place::File,
+                    };
+                    assert_eq!(place(bus, marked, filed, Err(Shut::Away)), want, "{at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_was_removed_gives_way_to_the_file() {
+        let path = scratch("removed");
+        let vault = FakeVault::default();
+        save_secret(&vault, TOKENS, &store_json("one@example.com", 5), &path, "sign-in").unwrap();
+        assert!(vault.used() && !path.exists());
+        // The provider is uninstalled: nothing on the bus, and the mark is
+        // still there. Signed out as far as can be told, and a file again.
+        vault.down.set(Some(Shut::Away));
+        vault.bus.set(Bus::Absent);
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Unreachable));
+        save_secret(&vault, TOKENS, &store_json("two@example.com", 6), &path, "sign-in").unwrap();
+        assert!(path.exists(), "no file after the keyring was removed");
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Store(_)));
+        forget_secret(&vault, TOKENS, &path, "sign-in").unwrap();
+        assert!(!path.exists());
+
+        // One is on the bus and just not answering: refused, marked or not,
+        // so a first sign-in at a slow login starts no file.
+        let slow = FakeVault::default();
+        slow.down.set(Some(Shut::Away));
+        slow.bus.set(Bus::There);
+        let err = save_secret(&slow, TOKENS, "one", &path, "sign-in").unwrap_err();
+        assert!(err.contains("keyring is not answering"), "{err}");
+        assert!(!path.exists(), "a token went to a file behind the keyring");
+        assert!(matches!(read_saved_with(&slow, &path), Saved::Locked(_)));
+        // A computer that already keeps it in a file, with a keyring that
+        // has never held it, goes on with the file, and can remove it.
+        fs::write(&path, store_json("one@example.com", 5)).unwrap();
+        save_secret(&slow, TOKENS, &store_json("two@example.com", 6), &path, "sign-in").unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("two@example.com"));
+        forget_secret(&slow, TOKENS, &path, "sign-in").unwrap();
+        assert!(!path.exists());
+        // Once the keyring has held it, the file is not gone back to.
+        slow.used.set(true);
+        fs::write(&path, store_json("one@example.com", 5)).unwrap();
+        assert!(save_secret(&slow, TOKENS, "two", &path, "sign-in").is_err());
+        assert!(forget_secret(&slow, TOKENS, &path, "sign-in").is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_bus_that_cannot_be_asked_is_not_no_keyring() {
+        // As on CI: no session bus, so nothing is known, and the mark decides.
+        if zbus::blocking::Connection::session().is_err() {
+            assert_eq!(secret_service_on_bus(), Bus::Unknown);
+        }
     }
 
     #[test]

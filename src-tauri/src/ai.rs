@@ -40,6 +40,11 @@ pub struct AiStatus {
     pub claude: bool,
     pub grok_added: String,
     pub claude_added: String,
+    /// Why a key can't be looked for (the keyring is locked or not
+    /// answering), in words for Settings. Empty when the keyring answered:
+    /// then `grok` and `claude` say whether a key is saved.
+    pub grok_shut: String,
+    pub claude_shut: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -105,13 +110,15 @@ pub(crate) struct AiRequest {
 }
 
 pub fn status() -> AiStatus {
-    let grok = key_present("grok-api-key");
-    let claude = key_present("claude-api-key");
+    let (grok, grok_shut) = key_state(&crate::auth::SecretService, "grok-api-key", &key_file("grok-api-key"));
+    let (claude, claude_shut) = key_state(&crate::auth::SecretService, "claude-api-key", &key_file("claude-api-key"));
     AiStatus {
         grok,
         claude,
         grok_added: provider_added(grok, "grok", "grok-api-key"),
         claude_added: provider_added(claude, "claude", "claude-api-key"),
+        grok_shut,
+        claude_shut,
     }
 }
 
@@ -730,8 +737,14 @@ fn keyring_created(_user: &str) -> Option<String> {
     None
 }
 
-fn key_present(user: &str) -> bool {
-    matches!(saved_key(&crate::auth::SecretService, user, &key_file(user), false), Ok(Some(_)))
+/// Whether a key is saved and, when the keyring would not say, why: the
+/// same words using the key would give. "No key" is only said by a keyring
+/// that answered, or where there is none to ask.
+fn key_state(vault: &dyn crate::auth::Vault, user: &str, path: &Path) -> (bool, String) {
+    match saved_key(vault, user, path, false) {
+        Ok(key) => (key.is_some(), String::new()),
+        Err(why) => (false, crate::auth::shut_text(why, "the saved key can't be read")),
+    }
 }
 
 fn load_key(user: &str, provider: &str) -> Result<String, String> {
@@ -760,7 +773,7 @@ fn saved_key(vault: &dyn crate::auth::Vault, user: &str, path: &Path, tidy: bool
             Ok(normalise_key(&saved).ok())
         }
         Ok(None) => Ok(None),
-        Err(why) if crate::auth::wait_for(vault, why) => Err(why),
+        Err(why) if crate::auth::wait_for(vault, why, path) => Err(why),
         Err(_) => Ok(None),
     }
 }
@@ -1477,6 +1490,38 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_tell_no_key_from_a_keyring_that_will_not_say() {
+        use crate::auth::{Bus, FakeVault, Shut};
+        let dir = std::env::temp_dir().join(format!("mailroom-ai-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grok-api-key");
+        let state = |vault: &FakeVault| super::key_state(vault, "grok-api-key", &path);
+        // A keyring that answers: saved or not, and nothing more to say.
+        let vault = FakeVault::default();
+        assert_eq!(state(&vault), (false, String::new()));
+        vault.held.borrow_mut().insert("grok-api-key".into(), "kept-key-value".into());
+        assert_eq!(state(&vault), (true, String::new()));
+        // Locked: not "no key", and the reason is the one using it gives.
+        vault.down.set(Some(Shut::Locked));
+        assert_eq!(state(&vault), (false, "The keyring is locked, so the saved key can't be read. Unlock it and try again.".to_string()));
+        // On the bus but not answering.
+        vault.down.set(Some(Shut::Away));
+        vault.bus.set(Bus::There);
+        assert_eq!(state(&vault), (false, "The keyring is not answering, so the saved key can't be read. Try again in a moment.".to_string()));
+        // No keyring on this computer at all: just no key.
+        vault.bus.set(Bus::Absent);
+        assert_eq!(state(&vault), (false, String::new()));
+        // A key in a file is a key, whatever the keyring is doing.
+        vault.bus.set(Bus::There);
+        vault.used.set(true);
+        write_key_file(&path, "filed-key-value").unwrap();
+        assert_eq!(state(&vault), (true, String::new()));
+        assert!(path.exists(), "looking moved the key");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
