@@ -7840,10 +7840,12 @@ if (shardSpec) {
   const slowest = Math.max(...packed.load);
   console.log("Shard " + part + "/" + total + ": " + chosen.length + " of " + named.length + ", estimated " + Math.round(mine / 1000) + "s (slowest " + Math.round(slowest / 1000) + "s)");
 }
+// Nothing to run is a failure, not a pass: a mistyped name, or a piece of
+// the run that holds no tests, would otherwise report green.
 if (!chosen.length) {
-  console.log("\n0 passed, 0 failed");
+  console.log("\nNo test matched" + (filter ? " " + JSON.stringify(filter) : "") + (shardSpec ? " in piece " + shardSpec : "") + ".\n0 passed, 0 failed");
   server.close();
-  process.exit(0);
+  process.exit(1);
 }
 // A cold CI runner can take more than puppeteer's 30 s to start Chrome
 // (2026-12-03: "Timed out ... waiting for the WS endpoint URL"). Give it

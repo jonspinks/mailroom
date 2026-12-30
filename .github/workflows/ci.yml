@@ -195,7 +195,8 @@ jobs:
         working-directory: e2e
         env:
           CHROME: /usr/bin/google-chrome
-          SHARD: ${{ matrix.shard }}/8
+          # The number of pieces is the number of jobs, so the two cannot drift apart.
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: node run.mjs
       - name: Vendored pdf.js
         if: needs.changes.outputs.code == 'true' && matrix.shard == 1
