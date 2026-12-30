@@ -19,7 +19,7 @@ use crate::graph::{self, LiveFile, LiveFolder, LiveMessage, LivePerson, MailDelt
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -87,7 +87,9 @@ fn call_for(
             .try_clone()
             .ok_or((0, String::new()))?
             .send()
-            .map_err(|err| if err.is_timeout() { (408, String::new()) } else { (0, err.to_string()) })?;
+            // A timeout is the network too: status 0, so the page waits and
+            // tries again as it does when Google cannot be reached.
+            .map_err(|err| (0, err.to_string()))?;
         let status = response.status();
         let retry_after = response
             .headers()
@@ -295,7 +297,6 @@ pub(crate) fn reason(body: &str) -> String {
 fn refused((status, why): (u16, String)) -> String {
     match status {
         0 => "Could not reach Google.".into(),
-        408 => "Google did not answer in time.".into(),
         401 => "Sign in to Google again.".into(),
         _ if why.is_empty() => format!("Google refused the request ({status})."),
         _ => format!("Google refused the request ({status}). {why}"),
@@ -1187,13 +1188,42 @@ pub fn anchor(email: &str, folder_id: &str) -> Result<String, String> {
     if trusted_history_link(&link) { Ok(link) } else { Err("Gmail did not say where its history is.".into()) }
 }
 
-/// What one history page means for a folder. A message that only gained or
-/// lost labels is a patch when the record already carries its labels. A new
-/// message, or a label change with no labels, is fetched. (#298)
+/// A label that says something about a message without moving it between
+/// folders: read, starred, important, a Gmail tab.
+fn stays_put(label: &str) -> bool {
+    matches!(label, "UNREAD" | "STARRED" | "IMPORTANT") || label.starts_with("CATEGORY_")
+}
+
+/// Whether a history item changed only labels that leave the message where
+/// it is. An item that does not say which labels changed may have moved it.
+fn only_marks(item: &Value) -> bool {
+    item["labelIds"].as_array().is_some_and(|list| !list.is_empty() && list.iter().all(|label| label.as_str().is_some_and(stays_put)))
+}
+
+/// Patches for messages this folder does not hold yet: their ids, to fetch.
+/// A patch only changes a row that is there, so one for a message that has
+/// just arrived from another folder would otherwise be lost.
+fn unheld(patched: &mut Vec<MessagePatch>, held: &HashSet<String>) -> Vec<String> {
+    let mut fetch = Vec::new();
+    patched.retain(|patch| {
+        let here = held.contains(&patch.id);
+        if !here {
+            fetch.push(patch.id.clone());
+        }
+        here
+    });
+    fetch
+}
+
+/// What one history page means for a folder. A message that only became
+/// read or starred is a patch when the record already carries its labels.
+/// A new message, a label change with no labels, or one that brought the
+/// message into this folder (un-archived, not spam) is fetched. (#298)
 fn plan_history(records: &[Value], folder_id: &str) -> (Vec<String>, Vec<MessagePatch>, Vec<String>) {
     let mut added = BTreeSet::new();
     let mut labelled: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut bare = BTreeSet::new();
+    let mut moved = BTreeSet::new();
     let mut deleted = BTreeSet::new();
     for record in records {
         let Some(fields) = record.as_object() else { continue };
@@ -1218,6 +1248,9 @@ fn plan_history(records: &[Value], folder_id: &str) -> (Vec<String>, Vec<Message
                     for item in items {
                         let Some(id) = item["message"]["id"].as_str() else { continue };
                         let id = id.to_string();
+                        if !only_marks(item) {
+                            moved.insert(id.clone());
+                        }
                         match item["message"]["labelIds"].as_array() {
                             Some(list) => {
                                 let labels: Vec<String> = list.iter().filter_map(|label| label.as_str().map(str::to_string)).collect();
@@ -1242,26 +1275,28 @@ fn plan_history(records: &[Value], folder_id: &str) -> (Vec<String>, Vec<Message
             }
         }
     }
-    let mut fetch: Vec<String> = added.union(&bare).filter(|id| !deleted.contains(*id)).take(MAIL_CAP).cloned().collect();
-    fetch.sort();
+    let mut fetch: BTreeSet<String> = added.union(&bare).filter(|id| !deleted.contains(*id)).cloned().collect();
     let mut patched = Vec::new();
     let mut removed: Vec<String> = deleted.into_iter().collect();
     for (id, labels) in labelled {
         if removed.iter().any(|gone| gone == &id) || added.contains(&id) || bare.contains(&id) {
             continue;
         }
-        if home_folder(&labels) == folder_id {
+        if home_folder(&labels) != folder_id {
+            removed.push(id);
+        } else if moved.contains(&id) {
+            // It may have just arrived here, and a patch cannot add a row.
+            fetch.insert(id);
+        } else {
             patched.push(MessagePatch {
                 id,
                 unread: Some(labels.iter().any(|label| label == "UNREAD")),
                 flagged: Some(labels.iter().any(|label| label == "STARRED")),
                 ..Default::default()
             });
-        } else {
-            removed.push(id);
         }
     }
-    (fetch, patched, removed)
+    (fetch.into_iter().take(MAIL_CAP).collect(), patched, removed)
 }
 
 /// What changed in a folder since its history link.
@@ -1292,7 +1327,12 @@ pub fn pull(email: &str, folder_id: &str, link: &str) -> Result<MailDelta, Strin
             break;
         }
     }
-    let (ids, mut patched, mut removed) = plan_history(&records, folder_id);
+    let (mut ids, mut patched, mut removed) = plan_history(&records, folder_id);
+    if !patched.is_empty() {
+        // If the cache cannot say what it holds, fetch them all.
+        let held = crate::store::folder_message_ids(email, folder_id).unwrap_or_default();
+        ids.extend(unheld(&mut patched, &held));
+    }
     let fetched = parallel(&ids, |id| fetch_full(&client, &token, id));
     let mut changed = Vec::new();
     for (id, item) in ids.iter().zip(fetched) {
@@ -2218,31 +2258,51 @@ fn send_refusal((status, why): (u16, String)) -> String {
         400 | 413 if !why.is_empty() => format!("Google refused that message: {why}"),
         400 | 413 => "Google refused that message.".into(),
         429 => "Gmail is busy. The message is still in Outbox.".into(),
+        // Only a connection that never opened: nothing was handed over.
         408 => "The send ran out of time. The message is still in Outbox.".into(),
         // Any server error, 503 included, may come after Gmail took the
-        // message, so it is not sent again on its own (#78). A timeout is
-        // not that: the client stopped, and the message is still here.
+        // message, so it is not sent again on its own (#78). So may a
+        // timeout: the upload can be complete and only the answer late.
         0 | 500..=599 => "Google did not answer, so the message may have been sent. Look in Sent before sending it again.".into(),
         _ => "The message could not be sent. It is still in Outbox.".into(),
     }
 }
 
+/// What a send that got no answer is filed as. Only a connection that
+/// never opened is a clear "not sent" (408). Once the message may have been
+/// handed over, a timeout is like any lost answer (0): Gmail may have it.
+fn send_failure(timed_out: bool, connecting: bool, text: String) -> (u16, String) {
+    if timed_out && connecting { (408, String::new()) } else { (0, text) }
+}
+
 /// Send a whole message with its thread, through Gmail's upload endpoint,
 /// which takes messages up to 35 MB.
 fn upload_send(client: &reqwest::blocking::Client, token: &str, raw: &[u8], thread_id: &str) -> Result<(), (u16, String)> {
+    let limit = graph::transfer_timeout(raw.len() as u64);
+    upload_send_to(client, &format!("{UPLOAD}/messages/send?uploadType=multipart"), token, raw, thread_id, limit)
+}
+
+fn upload_send_to(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    token: &str,
+    raw: &[u8],
+    thread_id: &str,
+    limit: std::time::Duration,
+) -> Result<(), (u16, String)> {
     let mark = boundary();
     let meta = if thread_id.is_empty() { json!({}) } else { json!({ "threadId": thread_id }) };
     let mut body = format!("--{mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{mark}\r\nContent-Type: message/rfc822\r\n\r\n").into_bytes();
     body.extend_from_slice(raw);
     body.extend_from_slice(format!("\r\n--{mark}--\r\n").as_bytes());
     let response = client
-        .post(format!("{UPLOAD}/messages/send?uploadType=multipart"))
+        .post(url)
         .bearer_auth(token)
         .header("Content-Type", format!("multipart/related; boundary={mark}"))
-        .timeout(graph::transfer_timeout(body.len() as u64))
+        .timeout(limit)
         .body(body)
         .send()
-        .map_err(|err| if err.is_timeout() { (408, String::new()) } else { (0, err.to_string()) })?;
+        .map_err(|err| send_failure(err.is_timeout(), err.is_connect(), err.to_string()))?;
     let status = response.status();
     if status.is_success() {
         return Ok(());
@@ -2427,6 +2487,39 @@ mod tests {
     }
 
     #[test]
+    fn mail_that_arrives_from_another_folder_is_fetched() {
+        // Un-archived on a phone, and marked "not spam": each gains INBOX.
+        let records = vec![json!({
+            "labelsAdded": [{ "message": { "id": "unarchived", "labelIds": ["INBOX", "UNREAD"] }, "labelIds": ["INBOX"] }]
+        }), json!({
+            "labelsRemoved": [{ "message": { "id": "notspam", "labelIds": ["INBOX"] }, "labelIds": ["SPAM"] }],
+            "labelsAdded": [{ "message": { "id": "notspam", "labelIds": ["INBOX"] }, "labelIds": ["INBOX"] }]
+        }), json!({
+            "labelsAdded": [{ "message": { "id": "starred", "labelIds": ["INBOX", "STARRED"] }, "labelIds": ["STARRED"] }],
+            "labelsRemoved": [{ "message": { "id": "archived", "labelIds": ["UNREAD"] }, "labelIds": ["INBOX"] }]
+        })];
+        let (fetch, patched, removed) = plan_history(&records, "INBOX");
+        assert_eq!(fetch, vec!["notspam".to_string(), "unarchived".to_string()], "a patch cannot add a row");
+        assert_eq!(patched.iter().map(|patch| patch.id.as_str()).collect::<Vec<_>>(), vec!["starred"]);
+        assert_eq!(removed, vec!["archived".to_string()]);
+        // Moved into a label's folder.
+        let filed = vec![json!({ "labelsAdded": [{ "message": { "id": "filed", "labelIds": ["Label_7"] }, "labelIds": ["Label_7"] }] })];
+        assert_eq!(plan_history(&filed, "Label_7").0, vec!["filed".to_string()]);
+        assert!(only_marks(&json!({ "labelIds": ["UNREAD", "CATEGORY_UPDATES"] })));
+        assert!(!only_marks(&json!({ "labelIds": [] })) && !only_marks(&json!({})));
+    }
+
+    #[test]
+    fn a_patch_for_a_message_the_folder_does_not_hold_is_fetched() {
+        let patch = |id: &str| MessagePatch { id: id.into(), unread: Some(false), ..Default::default() };
+        let mut patched = vec![patch("held"), patch("stray")];
+        let held: HashSet<String> = ["held".to_string()].into_iter().collect();
+        assert_eq!(unheld(&mut patched, &held), vec!["stray".to_string()]);
+        assert_eq!(patched.len(), 1);
+        assert_eq!(patched[0].id, "held");
+    }
+
+    #[test]
     fn labels_nest_by_name_and_only_user_labels_change() {
         let labels = json!({ "labels": [
             { "id": "INBOX", "name": "INBOX" },
@@ -2449,11 +2542,59 @@ mod tests {
     #[test]
     fn only_a_throttle_is_sent_again_on_its_own() {
         assert!(send_refusal((429, String::new())).contains("still in Outbox"));
-        assert!(send_refusal((408, String::new())).contains("ran out of time"));
-        assert!(!send_refusal((408, String::new())).contains("may have been sent"));
         for status in [0, 500, 503, 504] {
             assert!(send_refusal((status, String::new())).contains("may have been sent"), "{status}");
         }
+    }
+
+    #[test]
+    fn a_send_that_timed_out_may_have_been_sent() {
+        // The answer was late: the upload may be complete, so Send again
+        // could send it twice.
+        assert!(send_refusal(send_failure(true, false, "timed out".into())).contains("may have been sent"));
+        assert!(send_refusal(send_failure(false, false, "reset".into())).contains("may have been sent"));
+        // The connection never opened, so nothing went out.
+        let never = send_refusal(send_failure(true, true, "timed out".into()));
+        assert!(never.contains("still in Outbox") && !never.contains("may have been sent"), "{never}");
+    }
+
+    #[test]
+    fn a_send_google_answers_late_may_have_been_sent() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/send", listener.local_addr().unwrap());
+        // Takes the whole message, then says nothing.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        });
+        let client = graph::http_client().unwrap();
+        let failure = upload_send_to(&client, &url, "token", b"Subject: late\r\n\r\nHello", "", std::time::Duration::from_millis(300)).unwrap_err();
+        let text = send_refusal(failure);
+        assert!(text.contains("may have been sent"), "{text}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_read_that_timed_out_reads_as_unreachable() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/messages", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        });
+        let client = graph::http_client().unwrap();
+        let failure = call_for(&client, "token", "GET", &url, None, Some(std::time::Duration::from_millis(300))).unwrap_err();
+        assert_eq!(failure.0, 0, "a timeout is the network, not a refusal");
+        // The page's quiet retry looks for this start.
+        assert!(refused(failure.clone()).starts_with("Could not reach "));
+        assert!(draft_refusal(failure).contains("could not reach Google"));
+        server.join().unwrap();
     }
 
     fn b64(text: &str) -> String {

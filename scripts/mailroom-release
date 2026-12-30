@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The newest Mailroom release this clone may update to (#96).
-#   mailroom-release latest     # prints "<tag> <version>", or nothing when up to date
+#   mailroom-release latest            # prints "<tag> <version>", or nothing when up to date
+#   mailroom-release latest --commit   # the same, then the commit that was checked
 # A release is a tag vX.Y.Z, newer than the version this clone runs, that
 #  - carries a signature from a key in release-signers, read from the commit
 #    this clone runs now, then from each accepted release in turn (a key can
@@ -8,7 +9,13 @@
 #  - names the same version as the tauri.conf.json it tags, and
 #  - is a fast-forward of what runs now.
 # The newest tag that chain accepts is offered. Anything else is refused
-# with a reason on stderr and exit status 2.
+# with a reason on stderr and exit status 2. When an earlier tag was accepted
+# and a later one refused, the accepted one is offered (status 0) and the
+# reason for the later one still goes to stderr.
+#
+# Each tag is read once, as the object it names at that moment, and every
+# check is made on that object. --commit prints the commit that passed, so
+# the updater merges exactly what was checked, whatever the tag names later.
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 dir="${MAILROOM_DIR:-$here}"
@@ -17,7 +24,24 @@ cd "$dir"
 refuse() { echo "$*" >&2; exit 2; }
 version_at() { git show "$1:src-tauri/tauri.conf.json" 2>/dev/null | grep -m1 -o '"version": "[0-9.]*"' | grep -o '[0-9][0-9.]*' || true; }
 
-[ "${1:-}" = "latest" ] || { echo "usage: mailroom-release latest" >&2; exit 64; }
+[ "${1:-}" = "latest" ] || { echo "usage: mailroom-release latest [--commit]" >&2; exit 64; }
+with_commit=""
+case "${2:-}" in
+  "") ;;
+  --commit) with_commit=1 ;;
+  *) echo "usage: mailroom-release latest [--commit]" >&2; exit 64 ;;
+esac
+
+# One look at the tags at a time. Settings > Software runs this while the
+# updater may be between checking a tag and merging it, and a fetch here
+# would move the tags under it. The updater takes this lock itself and says
+# so. It is not update.lock: that one means "an update is being built".
+if [ -z "${MAILROOM_REFS_LOCKED:-}" ] && command -v flock >/dev/null; then
+  state="$HOME/.local/state/mailroom"
+  mkdir -p "$state"
+  exec 8>"$state/refs.lock"
+  flock -w 120 8 || refuse "Another check for updates is still running."
+fi
 
 signers="$(mktemp)"
 trap 'rm -f "$signers"' EXIT
@@ -39,30 +63,40 @@ while IFS= read -r tag; do
   [ -n "$tag" ] || continue
   version="${tag#v}"
   [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n1)" = "$version" ] && [ "$version" != "$current" ] || continue
-  if [ "$(git cat-file -t "$tag" 2>/dev/null || true)" != "tag" ]; then
+  # What the tag names now. Everything below is asked of this object.
+  object="$(git rev-parse --verify --quiet "refs/tags/$tag" || true)"
+  if [ -z "$object" ] || [ "$(git cat-file -t "$object" 2>/dev/null || true)" != "tag" ]; then
     reason="Mailroom $version is not a signed release tag, so it was not installed."
     break
   fi
-  if ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag" >/dev/null 2>&1; then
+  if ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$object" >/dev/null 2>&1; then
     reason="Mailroom $version is not signed with the Mailroom release key, so it was not installed."
     break
   fi
-  if [ "$(version_at "$tag")" != "$version" ]; then
+  commit="$(git rev-parse --verify --quiet "${object}^{commit}" || true)"
+  if [ -z "$commit" ] || [ "$(version_at "$commit")" != "$version" ]; then
     reason="The tag $tag does not hold Mailroom $version, so it was not installed."
     break
   fi
-  if ! git merge-base --is-ancestor HEAD "${tag}^{commit}"; then
+  if ! git merge-base --is-ancestor HEAD "$commit"; then
     reason="Mailroom $version does not follow on from this copy, so it was not installed."
     break
   fi
   accepted="$tag $version"
-  git show "${tag}^{commit}:release-signers" > "$signers" 2>/dev/null || true
+  accepted_commit="$commit"
+  git show "${commit}:release-signers" > "$signers" 2>/dev/null || true
 done <<EOF
 $tags
 EOF
 
 if [ -n "$accepted" ]; then
-  echo "$accepted"
+  # A later release was refused: say why, though an earlier one is offered.
+  [ -z "$reason" ] || echo "$reason" >&2
+  if [ -n "$with_commit" ]; then
+    echo "$accepted $accepted_commit"
+  else
+    echo "$accepted"
+  fi
   exit 0
 fi
 [ -z "$reason" ] || refuse "$reason"
