@@ -1789,8 +1789,60 @@ const WINDOW_ID_PAGE: usize = 1000;
 /// Pages a window listing may walk: 20,000 ids.
 const WINDOW_ID_PAGES: usize = 20;
 
+/// What the next page of a window listing means. A listing that stops
+/// early is not the whole window: a reconcile must not delete from it.
+#[derive(Debug, PartialEq)]
+pub enum WindowWalk {
+    Next(String),
+    Done,
+    Incomplete,
+}
+
+pub fn window_walk(next_link: Option<&str>, page_index: usize, max_pages: usize, next_is_trusted: bool) -> WindowWalk {
+    match next_link.map(str::trim).filter(|link| !link.is_empty()) {
+        None => WindowWalk::Done,
+        Some(_) if page_index + 1 >= max_pages => WindowWalk::Incomplete,
+        Some(_) if !next_is_trusted => WindowWalk::Incomplete,
+        Some(link) => WindowWalk::Next(link.to_string()),
+    }
+}
+
+fn collect_window_ids(page: &serde_json::Value, out: &mut Vec<String>) {
+    for item in page["value"].as_array().cloned().unwrap_or_default() {
+        if let Some(id) = item["id"].as_str().map(str::trim).filter(|id| !id.is_empty()) {
+            out.push(id.to_string());
+        }
+    }
+}
+
 /// Every message id in the folder's sync window, newest first as Graph
-/// sends them.
+/// sends them. `None` when the listing stopped early, so nothing is deleted
+/// from a partial page.
+pub fn ids_in_window(email: &str, folder_id: &str, since: &str) -> Result<Option<Vec<String>>, String> {
+    let mut url = window_ids_url(folder_id, since)?;
+    let client = http_client()?;
+    let mut out = Vec::new();
+    for page_no in 0..WINDOW_ID_PAGES {
+        if page_no > 0 && !trusted_mail_link(&url) {
+            return Ok(None);
+        }
+        let token = auth::access_token_for(email)?;
+        let page = graph_get(&client, &token, &url)?;
+        collect_window_ids(&page, &mut out);
+        let next = page.get("@odata.nextLink").and_then(|value| value.as_str());
+        let trusted = next.is_none_or(|link| trusted_mail_link(link.trim()));
+        match window_walk(next, page_no, WINDOW_ID_PAGES, trusted) {
+            WindowWalk::Done => return Ok(Some(out)),
+            WindowWalk::Incomplete => return Ok(None),
+            WindowWalk::Next(next) => url = next,
+        }
+    }
+    Ok(None)
+}
+
+/// Every message id in the folder's sync window, newest first as Graph
+/// sends them. A listing that stops early returns the pages it did get:
+/// callers that delete from this list must use `ids_in_window` instead.
 pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<String>, String> {
     let mut url = window_ids_url(folder_id, since)?;
     let client = http_client()?;
@@ -1801,12 +1853,8 @@ pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<Strin
         }
         let token = auth::access_token_for(email)?;
         let page = graph_get(&client, &token, &url)?;
-        for item in page["value"].as_array().cloned().unwrap_or_default() {
-            if let Some(id) = item["id"].as_str().map(str::trim).filter(|id| !id.is_empty()) {
-                out.push(id.to_string());
-            }
-        }
-        let Some(next) = page.get("@odata.nextLink").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) else {
+        collect_window_ids(&page, &mut out);
+        let Some(next) = page.get("@odata.nextLink").and_then(|value| value.as_str()).filter(|value| !value.is_empty()) else {
             break;
         };
         url = next.to_string();
@@ -4357,6 +4405,15 @@ pub fn delete_search_folder(email: &str, folder_id: &str) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_listing_that_stops_early_is_not_the_whole_folder() {
+        assert_eq!(window_walk(None, 0, 20, true), WindowWalk::Done);
+        assert_eq!(window_walk(Some("  "), 0, 20, true), WindowWalk::Done);
+        assert_eq!(window_walk(Some("https://graph.microsoft.com/next"), 0, 20, true), WindowWalk::Next("https://graph.microsoft.com/next".into()));
+        assert_eq!(window_walk(Some("https://graph.microsoft.com/next"), 19, 20, true), WindowWalk::Incomplete, "the page budget is spent");
+        assert_eq!(window_walk(Some("http://elsewhere"), 0, 20, false), WindowWalk::Incomplete, "an untrusted link is not followed");
+    }
+
     #[test]
     fn window_ids_ask_only_for_ids_in_the_window() {
         let url = window_ids_url("AQMk/inbox==", "2026-08-05T00:00:00Z").unwrap();

@@ -554,8 +554,11 @@ impl MailSource for GraphSource {
     fn fetch_empty(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
         graph::fetch_folder(email, folder, since)
     }
-    fn extra_removed(&self, _email: &str, _folder: &str, _since: &str) -> Vec<String> {
-        Vec::new()
+    fn extra_removed(&self, email: &str, folder: &str, since: &str) -> Vec<String> {
+        // A reply is saved into this cache from the conversation, then sent.
+        // Graph's delta often never mentions it: created and deleted between
+        // polls. The Drafts row stayed, and each computer kept its own.
+        reconcile_if_due(email, folder, since, reconcile_graph)
     }
     fn anchor(&self, email: &str, folder: &str, since: &str) {
         let Ok(token) = auth::access_token_for(email) else { return };
@@ -588,7 +591,7 @@ impl MailSource for GmailSource {
         google::fetch_folder_first(email, folder, since)
     }
     fn extra_removed(&self, email: &str, folder: &str, since: &str) -> Vec<String> {
-        reconcile_gmail_if_due(email, folder, since)
+        reconcile_if_due(email, folder, since, reconcile_gmail)
     }
     fn anchor(&self, email: &str, folder: &str, since: &str) {
         anchor_folder(email, folder, since);
@@ -598,13 +601,11 @@ impl MailSource for GmailSource {
     }
 }
 
-/// Drop cached Gmail messages that have left a folder, within the sync
-/// window: one cheap listing that catches what history may not say.
-/// Returns the ids it removed.
-fn reconcile_gmail(email: &str, folder_id: &str, since: &str) -> Vec<String> {
-    let Ok(Some(server)) = google::ids_in_window(email, folder_id, since) else {
-        return Vec::new();
-    };
+/// Drop cached messages the server no longer has in this folder, within the
+/// sync window. `None` means the listing was missing or incomplete, and
+/// nothing is dropped. Returns the ids it removed.
+fn reconcile_listed(email: &str, folder_id: &str, since: &str, server: Option<std::collections::BTreeSet<String>>) -> Vec<String> {
+    let Some(server) = server else { return Vec::new() };
     let Ok(cached) = store::load_folder_headers(email, folder_id) else {
         return Vec::new();
     };
@@ -615,10 +616,31 @@ fn reconcile_gmail(email: &str, folder_id: &str, since: &str) -> Vec<String> {
     gone
 }
 
-/// A quiet poll is the history request. Listing the window and diffing every
-/// cached header runs about once an hour per folder, including the first poll
-/// after a start. A failed listing still counts, so it does not retry every
-/// two minutes.
+/// Drop cached Gmail messages that have left a folder, within the sync
+/// window: one cheap listing that catches what history may not say.
+fn reconcile_gmail(email: &str, folder_id: &str, since: &str) -> Vec<String> {
+    let server = match google::ids_in_window(email, folder_id, since) {
+        Ok(Some(server)) => Some(server),
+        _ => None,
+    };
+    reconcile_listed(email, folder_id, since, server)
+}
+
+/// Drop cached Microsoft messages that have left a folder. A sent reply's
+/// draft is the usual one: the cache learned it, and the delta never said
+/// it had gone.
+fn reconcile_graph(email: &str, folder_id: &str, since: &str) -> Vec<String> {
+    let server = match graph::ids_in_window(email, folder_id, since) {
+        Ok(Some(ids)) => Some(ids.into_iter().collect()),
+        _ => None,
+    };
+    reconcile_listed(email, folder_id, since, server)
+}
+
+/// A quiet poll is the delta or history request. Listing the window and
+/// diffing every cached header runs about once an hour per folder, including
+/// the first poll after a start. A failed listing still counts, so it does
+/// not retry every two minutes.
 const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 static RECONCILE_AT: Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = Mutex::new(None);
 
@@ -629,7 +651,7 @@ fn reconcile_is_due(last: Option<std::time::Instant>, now: std::time::Instant) -
     }
 }
 
-fn reconcile_gmail_if_due(email: &str, folder_id: &str, since: &str) -> Vec<String> {
+fn reconcile_if_due(email: &str, folder_id: &str, since: &str, run: fn(&str, &str, &str) -> Vec<String>) -> Vec<String> {
     let key = format!("{}\n{}", email.trim().to_lowercase(), folder_id.trim());
     let now = std::time::Instant::now();
     let due = RECONCILE_AT
@@ -642,7 +664,7 @@ fn reconcile_gmail_if_due(email: &str, folder_id: &str, since: &str) -> Vec<Stri
     if let Ok(mut clock) = RECONCILE_AT.lock() {
         clock.get_or_insert_with(Default::default).insert(key, now);
     }
-    reconcile_gmail(email, folder_id, since)
+    run(email, folder_id, since)
 }
 
 fn newest_page(messages: &mut Vec<LiveMessage>) -> bool {
