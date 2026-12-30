@@ -2635,7 +2635,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.25";
+const APP_VERSION = "3.10.26";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
