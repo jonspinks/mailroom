@@ -1998,6 +1998,57 @@ BEGIN:VEVENT\r\nDTSTART:20261126T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     }
 
     #[test]
+    fn a_google_list_leaves_the_description_out_and_an_opened_event_has_all_of_it() {
+        // Both reads that fill the grid name their fields, and the letter is
+        // not one of them (3.5.0).
+        let first = events_list_url("me@x.example", "2026-10-19T00:00:00Z", "2026-10-26T00:00:00Z");
+        let next = events_sync_url("me@x.example", "token/1").unwrap();
+        for url in [first, next] {
+            let fields = url.split("fields=").nth(1).unwrap_or("").split('&').next().unwrap_or("").to_string();
+            assert!(fields.starts_with("items"), "{url}");
+            assert!(fields.contains("summary") && fields.contains("nextSyncToken"), "{fields}");
+            assert!(!fields.to_lowercase().contains("description"), "{fields}");
+        }
+        // A row as the list returns it has no notes to show.
+        let row = json!({
+            "id": "abc", "status": "confirmed", "summary": "Kiln review",
+            "start": { "dateTime": "2026-10-24T09:00:00-04:00" }, "end": { "dateTime": "2026-10-24T09:30:00-04:00" }
+        });
+        assert_eq!(event_from(&row, "jon@gmail.com", 10).unwrap().notes, "");
+        // Read with its description, the same event has the whole text.
+        let middle = "Then the kiln schedule, week by week. ".repeat(12);
+        let mut whole = row.clone();
+        whole["description"] = json!(format!("Agenda for Thursday. {middle}Bring the drawings."));
+        let notes = event_from(&whole, "jon@gmail.com", 10).unwrap().notes;
+        assert!(notes.starts_with("Agenda for Thursday.") && notes.ends_with("Bring the drawings."), "{notes}");
+        assert!(notes.chars().count() > 255);
+    }
+
+    #[test]
+    fn a_timed_google_event_that_starts_at_midnight_utc_stays_timed() {
+        // The other side of 3.10.17: midnight UTC alone does not make a day.
+        let event = |summary: &str, free: bool, start: &str, end: &str| {
+            let mut value = json!({ "id": "e1", "summary": summary, "start": { "dateTime": start }, "end": { "dateTime": end } });
+            if free {
+                value["transparency"] = json!("transparent");
+            }
+            event_from(&value, "primary", -1).unwrap()
+        };
+        // An overnight call, 00:00 to 01:00 UTC: it ends the same day.
+        for (summary, free) in [("Overnight call", false), ("Overnight call", true), ("", true)] {
+            let call = event(summary, free, "2026-12-24T00:00:00Z", "2026-12-24T01:00:00Z");
+            assert!(!call.all_day, "{summary:?} free {free}");
+            assert_eq!((call.start.as_str(), call.end.as_str()), ("2026-12-24T00:00:00Z", "2026-12-24T01:00:00Z"));
+        }
+        // Midnight to midnight in Toronto is 05:00 UTC, free or untitled.
+        for (summary, free) in [("On call", true), ("", false)] {
+            let shift = event(summary, free, "2026-12-24T00:00:00-05:00", "2026-12-25T00:00:00-05:00");
+            assert!(!shift.all_day, "{summary:?} free {free}");
+            assert_eq!((shift.start.as_str(), shift.end.as_str()), ("2026-12-24T05:00:00Z", "2026-12-25T05:00:00Z"));
+        }
+    }
+
+    #[test]
     fn google_colours_become_outlook_colour_names() {
         assert_eq!(colour_name("#4285f4"), "lightBlue");
         assert_eq!(colour_name("#0b8043"), "lightGreen");

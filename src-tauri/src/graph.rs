@@ -6165,6 +6165,87 @@ mod tests {
     }
 
     #[test]
+    fn a_calendar_list_carries_the_preview_and_the_notes_are_the_whole_text() {
+        // What each list asks Microsoft for, name by name (3.5.0).
+        let asked = |url: String| -> Vec<String> {
+            let select = url.split("$select=").nth(1).unwrap_or("");
+            select.split('&').next().unwrap_or("").split(',').map(str::to_string).collect()
+        };
+        for url in [
+            calendar_view_url("cal", "2026-10-19T07:00:00.000Z", "2026-10-26T07:00:00.000Z").unwrap(),
+            search_events_url("cal", "review", search_limit(false)).unwrap(),
+        ] {
+            let names = asked(url);
+            assert!(names.iter().any(|name| name == "bodyPreview"), "{names:?}");
+            assert!(!names.iter().any(|name| name == "body"), "a list asked for the body: {names:?}");
+        }
+
+        // The event's own text, longer than a preview is.
+        let middle = "Then the kiln schedule, week by week. ".repeat(12);
+        let text = format!("Agenda for Thursday. {middle}Bring the drawings.");
+        let preview: String = text.chars().take(255).collect();
+        // A row as the list returns it: the preview is all it has.
+        let listed = event_from_value(
+            &serde_json::json!({
+                "id": "evt",
+                "subject": "Board",
+                "bodyPreview": preview,
+                "start": { "dateTime": "2026-10-20T17:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-10-20T18:00:00.0000000", "timeZone": "UTC" }
+            }),
+            "cal-1",
+        )
+        .unwrap();
+        assert_eq!(listed.notes, preview.trim());
+        assert!(!listed.notes.contains("Bring the drawings."));
+        // Opened, it is read with its body, and the notes are all of it.
+        let opened = serde_json::json!({
+            "body": { "contentType": "html", "content": format!("<html><body><p>Agenda for Thursday. {middle}</p><p>Bring the drawings.</p></body></html>") },
+            "bodyPreview": preview
+        });
+        let notes = event_notes(&opened);
+        assert!(notes.starts_with("Agenda for Thursday.") && notes.ends_with("Bring the drawings."), "{notes}");
+        assert!(notes.chars().count() > preview.chars().count());
+        assert!(!notes.contains('<'));
+    }
+
+    #[test]
+    fn a_timed_event_that_starts_at_midnight_utc_stays_timed() {
+        // The other side of 3.10.17: midnight UTC alone does not make a day.
+        let event = |subject: &str, show_as: &str, start: (&str, &str), end: (&str, &str)| {
+            event_from_value(
+                &serde_json::json!({
+                    "id": "evt",
+                    "subject": subject,
+                    "isAllDay": false,
+                    "showAs": show_as,
+                    "start": { "dateTime": start.0, "timeZone": start.1 },
+                    "end": { "dateTime": end.0, "timeZone": end.1 }
+                }),
+                "cal-1",
+            )
+            .unwrap()
+        };
+        // An overnight call, 00:00 to 01:00 UTC. It ends on the same day, so
+        // it is timed whether it is busy, free or has no title.
+        for (subject, show_as) in [("Overnight call", "busy"), ("Overnight call", "free"), ("", "free")] {
+            let call = event(subject, show_as, ("2026-12-24T00:00:00.0000000", "UTC"), ("2026-12-24T01:00:00.0000000", "UTC"));
+            assert!(!call.all_day, "{subject:?} {show_as}");
+            assert_eq!((call.start.as_str(), call.end.as_str()), ("2026-12-24T00:00:00.0000000Z", "2026-12-24T01:00:00.0000000Z"));
+        }
+        // Midnight to midnight in the mailbox's own zone is 05:00 UTC. Free
+        // or untitled, it is 24 hours on the clock, not a holiday.
+        for (subject, show_as) in [("On call", "free"), ("", "busy")] {
+            let shift = event(subject, show_as, ("2026-12-24T00:00:00.0000000", "Eastern Standard Time"), ("2026-12-25T00:00:00.0000000", "Eastern Standard Time"));
+            assert!(!shift.all_day, "{subject:?} {show_as}");
+            assert!(shift.start.starts_with("2026-12-24T05:00:00") && shift.end.starts_with("2026-12-25T05:00:00"), "{} {}", shift.start, shift.end);
+        }
+        // A start at midnight UTC that ends at some other hour, days later.
+        let trip = event("", "free", ("2026-12-24T00:00:00.0000000", "UTC"), ("2026-12-26T09:30:00.0000000", "UTC"));
+        assert!(!trip.all_day);
+    }
+
+    #[test]
     fn search_events_url_escapes_quotes_and_encodes_the_filter() {
         let url = search_events_url("cal/id", "  O'Brien review ", search_limit(false)).unwrap();
         assert!(url.contains("/me/calendars/cal%2Fid/events?$filter="));

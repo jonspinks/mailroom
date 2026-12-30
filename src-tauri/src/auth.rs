@@ -1915,6 +1915,31 @@ mod tests {
     }
 
     #[test]
+    fn sign_ins_saved_before_keyring_4_are_still_found() {
+        // Up to 3.10.13 the store was saved with
+        // keyring::Entry::new("mailroom", "microsoft-tokens"), as plain
+        // JSON with no stamp. The entry is asked for by that same name.
+        let old_entry = "microsoft-tokens";
+        let mut before = TokenFile::default();
+        upsert_account(&mut before, token_for("jon@example.com", "Jon")).unwrap();
+        let mut old_json = serde_json::to_value(&before).unwrap();
+        old_json.as_object_mut().unwrap().remove("saved");
+        let path = scratch("keyring-3");
+        let vault = FakeVault::default();
+        vault.held.borrow_mut().insert(old_entry.into(), old_json.to_string());
+        match read_saved_with(&vault, &path) {
+            Saved::Store(store) => assert_eq!(store.accounts.keys().cloned().collect::<Vec<_>>(), vec!["jon@example.com"]),
+            _ => panic!("the saved sign-in was not found"),
+        }
+        // A file left from a day without a keyring moves into that entry,
+        // not into a second one beside it.
+        fs::write(&path, store_json("maya@example.com", 20)).unwrap();
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Store(_)));
+        assert_eq!(vault.held.borrow().keys().cloned().collect::<Vec<_>>(), vec![old_entry.to_string()]);
+        assert!(vault.held.borrow()[old_entry].contains("maya@example.com"));
+    }
+
+    #[test]
     fn the_newer_of_a_file_and_a_keyring_copy_wins() {
         let accounts = |saved: Saved| match saved {
             Saved::Store(store) => store.accounts.keys().cloned().collect::<Vec<_>>(),

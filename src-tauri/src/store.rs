@@ -3437,6 +3437,74 @@ mod tests {
     }
 
     #[test]
+    fn a_settled_cache_is_not_swept_again_by_a_flag_a_move_or_a_sync() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        replace_folders_on(&mut conn, "jon@example.com", &[folder("in", "root", "inbox"), folder("jobs", "root", "jobs")]).unwrap();
+        replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[message("a"), message("b")]).unwrap();
+        assert!(!bodies_settled(&conn).unwrap());
+        caught_up(&mut conn);
+        assert!(bodies_settled(&conn).unwrap(), "the first pass finds nothing in the old column and says so");
+        // A body with no message, under another account. Only a pass over
+        // the whole table would find it (2.9.0).
+        conn.execute("insert into message_bodies (email, id, body_html) values ('maya@example.com', 'stray', '<p>x</p>')", []).unwrap();
+        let stray = |conn: &Connection| -> i64 {
+            conn.query_row("select count(*) from message_bodies where id = 'stray'", [], |r| r.get(0)).unwrap()
+        };
+        record_mail_action_on(&mut conn, "jon@example.com", "read", &["a".into()]).unwrap();
+        assert!(!catch_up(&mut conn).unwrap(), "a flag leaves nothing to catch up on");
+        record_move_on(&mut conn, "jon@example.com", "jobs", &["a".into()]).unwrap();
+        assert!(!catch_up(&mut conn).unwrap());
+        replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[message("b"), message("c")]).unwrap();
+        caught_up(&mut conn);
+        assert_eq!(stray(&conn), 1, "no write swept the body table");
+        // The pass a write wakes does not open the body table at all: with
+        // the table out of reach it still has nothing to do, and no error.
+        conn.execute_batch("alter table message_bodies rename to bodies_away").unwrap();
+        assert_eq!(catch_up(&mut conn), Ok(false));
+    }
+
+    #[test]
+    fn a_moved_message_keeps_its_cached_body() {
+        use crate::graph::MovedId;
+        let mut conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        replace_folders_on(&mut conn, "jon@example.com", &[folder("in", "root", "inbox"), folder("jobs", "root", "jobs")]).unwrap();
+        let lettered = |id: &str, body: &str| {
+            let mut m = message(id);
+            m.body_html = body.into();
+            m
+        };
+        replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[lettered("one", "<p>one</p>"), lettered("two", "<p>two</p>"), lettered("three", "<p>three</p>")]).unwrap();
+        let bodies = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare("select id, body_html from message_bodies where email = 'jon@example.com' order by id")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .flatten()
+                .collect()
+        };
+        // To a folder this computer has: the row moves, the body stays.
+        record_move_on(&mut conn, "jon@example.com", "jobs", &["one".into()]).unwrap();
+        assert_eq!(load_message_body_on(&conn, "jon@example.com", "one").unwrap(), "<p>one</p>");
+        // Microsoft gives a moved message a new id. The body follows it.
+        rename_moved_on(&mut conn, "jon@example.com", &[MovedId { from: "one".into(), to: "one-moved".into() }]).unwrap();
+        assert_eq!(load_message_body_on(&conn, "jon@example.com", "one-moved").unwrap(), "<p>one</p>");
+        // A sync that already brought the letter under the new id: that copy
+        // is kept, and the old one does not stand in its way.
+        replace_folder_messages_on(&mut conn, "jon@example.com", "jobs", &[lettered("one-moved", "<p>one</p>"), lettered("two-moved", "<p>two, as synced</p>")]).unwrap();
+        rename_moved_on(&mut conn, "jon@example.com", &[MovedId { from: "two".into(), to: "two-moved".into() }]).unwrap();
+        assert_eq!(load_message_body_on(&conn, "jon@example.com", "two-moved").unwrap(), "<p>two, as synced</p>");
+        // To a folder this computer has not seen: the row and its body go.
+        record_move_on(&mut conn, "jon@example.com", "elsewhere", &["three".into()]).unwrap();
+        assert_eq!(
+            bodies(&conn),
+            vec![("one-moved".to_string(), "<p>one</p>".to_string()), ("two-moved".to_string(), "<p>two, as synced</p>".to_string())],
+            "one body for each message still cached, under the id it has now"
+        );
+    }
+
+    #[test]
     fn plain_text_stand_ins_are_forgotten_once_so_the_html_is_fetched() {
         let conn = Connection::open_in_memory().unwrap();
         ensure_schema(&conn).unwrap();
