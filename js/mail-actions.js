@@ -253,8 +253,9 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     }
     if (revert) revert();
     // Part of it reached the server before the rest failed: what is shown
-    // was put back whole, so ask the server what is true now.
-    if (sentSome) pollMail();
+    // was put back whole, so ask the server what is true now. Several sent
+    // in one call can be part done too, and the error says nothing of which.
+    if (sentSome || live.length > 1) rereadAfterRefusal(snapshot, destination ? destination.key : "");
     if (mailServerBusy(text)) {
       toast("The mail server is busy · try again in a moment");
       render();
@@ -273,6 +274,24 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     render();
     return false;
   }
+}
+
+// The folders a refused change touched, read again. A message that did move
+// has a new id there, and the one put back on screen would answer to nothing.
+function rereadAfterRefusal(snapshot, destKey) {
+  const marks = new Map();
+  (snapshot || []).filter(item => item.live && accounts[item.account]).forEach(item => {
+    marks.set(folderMark(item.account, item.box), [item.account, item.box]);
+    if (destKey && loadedLiveFolders.has(folderMark(item.account, destKey))) marks.set(folderMark(item.account, destKey), [item.account, destKey]);
+  });
+  marks.forEach(([accountId, key], mark) => {
+    // The Inbox has its own check. Any other folder loads again, from what
+    // this computer holds and then from the server.
+    if (key === "inbox" || isSearchBox(key) || isCategoryBox(key) || isTaskBox(key)) return;
+    loadedLiveFolders.delete(mark);
+    ensureFolderMessages(accountId, key);
+  });
+  pollMail();
 }
 
 function mailItemGone(text) {
@@ -716,6 +735,8 @@ function showLinkedMessage(msg) {
     const key = CSS.escape(msg.id);
     const row = rows.querySelector(`.row[data-id="${key}"]`);
     if (row) row.scrollIntoView({ block: "nearest" });
+    // Its neighbours are drawn now, not a frame later.
+    drawMoreList();
     const card = reading.querySelector(`[data-pick="${key}"]`);
     if (card) card.scrollIntoView({ block: "start" });
   });

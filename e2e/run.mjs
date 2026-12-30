@@ -7075,8 +7075,7 @@ test("choosing a message does not group the list again", { fake: true }, async (
     groupedConversations = function () { n += 1; return orig.apply(this, arguments); };
     markReadWhen = "never";
     n = 0;
-    selected = "m2";
-    render();
+    selectListedMessage("m2");
     const chose = n;
     n = 0;
     box = "sent";
@@ -8023,6 +8022,265 @@ test("the event window's close button works while a compose is open in the pane"
   await p.click("#event-form #cancel"); await wait(200);
   expect(!(await p.$("#event-form")), "the event window closed");
   expect(await p.evaluate(() => { const b = document.querySelector("#compose-form #cancel"); return !!b && b.onclick !== closePop; }), "the compose's Discard keeps its own handler");
+});
+
+// ---------------------------------------------------------------- the list, after review
+
+// Microsoft gives a moved message a new id. The answer names it.
+const MOVED_IDS = () => {
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = (cmd, args, options) => {
+    const answer = invoke(cmd, args, options);
+    const moves = cmd === "apply_mail" && ["read", "unread", "flag", "unflag"].indexOf(args.kind) < 0;
+    return moves ? answer.then(() => (args.messageIds || []).map(id => ({ from: id, to: id + "-moved" }))) : answer;
+  };
+};
+
+test("a moved message opens, flags and comes back under its new id", { fake: true, setup: MOVED_IDS }, async ({ p, calls, clear, boxOf }) => {
+  await p.evaluate(() => moveConversation(conversationFor("m1"), "trash")); await wait(400);
+  same(await p.evaluate(() => [!!messageById("m1"), !!messageById("m1-moved"), messages.filter(m => m.id === "m1-moved").length]), [false, true, 1], "the index follows the new id");
+  await p.evaluate(() => { box = "trash"; selected = null; render(); }); await wait(200);
+  await p.click('.row[data-id="m1-moved"]'); await wait(400);
+  same(await p.evaluate(() => [selected, document.querySelector("#reading h2").textContent]), ["m1-moved", "Kiln schedule"], "it opens in its new folder");
+  await clear();
+  await p.evaluate(() => toggleFlag("m1-moved")); await wait(300);
+  same(await p.evaluate(() => messageById("m1-moved").flagged), true, "and can be flagged");
+  expect((await calls("apply_mail")).some(a => a.kind === "flag" && a.messageIds.includes("m1-moved")), "on the server, by the new id");
+  await clear();
+  await p.evaluate(() => undoLastMove()); await wait(500);
+  expect((await calls("apply_mail")).some(a => a.kind === "inbox" && a.messageIds.includes("m1-moved")), "Undo moves the message it now is");
+  same(await boxOf("m1-moved-moved"), "inbox", "back in the Inbox, under the id that move gave it");
+  same(await p.evaluate(() => [...messagesById.keys()].sort().join()), await p.evaluate(() => [...new Set(messages.map(m => m.id))].sort().join()), "the index holds exactly the ids in use");
+});
+
+// Whether every part of the list in view has something drawn in it.
+const LIST_FILLED = `(() => {
+  const l = document.querySelector(".list"), b = l.getBoundingClientRect();
+  let blank = 0;
+  for (let y = b.top + 150; y < b.bottom - 10; y += 25) {
+    const el = document.elementFromPoint(b.left + 120, y);
+    if (!el || !el.closest(".conv, .date-group, .list-more, .list-note")) blank += 1;
+  }
+  return blank === 0;
+})()`;
+
+test("a long list with a message open is never blank: scrolling back, Home and End, a linked message", { fake: false }, async ({ p }) => {
+  await p.evaluate(LONG_LIST); await wait(300);
+  await p.click('.row[data-id="long1"]'); await wait(200);
+  const scrollTo = async y => { await p.evaluate(y => { document.querySelector(".list").scrollTop = y; }, y); await wait(150); };
+  await scrollTo(9000);
+  expect(await p.evaluate(LIST_FILLED), "rows far below the open message");
+  expect(await p.evaluate(() => !!rows.querySelector('.row[data-id="long1"]') && !!document.getElementById("list-hole")), "the open message is still drawn, with a gap after it");
+  // Back up, into the gap between the open message and the rows drawn.
+  await scrollTo(4000);
+  expect(await p.evaluate(LIST_FILLED), "rows on the way back up");
+  await scrollTo(1200);
+  expect(await p.evaluate(LIST_FILLED), "and further up");
+  await p.focus('.row[data-id="long1"]');
+  await p.keyboard.press("End"); await wait(300);
+  expect(await p.evaluate(LIST_FILLED), "End shows the end of the list, not one row");
+  same(await p.evaluate(() => messageById(selected).thread === listOrder[listOrder.length - 1]), true, "and opens the last one");
+  await p.keyboard.press("Home"); await wait(300);
+  expect(await p.evaluate(LIST_FILLED), "Home shows the top");
+  // A mailroom: link or a notification, for a message far from the part in view.
+  await p.evaluate(() => showLinkedMessage(messageById("long500"))); await wait(400);
+  expect(await p.evaluate(LIST_FILLED), "a linked message has its neighbours around it");
+  expect(await p.evaluate(() => { const r = rows.querySelector('.row[data-id="long500"]').getBoundingClientRect(), b = document.querySelector(".list").getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }), "and is in view");
+});
+
+test("the list is grouped again after anything but choosing a message", { fake: true }, async ({ p }) => {
+  const listed = () => p.evaluate(() => [...document.querySelectorAll("#rows .row[data-id]:not(.child)")].map(r => r.dataset.id).sort());
+  const filter = async value => { await p.select("#mail-filter", value); await wait(250); };
+  // Unflag under the Flagged filter.
+  await p.evaluate(() => { toggleFlag("m1"); toggleFlag("m2"); }); await wait(300);
+  await filter("flagged");
+  same(await listed(), ["m1", "m2"], "the Flagged filter");
+  await p.evaluate(() => document.querySelector('[data-row-flag="m1"]').click()); await wait(300);
+  same(await listed(), ["m2"], "an unflagged message leaves the Flagged filter");
+  // The flag dialog's Mark complete.
+  await p.evaluate(() => { setFlag([messageById("m2")], { status: "complete" }); }); await wait(300);
+  same(await listed(), [], "one marked complete leaves it too");
+  // Unflag in the Flagged folder.
+  await filter("");
+  await p.evaluate(() => { toggleFlag("m3"); box = "task:flagged"; render(); }); await wait(300);
+  same(await listed(), ["m3"], "the Flagged folder");
+  await p.evaluate(() => document.querySelector('[data-row-flag="m3"]').click()); await wait(300);
+  same(await listed(), [], "an unflagged message leaves the Flagged folder");
+  // Mark all as read under the Unread filter.
+  await p.evaluate(() => { box = "inbox"; render(); });
+  await filter("unread");
+  same(await listed(), ["m1", "m2", "m3"], "the Unread filter");
+  await p.evaluate(() => markFolderRead(Object.keys(accounts)[0], "inbox")); await wait(400);
+  same(await listed(), [], "Mark all as read empties the Unread filter");
+  await filter("");
+  // A message that finishes sending while Outbox is open.
+  await p.evaluate(() => {
+    box = "outbox"; selected = null; render();
+    window.__delays = { send_mail: 500 };
+    queueOutgoing({ from: Object.keys(accounts)[0], to: "ada@example.org", subject: "On its way", bodyHtml: "<p>x</p>" }, 0);
+    render();
+  });
+  await wait(200);
+  same((await listed()).length, 1, "it waits in Outbox while it is sent");
+  await wait(900);
+  same([await listed(), await p.evaluate(() => messages.filter(m => m.subject === "On its way").map(m => m.box))], [[], ["sent"]], "once sent it has left Outbox");
+  // A draft discarded while Drafts is open.
+  await p.evaluate(() => { delete window.__delays; box = "inbox"; render(); });
+  await p.click('.row[data-id="m2"]'); await wait(400);
+  await p.click("#reply"); await wait(400);
+  await p.evaluate(() => { const b = document.querySelector("#compose-body"); b.focus(); document.execCommand("insertText", false, "hello there"); });
+  await wait(1200);
+  const draft = await p.evaluate(() => { const d = messages.find(m => m.draft && !m.live); box = "drafts"; selected = null; render(); return d.id; });
+  await wait(300);
+  expect((await listed()).includes(draft), "the reply is in Drafts", await listed());
+  await p.evaluate(id => selectListedMessage(id), draft); await wait(500);
+  await p.evaluate(() => discardInlineReply()); await wait(300);
+  expect(!(await listed()).includes(draft), "a discarded draft leaves Drafts", await listed());
+});
+
+test("the list follows an account's profile, and an invite found while the Events filter is on", { fake: true, setup: () => { localStorage.setItem("mailroom-mark-read", "never"); } }, async ({ p }) => {
+  const listed = () => p.evaluate(() => [...document.querySelectorAll("#rows .row[data-id]:not(.child)")].map(r => r.dataset.id).sort());
+  // The invite is found after the filter was chosen.
+  await p.evaluate(() => { window.__delays = { message_invite: 700, open_message: 1 }; });
+  await p.click('.row[data-id="m2"]'); await wait(200);
+  await p.select("#mail-filter", "events"); await wait(200);
+  same(await listed(), [], "nothing is known to be an invite yet");
+  await wait(1100);
+  same(await listed(), ["m2"], "the invite joins the Events filter when it is found");
+  await p.select("#mail-filter", ""); await wait(200);
+  // A second account, in the other profile, brought into this one.
+  same(await p.evaluate(() => {
+    accounts.home = { name: "Home", email: "jon@home.example", cls: "personal", yourName: "Jon", emails: [], calendars: [], provider: "microsoft", profile: "personal", aliases: [] };
+    messages.push(Object.assign({}, messageById("m1"), { id: "h1", thread: "conv-h1", account: "home", subject: "From home" }));
+    account = "all"; selected = null; render();
+    const before = !!rows.querySelector('.row[data-id="h1"]');
+    setAccountProfile("home", "work");
+    return [before, !!rows.querySelector('.row[data-id="h1"]')];
+  }), [false, true], "its mail shows once the account is in this profile");
+});
+
+test("scrolling up a long list never jumps: rows of two heights, from the end", { fake: false }, async ({ p }) => {
+  await p.evaluate(() => {
+    const base = messages.find(m => m.id === document.querySelector(".list .row").dataset.id);
+    for (let i = 0; i < 600; i++) messages.push(Object.assign({}, base, { id: "tall" + i, thread: "tall" + i, seq: 5000 - i, box: "inbox", subject: "Tall " + i, unread: false, attachments: i % 2 ? [] : ["Plan-" + i + ".pdf"] }));
+    selected = null;
+    render();
+  });
+  await wait(300);
+  const heights = await p.evaluate(() => [...new Set([...rows.querySelectorAll(".conv")].slice(2, 12).map(c => c.offsetHeight))].length);
+  expect(heights >= 2, "rows with a file are taller than rows without", heights);
+  for (let i = 0; i < 2; i++) { await p.evaluate(() => { const l = document.querySelector(".list"); l.scrollTop = l.scrollHeight; }); await wait(200); }
+  const place = () => p.evaluate(() => {
+    const top = document.querySelector(".list").getBoundingClientRect().top;
+    const out = {};
+    rows.querySelectorAll(".conv .row[data-id]").forEach(r => { const at = r.getBoundingClientRect().top - top; if (at > -300 && at < 1000) out[r.dataset.id] = at; });
+    return out;
+  });
+  let before = await place();
+  const jumps = [];
+  for (let i = 0; i < 45; i++) {
+    await p.evaluate(() => { document.querySelector(".list").scrollTop -= 120; }); await wait(60);
+    const now = await place();
+    const id = Object.keys(now).find(key => key in before);
+    if (!id || Math.abs(now[id] - before[id] - 120) > 3) jumps.push([i, id, id ? Math.round(now[id] - before[id]) : null]);
+    before = now;
+  }
+  same(jumps, [], "each step moves the rows by the step, and no more");
+});
+
+test("on Omarchy: mail read somewhere else moves the bar's count", { fake: true, setup: `window.__omarchy = ${JSON.stringify(TOKYO)};` }, async ({ p, calls, clear }) => {
+  await wait(500);
+  const first = await calls("report_unread");
+  expect(first.length >= 1 && first[first.length - 1].count === 3, "three unread to begin with", first);
+  await clear();
+  await p.evaluate(() => {
+    window.__inboxDelta = { messages: [Object.assign({}, window.__inbox[0], { unread: false, bodyHtml: "" })], removed: [], merged: true };
+    return pollMail();
+  });
+  await wait(700);
+  const again = await calls("report_unread");
+  expect(again.length >= 1 && again[again.length - 1].count === 2, "a check that brings one back read recounts", again);
+});
+
+test("a list row is built again when what it shows has changed: a selection, your addresses, a folder's name", { fake: true }, async ({ p }) => {
+  const marks = () => p.evaluate(() => [...document.querySelectorAll("#rows .row:not(.child)")].map(r => r.dataset.id + "=" + r.getAttribute("aria-selected")).sort());
+  await p.evaluate(() => togglePick("conv-m1")); await wait(150);
+  same(await marks(), ["m1=true", "m2=false", "m3=false"], "with one picked, every row says whether it is");
+  await p.evaluate(() => { picked.clear(); render(); }); await wait(150);
+  same(await marks(), ["m1=null", "m2=null", "m3=null"], "and none does once nothing is picked");
+  const external = () => p.evaluate(() => document.querySelectorAll("#rows .pill.external").length);
+  same(await external(), 3, "mail from outside is marked External");
+  await p.evaluate(() => { accounts[Object.keys(accounts)[0]].aliases = ["me@example.org"]; render(); }); await wait(150);
+  same(await external(), 0, "not once that domain is one of yours");
+  await p.evaluate(() => { query = "kiln"; searchScope = "all"; render(); }); await wait(500);
+  const pill = () => p.evaluate(() => [...document.querySelectorAll('#rows .row[data-id="m1"] .pill:not(.acct-pill):not(.external)')].map(el => el.textContent));
+  same(await pill(), ["Inbox"], "a search of all folders names the folder");
+  await p.evaluate(() => { accounts[Object.keys(accounts)[0]].liveFolders.find(f => f.key === "inbox").name = "In tray"; render(); }); await wait(150);
+  same(await pill(), ["In tray"], "and follows a rename");
+});
+
+test("a mail check that changes nothing still asks an open search again, and turns Today into Yesterday after midnight", { fake: true }, async ({ p, calls, clear }) => {
+  await wait(400);
+  await p.evaluate(() => { window.__inboxDelta = { messages: [], removed: [], merged: true }; });
+  const heads = () => p.evaluate(() => [...document.querySelectorAll("#rows .date-group")].map(el => el.textContent.trim()));
+  same(await heads(), ["Today"], "today's mail is under Today");
+  await p.evaluate(() => {
+    const Real = Date;
+    const day = 24 * 60 * 60 * 1000;
+    window.Date = class extends Real {
+      constructor(...args) { if (args.length) super(...args); else super(Real.now() + day); }
+      static now() { return Real.now() + day; }
+    };
+    return pollMail();
+  });
+  await wait(300);
+  same(await heads(), ["Yesterday"], "a day later, the same mail is under Yesterday");
+  await p.evaluate(() => { query = "kiln"; render(); }); await wait(600);
+  await clear();
+  await p.evaluate(() => pollMail()); await wait(500);
+  expect((await calls("search_cached")).length >= 1, "the open search is asked again");
+});
+
+test("a bulk move refused part way shows what the server now has", { fake: true }, async ({ p, calls, clear }) => {
+  await wait(300);
+  await clear();
+  await p.evaluate(() => {
+    // The server moved m1, then refused m2: the call fails as a whole.
+    window.__fail = { apply_mail: "Microsoft couldn't do that (500)." };
+    window.__inbox = window.__inbox.filter(m => m.id !== "m1");
+    moveConversation({ messages: [messageById("m1"), messageById("m2")] }, "trash");
+  });
+  await wait(700);
+  expect((await calls("sync_inbox")).length >= 1, "the Inbox is read again");
+  same(await p.evaluate(() => [...document.querySelectorAll("#rows .row[data-id]:not(.child)")].map(r => r.dataset.id).sort()), ["m2", "m3"], "the one that did move is not put back under an id that is gone");
+  same(await p.evaluate(() => !!messageById("m1")), false, "nor kept in memory");
+});
+
+test("undo: a bulk move is one step even when the stack is full, and a removed account's moves are dropped", { fake: false }, async ({ p }) => {
+  const state = await p.evaluate(async () => {
+    const base = messages.find(m => m.account === "timberworks" && messageBox(m) === "inbox");
+    for (let i = 0; i < 24; i++) messages.push(Object.assign({}, base, { id: "u" + i, thread: "u" + i, seq: 6000 - i, subject: "Undo " + i }));
+    render();
+    for (let i = 0; i < 20; i++) moveConversation({ messages: [messageById("u" + i)] }, "archive");
+    const full = undoStack.length;
+    picked.clear();
+    picked.add("u20"); picked.add("u21");
+    bulkAction("delete");
+    const holding = undoStack.filter(move => move.items.some(item => item.message.id === "u20")).length;
+    await undoLastMove();
+    const back = [messageBox(messageById("u20")), messageBox(messageById("u21"))];
+    const top = undoStack[undoStack.length - 1];
+    return { full, holding, back, next: top.items.map(item => item.message.id), depth: undoStack.length };
+  });
+  same(state, { full: 20, holding: 1, back: ["inbox", "inbox"], next: ["u19"], depth: 19 }, "one entry for the bulk delete, and the step before it is next");
+  const gone = await p.evaluate(async () => {
+    moveConversation({ messages: [messages.find(m => m.account === "personal" && messageBox(m) === "inbox")] }, "archive");
+    const held = undoStack.length;
+    delete accounts.personal;
+    await undoLastMove();
+    return [held, undoStack.length, messageBox(messageById("u19"))];
+  });
+  same(gone, [20, 18, "inbox"], "the move in the account that left is dropped, and Ctrl+Z takes back the one before it");
 });
 
 // ---------------------------------------------------------------- runner

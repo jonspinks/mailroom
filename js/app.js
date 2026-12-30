@@ -603,6 +603,8 @@ function setAccountProfile(id, next) {
   if (!acct || (next !== "work" && next !== "personal") || accountProfile(id) === next) return;
   acct.profile = next;
   rememberAccount(id);
+  // Which accounts are in view has changed, and settling reads the list.
+  invalidateConversations();
   settleProfileSelection();
   const people = filteredContacts();
   if (!people.some(c => c.id === selectedContact)) selectedContact = (people[0] && people[0].id) || null;
@@ -2091,23 +2093,33 @@ async function saveInBackground(say, work, fail) {
 let undoStack = [];
 let lastMove = null;
 let undoing = false;
+let undoSerial = 0;
 
 function rememberUndo(move) {
   if (!move) return;
+  move.serial = ++undoSerial;
   undoStack.push(move);
   if (undoStack.length > 20) undoStack.shift();
   lastMove = move;
 }
 
+// A mark for collapseUndo: every move recorded after it is newer. Not the
+// stack's length, which stops growing once the stack is full.
 function undoDepth() {
-  return undoStack.length;
+  return undoSerial;
 }
 
 // One undo for several moves just recorded, such as a report across accounts.
 function collapseUndo(from, move) {
-  if (undoStack.length > from) undoStack.length = from;
+  undoStack = undoStack.filter(item => item.serial <= from);
   lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
   if (move) rememberUndo(move);
+}
+
+// A move in an account that has since been removed has nothing to put back.
+function dropUndoWithoutAccount() {
+  undoStack = undoStack.filter(move => move.items.some(item => accounts[item.message.account]));
+  lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
 }
 
 // ---- Sweep (#60), after Outlook's ----
@@ -2174,6 +2186,7 @@ function toastMove(text) {
 }
 
 async function undoLastMove() {
+  dropUndoWithoutAccount();
   const move = undoStack[undoStack.length - 1];
   if (move) return undoMove(move);
 }
