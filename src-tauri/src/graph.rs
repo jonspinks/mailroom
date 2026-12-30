@@ -1111,11 +1111,87 @@ pub struct DeltaFill {
 /// promised order, so a folder with more mail than the fill keeps is listed
 /// newest first instead; the link from the walk is still good.
 pub fn fill_from_delta(email: &str, folder_id: &str, since: &str) -> Result<DeltaFill, String> {
-    let (messages, link, more) = walk_anchor(email, folder_id, since, true)?;
+    let (mut messages, link, more) = walk_anchor(email, folder_id, since, true)?;
     if more {
         return Ok(DeltaFill { messages: fetch_folder(email, folder_id, since)?, link });
     }
+    name_fill(email, &mut messages);
     Ok(DeltaFill { messages, link })
+}
+
+/// Rows of a fill that get their file names before it returns: the first
+/// page of the list, and some to scroll into. Two $batch calls at most.
+const FILL_NAMES: usize = 40;
+/// The longest a fill waits on throttled name reads before going on without.
+const FILL_NAMES_WAIT: Duration = Duration::from_secs(8);
+
+/// The newest rows that say they have attachments and name none, as places
+/// in `messages`. A delta's rows come in no promised order, so by date.
+fn unnamed_newest(messages: &[LiveMessage], most: usize) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..messages.len())
+        .filter(|place| messages[*place].has_attachments && messages[*place].files.is_empty())
+        .collect();
+    places.sort_by(|a, b| messages[*b].received.cmp(&messages[*a].received));
+    places.truncate(most);
+    places
+}
+
+/// One $batch that lists the attachments of up to twenty messages.
+fn files_batch(ids: &[&str]) -> Result<serde_json::Value, String> {
+    let requests = ids
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(i, id)| {
+            let url = attachments_url(id)?;
+            let path = url.strip_prefix("https://graph.microsoft.com/v1.0").unwrap_or(&url);
+            Ok(serde_json::json!({ "id": i.to_string(), "method": "GET", "url": path }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(serde_json::json!({ "requests": requests }))
+}
+
+/// The lists that came, each put on its own row. Nothing else on a row changes.
+fn put_files(messages: &mut [LiveMessage], found: Vec<(usize, Vec<LiveFile>)>) {
+    for (place, files) in found {
+        if let Some(message) = messages.get_mut(place) {
+            message.files = files;
+        }
+    }
+}
+
+/// A delta cannot expand attachments, so a filled folder knew a message had
+/// files but not their names, and the list showed a bare paperclip until the
+/// message was opened (#396). The newest rows are asked for theirs here, so
+/// the names are stored and painted with the fill. Any failure leaves the
+/// rows as the walk gave them: the names then come when a message is opened.
+fn name_fill(email: &str, messages: &mut [LiveMessage]) {
+    let places = unnamed_newest(messages, FILL_NAMES);
+    if places.is_empty() {
+        return;
+    }
+    let Ok(token) = auth::access_token_for(email) else { return };
+    let Ok(client) = http_client() else { return };
+    let started = Instant::now();
+    for chunk in places.chunks(20) {
+        let mut pending = chunk.to_vec();
+        for attempt in 0..BATCH_TRIES {
+            let ids: Vec<&str> = pending.iter().map(|place| messages[*place].id.as_str()).collect();
+            let Ok(body) = files_batch(&ids) else { return };
+            let Ok(reply) = graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &body) else { return };
+            let round = sort_batch_as(&pending, &reply, |body| Some(files_from_value(body)));
+            put_files(messages, round.found);
+            pending = round.again;
+            if pending.is_empty() {
+                break;
+            }
+            let wait = Duration::from_secs(round.wait.unwrap_or(1 << attempt.min(3)).min(10));
+            if attempt + 1 == BATCH_TRIES || started.elapsed() + wait > FILL_NAMES_WAIT {
+                return;
+            }
+            std::thread::sleep(wait);
+        }
+    }
 }
 
 /// Keep a page's rows up to the cap. True when some were left out.
@@ -1956,9 +2032,8 @@ pub struct FoundMessages {
 
 /// One round of a batch, sorted: rows that came, and the requests Graph
 /// throttled, which may go again after `wait` seconds.
-#[derive(Default)]
-struct BatchRound {
-    found: Vec<(usize, MailSearchHit)>,
+struct BatchRound<T = MailSearchHit> {
+    found: Vec<(usize, T)>,
     again: Vec<usize>,
     wait: Option<u64>,
     refused: Vec<usize>,
@@ -1971,7 +2046,12 @@ struct BatchRound {
 /// other refusal is not asked again. `asked` maps a request's number in
 /// this round to its place in the chunk.
 fn sort_batch(asked: &[usize], reply: &serde_json::Value) -> BatchRound {
-    let mut round = BatchRound::default();
+    sort_batch_as(asked, reply, |body| hit_from(body.clone()))
+}
+
+/// The same sorting for any read: `read` turns a 200's body into the row.
+fn sort_batch_as<T>(asked: &[usize], reply: &serde_json::Value, read: impl Fn(&serde_json::Value) -> Option<T>) -> BatchRound<T> {
+    let mut round = BatchRound { found: Vec::new(), again: Vec::new(), wait: None, refused: Vec::new(), error: String::new() };
     for item in reply["responses"].as_array().into_iter().flatten() {
         let Some(place) = item["id"].as_str().and_then(|id| id.parse::<usize>().ok()).and_then(|n| asked.get(n).copied()) else {
             continue;
@@ -1979,8 +2059,8 @@ fn sort_batch(asked: &[usize], reply: &serde_json::Value) -> BatchRound {
         let status = item["status"].as_u64().unwrap_or(0);
         match status {
             200 => {
-                if let Some(hit) = hit_from(item["body"].clone()) {
-                    round.found.push((place, hit));
+                if let Some(row) = read(&item["body"]) {
+                    round.found.push((place, row));
                 }
             }
             404 | 400 => {}
@@ -4784,6 +4864,90 @@ mod tests {
         // An old listing is dropped when a new one is kept.
         keep_window_ids(&mut map, "g".into(), Vec::new(), start + WINDOW_IDS_FOR + Duration::from_secs(30));
         assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn a_fill_asks_names_for_its_newest_rows_with_attachments() {
+        let row = |id: &str, received: &str, attached: bool| {
+            let mut message = parse_message(batch_row(id)).unwrap();
+            message.received = received.into();
+            message.has_attachments = attached;
+            message
+        };
+        let mut messages = vec![
+            row("old", "2026-11-01T09:00:00Z", true),
+            row("plain", "2026-12-05T09:00:00Z", false),
+            row("new", "2026-12-04T09:00:00Z", true),
+            row("mid", "2026-11-20T09:00:00Z", true),
+            row("named", "2026-12-06T09:00:00Z", true),
+        ];
+        messages[4].files = vec![LiveFile { id: "f".into(), name: "Known.pdf".into(), content_type: String::new(), size: 1 }];
+        // Newest first, whatever order the walk gave; a row that already has
+        // its names, or has no attachments, is not asked about.
+        assert_eq!(unnamed_newest(&messages, 40), vec![2, 3, 0]);
+        assert_eq!(unnamed_newest(&messages, 2), vec![2, 3]);
+        assert!(unnamed_newest(&messages[1..2], 40).is_empty());
+        assert!(unnamed_newest(&[], 40).is_empty());
+        // Forty rows are two batches of twenty.
+        let many: Vec<LiveMessage> = (0..60).map(|n| row(&format!("m{n}"), &format!("2026-12-01T10:{n:02}:00Z"), true)).collect();
+        let places = unnamed_newest(&many, FILL_NAMES);
+        assert_eq!(places.len(), 40);
+        assert_eq!((places[0], places[39]), (59, 20));
+        assert_eq!(places.chunks(20).count(), 2);
+    }
+
+    #[test]
+    fn a_names_batch_lists_attachments_and_nothing_more() {
+        let body = files_batch(&["AAMk+a/b=", "second"]).unwrap();
+        let requests = body["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["id"], "0");
+        assert_eq!(requests[0]["method"], "GET");
+        assert_eq!(requests[0]["url"], "/me/messages/AAMk%2Ba%2Fb%3D/attachments?$select=id,name,contentType,size,isInline");
+        assert_eq!(requests[1]["url"], "/me/messages/second/attachments?$select=id,name,contentType,size,isInline");
+        assert!(requests[0].get("body").is_none());
+        // Never more than Graph takes in one batch.
+        let ids: Vec<String> = (0..25).map(|n| format!("m{n}")).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert_eq!(files_batch(&ids).unwrap()["requests"].as_array().unwrap().len(), 20);
+        assert!(files_batch(&["ok", " "]).is_err());
+    }
+
+    #[test]
+    fn names_that_came_are_kept_when_others_are_missing_or_throttled() {
+        let reply = serde_json::json!({ "responses": [
+            { "id": "2", "status": 429, "headers": { "Retry-After": "4" } },
+            { "id": "0", "status": 200, "body": { "value": [
+                { "id": "f1", "name": "Plan.pdf", "contentType": "application/pdf", "size": 40, "isInline": false },
+                { "id": "f2", "name": "logo.png", "contentType": "image/png", "size": 9, "isInline": true }
+            ] } },
+            { "id": "1", "status": 404 },
+            { "id": "3", "status": 200, "body": { "value": [] } }
+        ] });
+        // The four asked about sit at these places in the fill.
+        let round = sort_batch_as(&[7, 4, 9, 1], &reply, |body| Some(files_from_value(body)));
+        assert_eq!(round.again, vec![9]);
+        assert_eq!(round.wait, Some(4));
+        assert!(round.refused.is_empty());
+        let mut messages: Vec<LiveMessage> = (0..10).map(|n| parse_message(batch_row(&format!("m{n}"))).unwrap()).collect();
+        for message in messages.iter_mut() {
+            message.has_attachments = true;
+            message.unread = true;
+        }
+        put_files(&mut messages, round.found);
+        // An inline picture is not a file, here as anywhere.
+        assert_eq!(messages[7].files.len(), 1);
+        assert_eq!(messages[7].files[0].name, "Plan.pdf");
+        assert_eq!(messages[7].files[0].size, 40);
+        // Gone, throttled and empty: the paperclip without names, as before.
+        assert!(messages[4].files.is_empty() && messages[9].files.is_empty() && messages[1].files.is_empty());
+        assert!(messages.iter().all(|m| m.has_attachments && m.unread && m.subject == "Hello" && m.from_email == "ada@example.com"));
+        assert_eq!(messages[7].id, "m7");
+        // A place that is not in the fill is passed over.
+        put_files(&mut messages, vec![(99, Vec::new())]);
+        // A reply that is no batch at all names nothing and asks nothing again.
+        let none = sort_batch_as(&[0], &serde_json::json!({ "error": { "code": "TooManyRequests" } }), |body| Some(files_from_value(body)));
+        assert!(none.found.is_empty() && none.again.is_empty());
     }
 
     #[test]

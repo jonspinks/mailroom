@@ -2628,6 +2628,43 @@ mod tests {
     }
 
     #[test]
+    fn names_a_fill_stored_stay_through_later_syncs() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        let plan = LiveFile { id: "f1".into(), name: "Plan.pdf".into(), content_type: "application/pdf".into(), size: 40 };
+        // A fill: one row named by it (#396), one past the rows it asks about.
+        let mut named = message("named");
+        named.has_attachments = true;
+        named.files = vec![plan.clone()];
+        named.flagged = true;
+        let mut bare = message("bare");
+        bare.has_attachments = true;
+        replace_folder_messages_on(&mut conn, "jon@example.com", "in", &[named, bare]).unwrap();
+        let rows = load_folder_messages(&conn, "jon@example.com", "in", true).unwrap();
+        let row = rows.iter().find(|m| m.id == "named").unwrap();
+        assert_eq!(row.files, vec![plan.clone()]);
+        assert_eq!((row.subject.as_str(), row.from_email.as_str(), row.unread, row.flagged), ("Subject", "ada@example.com", true, true));
+        assert_eq!(row.body_html, "<p>Hi</p>");
+        let bare = rows.iter().find(|m| m.id == "bare").unwrap();
+        assert!(bare.has_attachments && bare.files.is_empty());
+
+        // A delta row has no names: read elsewhere, and the names stay.
+        let mut read = message("named");
+        read.has_attachments = true;
+        read.unread = false;
+        read.body_html.clear();
+        apply_delta_on(&mut conn, "jon@example.com", "in", &[], &[read], "").unwrap();
+        // So does a patch, which names only what changed.
+        let unflag = crate::graph::MessagePatch { id: "named".into(), flagged: Some(false), ..Default::default() };
+        patch_messages_on(&mut conn, "jon@example.com", "in", &[unflag]).unwrap();
+        let rows = load_folder_messages(&conn, "jon@example.com", "in", true).unwrap();
+        let row = rows.iter().find(|m| m.id == "named").unwrap();
+        assert_eq!(row.files, vec![plan]);
+        assert!(row.has_attachments && !row.unread && !row.flagged);
+        assert_eq!(row.body_html, "<p>Hi</p>");
+    }
+
+    #[test]
     fn size_and_due_date_keep_through_the_cache_and_a_patch() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema(&conn).unwrap();
