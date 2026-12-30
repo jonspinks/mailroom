@@ -259,6 +259,16 @@ pub fn save_draft(email: &str, draft_id: &str, reply_to: &str, mode: Mode, mail:
     Ok(id)
 }
 
+/// The draft has left the server. Drop the cached copy too, or it stays in
+/// Drafts on this computer after Send (2026-12-30).
+fn forget_cached_draft(email: &str, id: &str) {
+    let id = id.trim();
+    if id.is_empty() {
+        return;
+    }
+    let _ = crate::store::forget_messages(email, &[id.to_string()]);
+}
+
 pub fn discard_draft(email: &str, draft_id: &str) -> Result<(), String> {
     let id = draft_id.trim();
     if id.is_empty() {
@@ -267,8 +277,14 @@ pub fn discard_draft(email: &str, draft_id: &str) -> Result<(), String> {
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
     match call(&client, &token, "DELETE", &message_url(id), None) {
-        Ok(_) => Ok(()),
-        Err(failure) if failure.gone() => Ok(()),
+        Ok(_) => {
+            forget_cached_draft(email, id);
+            Ok(())
+        }
+        Err(failure) if failure.gone() => {
+            forget_cached_draft(email, id);
+            Ok(())
+        }
         Err(_) => Err("The draft could not be removed from the server.".into()),
     }
 }
@@ -538,23 +554,35 @@ pub fn send(
         result
     };
     sent(match attempt(&id) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            // Sending the draft removes it from Drafts on the server. The
+            // cache does not hear that from the delta, so drop it here.
+            forget_cached_draft(email, &id);
+            Ok(())
+        }
         // The saved draft was sent or removed elsewhere. Send a fresh one,
         // but only when the draft itself was missing, not some later part.
         Err(failure) if failure.gone() && failure.step == "saving the message" && !made_here => {
+            forget_cached_draft(email, &id);
             let fresh = start_draft(&client, &token, mode, reply_to, needs_original).map_err(|f| send_message(f.at("starting the message")))?;
             attempt(&fresh).map_err(|failure| {
                 if !failure.maybe_sent() {
                     let _ = call(&client, &token, "DELETE", &message_url(&fresh), None);
                 }
                 send_message(failure)
+            }).map(|()| {
+                forget_cached_draft(email, &fresh);
             })
         }
         // A send that may have gone through keeps its draft: removing it
         // could take the message with it.
         Err(failure) => {
             if made_here && !failure.maybe_sent() {
-                let _ = call(&client, &token, "DELETE", &message_url(&id), None);
+                match call(&client, &token, "DELETE", &message_url(&id), None) {
+                    Ok(_) => forget_cached_draft(email, &id),
+                    Err(gone) if gone.gone() => forget_cached_draft(email, &id),
+                    Err(_) => {}
+                }
             }
             Err(send_message(failure))
         }

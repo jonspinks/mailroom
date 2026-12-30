@@ -431,6 +431,23 @@ function localFlag(accountId, item) {
   return { due: entry && /^\d{4}-\d{2}-\d{2}$/.test(entry.due) ? entry.due : "", note: entry ? String(entry.note || "").slice(0, 255) : "" };
 }
 
+// Drafts are painted from the cache at startup, which is how a sent reply
+// kept showing. Ask the server once so a row it no longer has leaves both
+// the cache and the list. Each machine was keeping its own leftovers.
+async function catchUpDrafts(accountId) {
+  const acct = accounts[accountId];
+  const folder = acct && (acct.liveFolders || []).find(item => item.key === "drafts");
+  if (!acct || !acct.signedIn || !inDesktop() || !graphFolderId(folder)) return;
+  try {
+    const raw = await pullFolderMessages(accountId, folder);
+    if (!raw) return;
+    applyFolderPayload(accountId, "drafts", raw);
+    loadedLiveFolders.add(folderMark(accountId, "drafts"));
+  } catch (err) {
+    noteUnreachable(err);
+  }
+}
+
 async function loadCachedDrafts(accountId) {
   if (!inDesktop()) return;
   const acct = accounts[accountId];
@@ -464,6 +481,9 @@ function replaceFolderMessages(accountId, boxKey, items) {
     const message = messages[i];
     if (message.account !== accountId || messageBox(message) !== boxKey) continue;
     if (message.pendingSend && !incoming.has(message.id)) continue;
+    // A reply being written lives in Drafts only on this computer. A folder
+    // replace must not throw it away.
+    if (message.draft && !message.live && !incoming.has(message.id)) continue;
     if ((message.searchOnly || message.threadOnly || message.linkOnly) && !incoming.has(message.id)) continue;
     messages.splice(i, 1);
   }
@@ -1028,6 +1048,7 @@ async function retryReach() {
         noteNewMail(id);
         loadMentions(id);
         await loadCachedDrafts(id);
+        await catchUpDrafts(id);
       } catch (err) {
         if (couldNotReach(err)) missed = String(err && err.message || err);
       }
@@ -1289,6 +1310,7 @@ async function bootLiveMail() {
         noteNewMail(id);
         loadMentions(id);
         await loadCachedDrafts(id);
+        await catchUpDrafts(id);
         if (view === "mail") render();
       } catch (err) {
         if (!noteUnreachable(err)) authProblem = String(err && err.message || err);

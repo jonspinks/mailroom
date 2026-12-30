@@ -2298,32 +2298,45 @@ pub fn send(
     let raw = build_mime(&from_line(email), mail, &body_html, &images, &attached, &threading, true)?;
     upload_send(&client, &token, &raw, &threading.thread_id).map_err(send_refusal)?;
     if !draft_id.trim().is_empty() {
-        if let Some(draft) = resolve_draft(&client, &token, draft_id) {
-            let _ = call(&client, &token, "DELETE", &format!("{GMAIL}/drafts/{}", seg(&draft)), None);
+        if let Some((draft, message_id)) = resolve_draft(&client, &token, draft_id) {
+            match call(&client, &token, "DELETE", &format!("{GMAIL}/drafts/{}", seg(&draft)), None) {
+                Ok(_) | Err((404, _)) => forget_cached_draft(email, draft_id, &message_id),
+                Err(_) => {}
+            }
         }
     }
     attach::forget(&files.iter().map(|file| file.id.clone()).collect::<Vec<_>>());
     Ok(())
 }
 
-/// A Gmail draft id from either a draft id or the id of the draft's message,
-/// which is what the Drafts folder lists.
-fn resolve_draft(client: &reqwest::blocking::Client, token: &str, id: &str) -> Option<String> {
+/// The Drafts folder lists the message id, not Gmail's draft id. Drop both
+/// once the draft has left the server, or this computer keeps showing it.
+fn forget_cached_draft(email: &str, given: &str, message_id: &str) {
+    let _ = crate::store::forget_messages(email, &[given.to_string(), message_id.to_string()]);
+}
+
+/// A Gmail draft id, and the id of its message, from either one. The Drafts
+/// folder lists the message id.
+fn resolve_draft(client: &reqwest::blocking::Client, token: &str, id: &str) -> Option<(String, String)> {
     let id = id.trim();
     if id.is_empty() || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return None;
     }
-    if call(client, token, "GET", &format!("{GMAIL}/drafts/{}?format=minimal", seg(id)), None).is_ok() {
-        return Some(id.to_string());
+    if let Ok(value) = call(client, token, "GET", &format!("{GMAIL}/drafts/{}?format=minimal", seg(id)), None) {
+        let draft_id = value["id"].as_str().unwrap_or(id).trim().to_string();
+        let message_id = value["message"]["id"].as_str().unwrap_or("").trim().to_string();
+        if !draft_id.is_empty() {
+            return Some((draft_id, message_id));
+        }
     }
     let listed = call(client, token, "GET", &format!("{GMAIL}/drafts?maxResults=500"), None).ok()?;
-    listed["drafts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|draft| draft["message"]["id"].as_str() == Some(id))
-        .and_then(|draft| draft["id"].as_str())
-        .map(String::from)
+    listed["drafts"].as_array().into_iter().flatten().find(|draft| draft["message"]["id"].as_str() == Some(id)).and_then(|draft| {
+        let draft_id = draft["id"].as_str().unwrap_or("").trim().to_string();
+        if draft_id.is_empty() {
+            return None;
+        }
+        Some((draft_id, id.to_string()))
+    })
 }
 
 fn draft_refusal((status, _): (u16, String)) -> String {
@@ -2346,7 +2359,7 @@ pub fn save_draft(email: &str, draft_id: &str, reply_to: &str, mode: Mode, mail:
         message["threadId"] = json!(threading.thread_id);
     }
     let body = json!({ "message": message });
-    if let Some(existing) = resolve_draft(&client, &token, draft_id) {
+    if let Some((existing, _)) = resolve_draft(&client, &token, draft_id) {
         match call(&client, &token, "PUT", &format!("{GMAIL}/drafts/{}", seg(&existing)), Some(&body)) {
             Ok(saved) => return Ok(saved["id"].as_str().unwrap_or(&existing).to_string()),
             Err((404, _)) => {}
@@ -2363,9 +2376,12 @@ pub fn discard_draft(email: &str, draft_id: &str) -> Result<(), String> {
     }
     let token = auth::access_token_for(email)?;
     let client = graph::http_client()?;
-    let Some(draft) = resolve_draft(&client, &token, draft_id) else { return Ok(()) };
+    let Some((draft, message_id)) = resolve_draft(&client, &token, draft_id) else { return Ok(()) };
     match call(&client, &token, "DELETE", &format!("{GMAIL}/drafts/{}", seg(&draft)), None) {
-        Ok(_) | Err((404, _)) => Ok(()),
+        Ok(_) | Err((404, _)) => {
+            forget_cached_draft(email, draft_id, &message_id);
+            Ok(())
+        }
         Err(_) => Err("The draft could not be removed from the server.".into()),
     }
 }
@@ -2658,6 +2674,8 @@ mod tests {
         let cached = vec![at("kept", "2026-10-20T10:00:00Z"), at("archived", "2026-10-21T10:00:00Z"), at("old", "2026-01-01T10:00:00Z")];
         let server: BTreeSet<String> = ["kept".to_string()].into_iter().collect();
         assert_eq!(missing_from(&cached, &server, "2026-09-24T04:00:00.000Z"), vec!["archived".to_string()]);
+        // A drafts folder the server has emptied: every cached row in the window goes.
+        assert_eq!(missing_from(&cached, &BTreeSet::new(), "2026-09-24T04:00:00.000Z"), vec!["kept".to_string(), "archived".to_string()]);
     }
 
     #[test]
