@@ -617,13 +617,13 @@ async function focusAssistWindow() {
       const pending = tauriInvoke("pop_assist", { query });
       if (!pending || !pending.then) {
         try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-        toast("Could not pop out");
+        toast("Could not pop out", { error: true });
         return;
       }
       await pending;
     } catch (e) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
     }
     return;
   }
@@ -632,7 +632,7 @@ async function focusAssistWindow() {
   if (child) child.focus();
   else {
     try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-    toast("Could not pop out");
+    toast("Could not pop out", { error: true });
   }
 }
 
@@ -648,13 +648,13 @@ async function popAssist() {
       const pending = tauriInvoke("pop_assist", { query });
       if (!pending || !pending.then) {
         try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-        toast("Could not pop out");
+        toast("Could not pop out", { error: true });
         return;
       }
       await pending;
     } catch (e) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return;
     }
   } else {
@@ -662,7 +662,7 @@ async function popAssist() {
     const child = window.open(base + "?" + query, "mailroom-assist", "popup=yes,width=420,height=720");
     if (!child) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return;
     }
   }
@@ -725,7 +725,7 @@ function insertAssistText(text, quiet) {
     sel.removeAllRanges();
     sel.addRange(range);
   }
-  document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean) : plainToParagraphs(clean));
+  document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean, false, true) : plainToParagraphs(clean));
   body.dispatchEvent(new Event("input", { bubbles: true }));
   if (!quiet) toast("Inserted into the message.");
   return true;
@@ -1030,7 +1030,7 @@ function bindAssistantKey(provider, label) {
       paintAssistantState();
       toast(label + " key removed");
     } catch (err) {
-      toast(String(err && (err.message || err) || "That key could not be removed."));
+      toast(String(err && (err.message || err) || "That key could not be removed."), { error: true });
     }
   };
 }

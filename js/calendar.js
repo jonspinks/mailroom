@@ -731,7 +731,7 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
       ev.end += mins + grow;
     }
     render();
-    toast("Moved · " + ev.title);
+    toast("Moved · " + ev.title, { error: false });
     return true;
   }
   let scope = "this";
@@ -764,7 +764,7 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
       series = await tauriInvoke("event_series", { email: acct.email, masterId: ev.seriesMasterId });
     } catch (err) {
       render();
-      return toast(String(err && err.message || err || "The series could not be read."));
+      return toast(String(err && err.message || err || "The series could not be read."), { error: true });
     }
     recurrence = shiftedRecurrence(series && series.recurrence, days);
     if (recurrence === undefined) {
@@ -772,14 +772,17 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
       return toast("This series changes day in its editor.");
     }
     eventId = ev.seriesMasterId;
-    from = series.start;
-    to = series.end;
+    // The series' ends come in UTC, and the move is sent in this zone.
+    const first = localFromUtc(series.start, series.allDay);
+    const last = localFromUtc(series.end, series.allDay);
+    from = first ? (series.allDay ? first.iso + "T00:00:00" : localStamp(first.iso, first.minutes)) : "";
+    to = last ? (series.allDay ? last.iso + "T00:00:00" : localStamp(last.iso, last.minutes)) : "";
   }
   const start = shiftedStamp(from, days, mins, allDay);
   const end = shiftedStamp(to, days, mins + grow, allDay);
   if (!start || !end || end <= start) {
     render();
-    return toast("The event could not be moved.");
+    return toast("The event could not be moved.", { error: true });
   }
   // Show the move straight away; the sync that follows puts it right.
   const before = { day: ev.day, start: ev.start, end: ev.end };
@@ -798,9 +801,9 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
   } catch (err) {
     Object.assign(ev, before);
     render();
-    return toast(String(err && err.message || err || "The event could not be moved."));
+    return toast(String(err && err.message || err || "The event could not be moved."), { error: true });
   }
-  toast((scope === "all" ? "Moved the series · " : "Moved · ") + ev.title);
+  toast((scope === "all" ? "Moved the series · " : "Moved · ") + ev.title, { error: false });
   await syncCalendars(ev.account, true);
   if (view === "calendar") render();
   return true;
@@ -810,6 +813,73 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
 // Copy keeps a snapshot, so a paste still works after the event changes or
 // a sync replaces it. Cut keeps the event's id: its paste is a move.
 let calendarClipboard = null;
+
+// The grid's list leaves out the event body (3.5.0): Google sends none and
+// Microsoft a short preview. Whatever copies an event or saves its notes
+// reads the whole text first. Resolves to whether ev.notes is now all of it;
+// when it isn't, nothing may be saved from it.
+const eventNotesRead = new Map();
+const eventNotesMissed = new Map();
+async function loadEventNotes(ev) {
+  if (!ev || !ev.live || !ev.eventId || ev.pending) return true;
+  if (ev.notesWhole) return true;
+  const acct = accounts[ev.account];
+  if (!acct || !acct.signedIn || !inDesktop()) return false;
+  try {
+    const notes = await tauriInvoke("event_notes", { email: acct.email, eventId: ev.eventId });
+    if (typeof notes !== "string") return false;
+    eventNotesRead.set(ev.account + "|" + ev.eventId, { notes, at: Date.now() });
+    ev.notes = notes;
+    ev.notesWhole = true;
+    return true;
+  } catch (err) {
+    eventNotesMissed.set(ev.account + "|" + ev.eventId, Date.now());
+    return false;
+  }
+}
+
+// A Zoom or Webex link is often only in the body, so Join had gone from
+// those meetings. The notes of the next few meetings of today are read
+// ahead, and kept through a sync, which brings the short list again.
+const NOTES_AHEAD = 4;
+const NOTES_AHEAD_KEPT_MS = 15 * 60000;
+// A body that could not be read is not asked for again for a while.
+const NOTES_AHEAD_RETRY_MS = 5 * 60000;
+function keepNotesRead() {
+  if (!eventNotesRead.size) return;
+  const now = Date.now();
+  events.concat(allday).forEach(ev => {
+    if (!ev.live || !ev.eventId || ev.notesWhole) return;
+    const got = eventNotesRead.get(ev.account + "|" + ev.eventId);
+    if (!got || now - got.at > NOTES_AHEAD_KEPT_MS) return;
+    ev.notes = got.notes;
+    ev.notesWhole = true;
+  });
+}
+let notesAheadBusy = false;
+async function readNotesAhead() {
+  if (sideWindow || !inDesktop() || notesAheadBusy) return;
+  keepNotesRead();
+  const now = Date.now();
+  const today = dayFromDate(todayDate());
+  const due = events
+    .filter(ev => ev.live && ev.eventId && !ev.pending && !ev.notesWhole && ev.day === today && ev.start != null && !ev.hidden && ev.response !== "declined"
+      && !meetingLink(ev) && eventStart(ev) + Math.max(0, ev.end - ev.start) * 60000 > now
+      && !(now - (eventNotesMissed.get(ev.account + "|" + ev.eventId) || 0) < NOTES_AHEAD_RETRY_MS))
+    .sort((a, b) => a.start - b.start)
+    .slice(0, NOTES_AHEAD);
+  if (!due.length) return;
+  notesAheadBusy = true;
+  try {
+    for (const ev of due) await loadEventNotes(ev);
+  } finally {
+    notesAheadBusy = false;
+  }
+  keepNotesRead();
+  refreshJoinable();
+}
+// Started once the page has loaded: this file runs before the events exist.
+window.addEventListener("load", () => setInterval(readNotesAhead, 10 * 1000));
 
 function eventSnapshot(ev, kind) {
   const allDay = kind === "all" || ev.start == null;
@@ -851,11 +921,15 @@ function eventCopySeed(snap, day, start, withPeople) {
 
 // Duplicate: the editor, prefilled, same day and time. The people are
 // copied too, but nothing is sent until Save, with them in sight.
-function duplicateEvent(id, kind) {
+async function duplicateEvent(id, kind) {
   const ev = findCalendarEvent(id, kind);
   if (!ev) return;
+  const whole = await loadEventNotes(ev);
   const snap = eventSnapshot(ev, kind);
+  // Half the notes would be saved as if they were all of them.
+  if (!whole) snap.notes = "";
   openEventForm(eventCopySeed(snap, ev.day, snap.start, true));
+  if (!whole) toast("The notes could not be read, so the copy has none.", { error: true });
 }
 
 function copyCalendarEvent(id, kind, cut) {
@@ -865,8 +939,13 @@ function copyCalendarEvent(id, kind, cut) {
   if (cut && ev.live && ev.organizer && !ev.isOrganizer && !youOrganize(ev) && (ev.attendees || []).length) {
     return toast("Only the organiser can move this meeting. Copy it instead.");
   }
-  calendarClipboard = { cut: !!cut, id: ev.id, kind, snap: eventSnapshot(ev, kind) };
-  toast((cut ? "Cut · " : "Copied · ") + ev.title + ". Pick a day or time and press Ctrl+V.");
+  const clip = calendarClipboard = { cut: !!cut, id: ev.id, kind, snap: eventSnapshot(ev, kind) };
+  // The whole notes follow; a paste waits for them (see loadEventNotes).
+  clip.ready = cut ? Promise.resolve() : loadEventNotes(ev).then(whole => {
+    clip.snap.notes = whole ? ev.notes || "" : "";
+    clip.notesLost = !whole;
+  });
+  toast((cut ? "Cut · " : "Copied · ") + ev.title + ". Pick a day or time and press Ctrl+V.", { error: false });
 }
 
 // Where a paste lands: the keyboard's place in the grid (#200). In Month
@@ -899,9 +978,15 @@ async function pasteCalendarEvent(withPeople) {
     }
     return;
   }
+  await clip.ready;
   const seed = eventCopySeed(clip.snap, at.day, at.start, withPeople);
+  const lost = clip.notesLost ? " · without its notes, which could not be read" : "";
   // With people, the editor shows who will be invited before anything is sent.
-  if (withPeople) return openEventForm(seed);
+  if (withPeople) {
+    openEventForm(seed);
+    if (lost) toast("The notes could not be read, so the copy has none.", { error: true });
+    return;
+  }
   const calId = findCalendar(seed.calendar) ? seed.calendar : preferredCalendarId();
   const owner = accountForCalendar(calId);
   if (!owner) return toast("There is no calendar to paste into.");
@@ -925,7 +1010,7 @@ async function pasteCalendarEvent(withPeople) {
     }, whole ? {} : { start: seed.start, end: seed.end });
     (whole ? allday : events).push(made);
     render();
-    toast("Pasted · " + seed.title, { label: "Undo", run: () => {
+    toast("Pasted · " + seed.title + lost, { label: "Undo", run: () => {
       const list = whole ? allday : events;
       const i = list.indexOf(made);
       if (i >= 0) list.splice(i, 1);
@@ -957,10 +1042,10 @@ async function pasteCalendarEvent(withPeople) {
   } catch (err) {
     dropPendingEvent(standIn);
     render();
-    return toast("The event wasn't pasted: " + String(err && err.message || err || "it could not be saved."));
+    return toast("The event wasn't pasted: " + String(err && err.message || err || "it could not be saved."), { error: true });
   }
   pendingEntries(standIn).forEach(e => { e.pendingSaved = Date.now(); });
-  toast("Pasted · " + seed.title, { label: "Undo", run: async () => {
+  toast("Pasted · " + seed.title + lost, { label: "Undo", run: async () => {
     if (!made) return;
     const hidden = hideLiveEvents(e => e.account === owner[0] && String(e.eventId || e.id).split("@")[0] === made);
     dropPendingEvent(standIn);
@@ -970,7 +1055,7 @@ async function pasteCalendarEvent(withPeople) {
     } catch (err) {
       hidden.restore();
       render();
-      return toast(String(err && err.message || err || "The pasted event could not be removed."));
+      return toast(String(err && err.message || err || "The pasted event could not be removed."), { error: true });
     }
     try { await syncCalendars(owner[0], true); } finally { hidden.done(); }
     if (view === "calendar") render();
@@ -1249,6 +1334,7 @@ document.addEventListener("keydown", ev => {
 });
 
 function renderCalendar() {
+  keepNotesRead();
   eventDaysPaint = bucketEventDays();
   try {
     renderCalendarGrid();
@@ -1600,7 +1686,7 @@ function deleteCalendarEvent(id, kind) {
   const title = source[index].title;
   if (source[index].live) dismissedLive.add(String(source[index].id).split("@")[0]);
   source.splice(index, 1);
-  toast("Deleted · " + title);
+  toast("Deleted · " + title, { error: false });
   render();
 }
 
@@ -1690,10 +1776,10 @@ async function deleteLiveEvent(ev) {
   } catch (err) {
     hidden.restore();
     if (view === "calendar") render();
-    toast(String(err && err.message || err || "The event could not be removed."));
+    toast(String(err && err.message || err || "The event could not be removed."), { error: true });
     return;
   }
-  toast(how === "cancel" ? "Meeting cancelled · " + ev.title : how === "decline" ? "Declined · " + ev.title : "Deleted · " + ev.title);
+  toast(how === "cancel" ? "Meeting cancelled · " + ev.title : how === "decline" ? "Declined · " + ev.title : "Deleted · " + ev.title, { error: false });
   // Kept hidden until a sync from after the delete, so one already on its
   // way can't bring it back for a moment.
   try { await syncCalendars(ev.account, true); } finally { hidden.done(); }
@@ -1908,6 +1994,49 @@ function eventSpan(seed) {
   return { day, endDay, start: a.getHours() * 60 + a.getMinutes(), end };
 }
 
+// "All events in the series" saves to the series, and the form holds the
+// occurrence that was opened: its date is not the series' first day, and an
+// exception's time is not the series' time. Saved as the form has it, every
+// earlier occurrence was cut off (2.9.4). So the series keeps its own start,
+// moved by as many days as the date was; the form's times only when they
+// were changed; and its own repeat unless that was changed. Null when the
+// series can't be moved that way.
+function seriesChanges(job, repeatShown) {
+  const { form, seed, dayNum, whole, begin, finish } = job;
+  const series = seed.series;
+  const first = localFromUtc(series.start, series.allDay);
+  const last = localFromUtc(series.end, series.allDay);
+  const firstDay = first ? dayFromIso(first.iso) : null;
+  const lastDay = last ? dayFromIso(last.iso) : null;
+  if (firstDay == null || lastDay == null) return null;
+  const days = dayNum - seed.day;
+  const lastForm = job.endDayNum == null ? dayNum : job.endDayNum;
+  const retimed = whole !== !!seed.allDay || lastForm !== dayNum || (!whole && (begin !== seed.start || finish !== seed.end));
+  const startIso = isoFromDay(firstDay + days);
+  const out = {};
+  if (retimed) {
+    const endIso = isoFromDay(firstDay + days + lastForm - dayNum);
+    out.start = whole ? startIso : localStamp(startIso, begin);
+    out.end = whole ? nextDayIso(endIso) : finish >= 24 * 60 ? localStamp(nextDayIso(endIso), 0) : localStamp(endIso, finish);
+    out.allDay = whole;
+  } else {
+    const endIso = isoFromDay(lastDay + days);
+    out.start = series.allDay ? startIso : localStamp(startIso, first.minutes);
+    out.end = series.allDay ? endIso : localStamp(endIso, last.minutes);
+    out.allDay = !!series.allDay;
+  }
+  // The repeat is compared on the day it opened with, so a new date alone
+  // doesn't count as a new repeat.
+  const asked = repeatShown ? JSON.stringify(recurrenceFromForm(form, isoFromDay(seed.day))) : seed.repeatOpened;
+  if (asked !== seed.repeatOpened) out.recurrence = recurrenceFromForm(form, startIso);
+  else if (days) {
+    const moved = shiftedRecurrence(series.recurrence, days);
+    if (moved === undefined && !repeatShown) return null;
+    out.recurrence = moved === undefined ? recurrenceFromForm(form, startIso) : moved;
+  }
+  return out;
+}
+
 async function saveLiveEvent(job) {
   const { form, seed, owner, calId, title, dayNum, whole, begin, finish, people, reply, invite, fail } = job;
   const acct = accounts[owner];
@@ -1928,17 +2057,14 @@ async function saveLiveEvent(job) {
   };
   const editing = !!seed.id;
   if (editing && inRecurringSeries(seed)) {
-    const scope = await chooseSeriesScope("Save", title);
+    // Without the series the form shows neither its repeat nor its first
+    // day, and a save to it would write this occurrence's over both. So
+    // when it could not be read at open, only this event can be saved.
+    const scope = seed.series
+      ? await chooseSeriesScope("Save", title)
+      : await chooseDialog("Save a repeating event", "The series could not be read, so only this event can be saved. Open the event again to change the series.", [{ value: "this", label: "This event", primary: true }]);
     if (!scope) return;
     seed.scope = scope;
-    if (scope !== "this" && !seed.series) {
-      try {
-        seed.series = await tauriInvoke("event_series", { email: acct.email, masterId: seed.seriesMasterId });
-      } catch (err) {
-        fail(String(err && err.message || err || "The series could not be read."));
-        return;
-      }
-    }
   }
   // An event over several days is shown a day at a time, and the form holds
   // one day of it. Saved as that, a title change would cut a three-day event
@@ -1947,13 +2073,15 @@ async function saveLiveEvent(job) {
   // The form holds both ends of a spanning event (#71), so what it says is
   // saved as it is.
   const notes = String(data.get("notes") || "").trim();
-  if (!editing || notes !== String(seed.notes || "").trim()) fields.notes = notes;
+  if (!editing || (seed.notesLoaded !== false && notes !== String(seed.notes || "").trim())) fields.notes = notes;
   const emails = list => list.map(p => String(p.email).toLowerCase()).sort().join(",");
   if (!editing ? people.length : emails(people) !== emails(seed.attendees || [])) {
     fields.attendees = people.map(p => ({ email: p.email, name: p.name }));
   }
   const repeatRow = document.getElementById("repeat-row");
   const repeating = repeatRow && !repeatRow.hidden ? recurrenceFromForm(form, iso) : undefined;
+  const wholeSeries = editing && seed.scope === "all" ? seriesChanges(job, repeating !== undefined) : null;
+  if (editing && seed.scope === "all" && !wholeSeries) return fail("The series could not be moved to that day. Change its repeat as well, or save this event only.");
   const reminderPick = Number(form.querySelector("[name=reminder]").value);
   if (!editing || reminderPick !== seed.reminder) fields.reminder = reminderPick;
   const teamsBox = form.querySelector("[name=teams]");
@@ -2002,12 +2130,15 @@ async function saveLiveEvent(job) {
     if (!editing) {
       await call(null, calId, repeating ? { recurrence: repeating } : {});
     } else if (seed.scope === "all") {
-      await call(seed.seriesMasterId, null, { recurrence: repeating === undefined ? null : repeating });
+      await call(seed.seriesMasterId, null, wholeSeries);
     } else if (seed.scope === "following") {
       const ended = await tauriInvoke("end_series_before", { email: acct.email, masterId: seed.seriesMasterId, date: isoFromDay(seed.day) });
       if (ended) {
         // The rest of the series becomes a new series from this date.
-        const all = Object.assign({}, fields, { notes, attendees: people.map(p => ({ email: p.email, name: p.name })) });
+        const all = Object.assign({}, fields, { attendees: people.map(p => ({ email: p.email, name: p.name })) });
+        // The new series needs the whole notes, not the preview the editor had.
+        if (seed.notesLoaded === false) all.notes = await tauriInvoke("event_notes", { email: acct.email, eventId: String(seed.eventId || seed.id).split("@")[0] });
+        else all.notes = notes;
         await tauriInvoke("save_event", { email: acct.email, eventId: null, calendarId: calId, fields: Object.assign(all, repeating ? { recurrence: repeating } : {}) });
       } else {
         await call(seed.seriesMasterId, null, { recurrence: repeating === undefined ? null : repeating });
@@ -2115,7 +2246,7 @@ function forwardMeetingDialog(ev, kind, acct, eventId) {
       return;
     }
     close();
-    toast("Forwarded · " + (ev.title || "Meeting") + " to " + to.map(recipientLabel).join(", "));
+    toast("Forwarded · " + (ev.title || "Meeting") + " to " + to.map(recipientLabel).join(", "), { error: false });
     if (google) syncCalendars(ev.account, view === "calendar").then(() => { if (view === "calendar") render(); }).catch(() => {});
   });
   toInput.focus();
@@ -2154,13 +2285,11 @@ async function openEventEditor(id, kind) {
   const ev = findCalendarEvent(id, kind);
   if (!ev || eventBusySaving(ev)) return;
   // The grid kept the short preview. The editor needs the letter, and a
-  // save sends whatever notes it was given, so load them first.
-  if (ev.live && ev.eventId && accounts[ev.account] && accounts[ev.account].signedIn) {
-    try {
-      const notes = await tauriInvoke("event_notes", { email: accounts[ev.account].email, eventId: ev.eventId });
-      if (typeof notes === "string") ev.notes = notes;
-    } catch (err) {}
-  }
+  // save sends whatever notes it was given, so load them first. When they
+  // can't be read the editor shows what there is and never saves it: the
+  // preview would be written over the whole text.
+  ev.notesWhole = false;
+  const notesLoaded = await loadEventNotes(ev);
   const options = {};
   // How it repeats is shown in the editor. Whether a save changes this event
   // or the series is asked when you save, not before you have changed anything (#291).
@@ -2175,6 +2304,7 @@ async function openEventEditor(id, kind) {
     title: ev.title,
     where: ev.where || "",
     notes: ev.notes || "",
+    notesLoaded,
     day: ev.day,
     start: ev.start,
     end: ev.end,
@@ -2596,7 +2726,7 @@ async function openServerEvent(hit) {
     ev = loaded();
   }
   if (ev) openEventEditor(ev.id, ev.start == null ? "all" : "timed");
-  else toast("“" + hit.title + "” could not be opened.");
+  else toast("“" + hit.title + "” could not be opened.", { error: true });
 }
 
 // ---- The results pane (2.3.3) ----

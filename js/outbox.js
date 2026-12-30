@@ -292,7 +292,7 @@ async function retryPending(id) {
     if (sure !== "yes" || !message.pendingSend || message.sending) return;
   }
   if (message.sendError === SEND_AGAIN && accountNeedsSignIn(message.account)) {
-    toast(SEND_AGAIN);
+    toast(SEND_AGAIN, { error: true });
     return;
   }
   // The original has gone: sending again means sending it without the
@@ -344,8 +344,12 @@ function ownsOutbox() {
 
 let outboxSaveWarned = false;
 let outboxChain = Promise.resolve(true);
+// True while the saved Outbox has not been read (see restoreOutbox). Nothing
+// is written over it until it has: what is waiting in it would be lost.
+let outboxUnread = false;
 function rememberOutbox() {
   if (!ownsOutbox()) return Promise.resolve(true);
+  if (outboxUnread) return restoreOutbox().then(read => (read ? rememberOutbox() : false));
   const rows = messages.filter(m => m.pendingSend && String(m.id || "").startsWith("out-")).map(m => ({
     id: m.id,
     account: m.account,
@@ -385,7 +389,7 @@ function rememberOutbox() {
       // that stops a second send (#285).
       if (!outboxSaveWarned) {
         outboxSaveWarned = true;
-        toast("The Outbox could not be saved on this computer. It stays here, and it will not be sent until it can be saved.");
+        toast("The Outbox could not be saved on this computer. It stays here, and it will not be sent until it can be saved.", { error: true });
       }
       return false;
     }
@@ -396,11 +400,37 @@ function rememberOutbox() {
   return job;
 }
 
-async function restoreOutbox() {
-  if (!ownsOutbox()) return;
+// Resolves to whether the saved Outbox was read. A read that fails is not an
+// empty Outbox: it used to be taken for one, the next send saved only
+// itself, and mail that had been waiting was gone. Now nothing is saved
+// until the read works; it is tried again every half minute and before each
+// save, and what was queued meanwhile is kept alongside what was waiting.
+let outboxReadTimer = 0;
+let outboxReading = null;
+function restoreOutbox() {
+  if (!ownsOutbox()) return Promise.resolve(false);
+  if (!outboxReading) outboxReading = readSavedOutbox().finally(() => { outboxReading = null; });
+  return outboxReading;
+}
+
+async function readSavedOutbox() {
+  let text = "";
+  try {
+    text = await storeRead("outbox", true);
+  } catch (err) {
+    if (!outboxUnread) toast("The Outbox could not be read on this computer. Mail that was waiting to be sent is not shown yet, and nothing new is sent until it can be read. Mailroom keeps trying.", { error: true });
+    outboxUnread = true;
+    if (!outboxReadTimer) outboxReadTimer = setInterval(restoreOutbox, 30 * 1000);
+    return false;
+  }
+  const late = outboxUnread;
+  outboxUnread = false;
+  clearInterval(outboxReadTimer);
+  outboxReadTimer = 0;
   let rows = [];
-  try { rows = JSON.parse(await storeRead("outbox") || "[]"); } catch (e) { return; }
-  if (!Array.isArray(rows)) return;
+  try { rows = JSON.parse(text || "[]"); } catch (e) { rows = []; }
+  if (!Array.isArray(rows)) rows = [];
+  const before = messages.length;
   rows.forEach(row => {
     if (!row || !row.id || !accounts[row.account] || messages.some(m => m.id === row.id)) return;
     const mailbox = String(accounts[row.account].email || "").toLowerCase();
@@ -460,6 +490,14 @@ async function restoreOutbox() {
     armPendingTimer();
     refreshAuthBanner();
   }
+  if (late) {
+    // What was queued while it could not be read joins what was waiting.
+    const found = messages.length - before;
+    toast(found ? (found === 1 ? "The Outbox was read. One message was waiting in it." : "The Outbox was read. " + found + " messages were waiting in it.") : "The Outbox was read.", { error: false });
+    if (messages.some(m => m.pendingSend && String(m.id || "").startsWith("out-"))) rememberOutbox();
+    if (view === "mail") render();
+  }
+  return true;
 }
 
 function finishLocalSend(message) {
@@ -494,7 +532,7 @@ function finishLocalSend(message) {
     if (selected === message.id) selected = null;
     loadScheduled(message.account);
     toast("Scheduled for " + scheduledWhen(message.sendLater) + ". It waits in Outbox until then.");
-  } else toast(message.meeting ? "Invite sent · " + message.meeting.title : "Sent from " + name);
+  } else toast(message.meeting ? "Invite sent · " + message.meeting.title : "Sent from " + name, { error: false });
   loadedLiveFolders.delete(message.account + "\nsent");
   if (box === "outbox" && selected === message.id) box = "sent";
   if (view === "mail") {
@@ -564,7 +602,7 @@ async function cancelScheduled(accountId, id, btn) {
   } catch (err) {
     cancellingScheduled.delete(key);
     if (btn) btn.disabled = false;
-    toast(String(err && err.message || err || "The send was not cancelled."));
+    toast(String(err && err.message || err || "The send was not cancelled."), { error: true });
     return loadScheduled(accountId);
   }
   cancellingScheduled.delete(key);
@@ -583,6 +621,7 @@ async function cancelScheduled(accountId, id, btn) {
 // the forward keeps every file rather than dropping them all.
 const forwardFilesUnknown = new Set();
 
+const OUTBOX_NOT_SAVED = "The Outbox could not be saved on this computer.";
 const CLOSED_MID_SEND = "Mailroom closed while this was sending, so it may have been sent. Look in Sent before sending it again.";
 
 function originalGone(text) {
@@ -605,7 +644,7 @@ async function deliverPending(message) {
     message.sendError = wrongMailbox ? "This was written from another account." : "That account is not signed in.";
     message.time = "Outbox";
     rememberOutbox();
-    toast(message.sendError);
+    toast(message.sendError, { error: true });
     return;
   }
   message.sending = true;
@@ -618,6 +657,12 @@ async function deliverPending(message) {
     message.sending = false;
     message.sendStarted = 0;
     message.time = "Outbox";
+    // Not left as "Sending in 0 seconds" with nothing to press: Send again
+    // saves it again, and sends it once that works.
+    message.sendError = OUTBOX_NOT_SAVED;
+    message.preview = OUTBOX_NOT_SAVED.slice(0, 90);
+    if (view === "mail") render();
+    stopPendingTimerIfIdle();
     return;
   }
   const when = document.querySelector('.row[data-id="' + CSS.escape(message.id) + '"] .when');
@@ -677,7 +722,7 @@ async function deliverPending(message) {
       refreshAuthBanner();
     }
     rememberOutbox();
-    toast(text);
+    toast(text, { error: true });
     if (view === "mail") render();
     stopPendingTimerIfIdle();
   });
