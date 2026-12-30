@@ -841,7 +841,7 @@ function hideLiveEvents(match) {
 function eventBusySaving(ev) {
   if (!ev || !ev.pending) return false;
   render();
-  toast("Still saving this event…");
+  toast("Still saving this event…", { error: false });
   return true;
 }
 
@@ -1608,11 +1608,11 @@ function bindAlertSetting(body) {
 function alertFromSender(id) {
   const msg = messageById(id);
   const email = msg && String(msg.email || "").trim().toLowerCase();
-  if (!email || alertValueError("sender", email)) return toast("That message has no sender address.");
+  if (!email || alertValueError("sender", email)) return toast("That message has no sender address.", { error: true });
   const before = alertList();
   const made = addAlert({ kind: "sender", value: email });
-  if (before.some(e => e.id === made.id)) return toast("Mail from " + email + " already alerts you.");
-  toast("Mail from " + email + " will always alert you", { label: "Undo", run: () => saveAlertList(alertList().filter(e => e.id !== made.id)) });
+  if (before.some(e => e.id === made.id)) return toast("Mail from " + email + " already alerts you.", { error: false });
+  toast("Mail from " + email + " will always alert you", { error: false, label: "Undo", run: () => saveAlertList(alertList().filter(e => e.id !== made.id)) });
 }
 
 // ---- Quiet hours (2.5) ----
@@ -1724,7 +1724,7 @@ function bindQuietSetting(body) {
     });
     box.hidden = !on.checked;
   };
-  on.onchange = () => { save(); toast(on.checked ? "Quiet hours on" : "Quiet hours off"); };
+  on.onchange = () => { save(); toast(on.checked ? "Quiet hours on" : "Quiet hours off", { error: false }); };
   box.querySelectorAll("select, input").forEach(el => { el.onchange = save; });
 }
 
@@ -1882,7 +1882,7 @@ async function pollMail() {
 // Check every account now, from the button or F5.
 async function checkMailNow() {
   const btn = document.getElementById("check-mail");
-  if (!inDesktop()) return toast("Checking for mail needs a signed-in account.");
+  if (!inDesktop()) return toast("Checking for mail needs a signed-in account.", { error: false });
   if (mailPolling || (btn && btn.classList.contains("spinning"))) return;
   const before = new Set(messages.filter(m => m.live && messageBox(m) === "inbox").map(m => m.id));
   if (btn) { btn.classList.add("spinning"); btn.disabled = true; }
@@ -1893,7 +1893,7 @@ async function checkMailNow() {
     if (btn) { btn.classList.remove("spinning"); btn.disabled = false; }
   }
   const fresh = messages.filter(m => m.live && messageBox(m) === "inbox" && !before.has(m.id) && accountInProfile(m.account)).length;
-  toast(fresh ? (fresh === 1 ? "1 new message" : fresh + " new messages") : "Up to date");
+  toast(fresh ? (fresh === 1 ? "1 new message" : fresh + " new messages") : "Up to date", { error: false });
 }
 
 let mailTimersStarted = false;

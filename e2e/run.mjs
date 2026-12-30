@@ -258,17 +258,46 @@ test("a notice is an error when its caller says so, the same error is counted on
       errorOf("Why the launch failed · In 5 min"),
       errorOf("Why the launch failed", { error: false }),
       errorOf("The folder could not be made."),
+      errorOf("The folder could not be made.", { error: true }),
       errorOf("Kiln schedule", { error: true })
     ];
     document.querySelectorAll(".toast").forEach(el => el.remove());
-    for (let i = 0; i < 3; i++) toast("Could not reach Microsoft Graph.");
+    for (let i = 0; i < 3; i++) toast("Could not reach Microsoft Graph.", { error: true });
     const same = [...document.querySelectorAll(".toast-error")].map(el => [el._text, el._count, (el.querySelector(".toast-count") || {}).textContent]);
     for (let i = 1; i <= 6; i++) toast("Error " + i, { error: true });
     return { guesses, same, kept: [...document.querySelectorAll(".toast-error")].map(el => el._text) };
   });
-  same(got.guesses, [false, false, false, false, false, true, true], "a title that reads like an error is not one; a caller can say either way");
+  same(got.guesses, [false, false, false, false, false, false, true, true], "the words decide nothing: a notice is an error only when its caller says so");
   same(got.same, [["Could not reach Microsoft Graph.", 3, "×3"]], "the same error three times is one notice, counted");
   same(got.kept, ["Error 3", "Error 4", "Error 5", "Error 6"], "the oldest errors go past four");
+});
+
+test("a folder named like an error is made with an ordinary notice that goes away, and what the server refuses stays until dismissed (#392)", { fake: true }, async ({ p, calls }) => {
+  await wait(400);
+  const acct = await p.evaluate(() => Object.keys(accounts)[0]);
+  const make = async name => {
+    await p.evaluate(a => { newFolder(a, ""); }, acct); await wait(200);
+    await p.type("#name-dialog-input", name);
+    await p.keyboard.press("Enter"); await wait(400);
+  };
+  const shown = () => p.$$eval(".toast", els => els.map(el => [el.firstChild.textContent, el.classList.contains("toast-error"), el.getAttribute("role"), !!el.querySelector(".toast-dismiss")]));
+  const name = "Why the launch failed and cannot ship";
+  await make(name);
+  same((await calls("create_folder")).map(c => c.name), [name], "the folder is made");
+  same(await shown(), [["Made the folder " + name, false, null, false]], "and the notice is an ordinary one, whatever the name says");
+  await wait(4500);
+  same(await shown(), [], "which goes away by itself");
+  // The refusal has none of the words an error used to be known by.
+  await p.evaluate(() => { window.__folderError = "That name is taken."; });
+  await make("Quotes");
+  same(await shown(), [["That name is taken.", true, "alert", true]], "a refusal is an error, whatever its words");
+  await wait(4500);
+  same(await shown(), [["That name is taken.", true, "alert", true]], "and stays");
+  await p.click(".toast-error .toast-dismiss"); await wait(100);
+  same(await shown(), [], "until it is dismissed");
+  // No caller is left that says nothing; one that did would not be guessed at.
+  await p.evaluate(name => toast(name + ": it failed, and cannot be saved."), name);
+  same((await shown()).map(t => t.slice(1)), [[false, null, false]], "nothing is read into the words of a notice that does not say");
 });
 
 test("/ searches mail: a word that names a command is searched for, and only Ctrl+K arms a command", { fake: true }, async ({ p, calls, clear }) => {
@@ -3397,7 +3426,7 @@ test("undo is a stack, and an error stays until it is dismissed (#286)", { fake:
   await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(300);
   await p.keyboard.down("Control"); await p.keyboard.press("z"); await p.keyboard.up("Control"); await wait(300);
   same(await p.evaluate(() => [messageBox(messages.find(m => m.id === "m3")), messageBox(messages.find(m => m.id === "m1"))]), ["inbox", "inbox"], "Ctrl+Z walks back both");
-  await p.evaluate(() => toast("The folder could not be made."));
+  await p.evaluate(() => toast("The folder could not be made.", { error: true }));
   const err = await p.evaluate(() => {
     const el = document.getElementById("toast");
     return { role: el.getAttribute("role"), text: el.textContent, dismiss: !!el.querySelector("[aria-label=Dismiss]") };

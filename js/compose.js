@@ -171,7 +171,7 @@ async function spellingAllowsSend(form, fromId) {
   if (choice === "send") return true;
   if (choice !== "fix-send") return false;
   if (!applySpellingFixes(form, wrong)) {
-    toast("No suggestion to apply.");
+    toast("No suggestion to apply.", { error: false });
     return false;
   }
   return true;
@@ -536,10 +536,10 @@ function renderTemplates(body) {
       e.preventDefault();
       const data = new FormData(e.target);
       const name = String(data.get("name") || "").trim();
-      if (!name) return toast(edit.part ? "Give the Quick Part a name." : "Give the template a name.");
+      if (!name) return toast(edit.part ? "Give the Quick Part a name." : "Give the template a name.", { error: false });
       if (edit.part) {
         const html = body.querySelector("#template-body").innerHTML;
-        if (!plainFromHtml(html).trim()) return toast("Write the text first.");
+        if (!plainFromHtml(html).trim()) return toast("Write the text first.", { error: false });
         const same = partNamed(name, edit.id);
         if (same && !window.confirm("Replace the Quick Part " + same.name + "?")) return;
         if (upsertPart({ id: edit.id, name, html })) { editingTemplate = null; toast("Saved — " + name, { error: false }); render(); }
@@ -1724,10 +1724,10 @@ function messageAsMarkdown(message) {
 
 async function copyMarkdownText(text) {
   const value = String(text || "").trim();
-  if (!value) { toast("Nothing to copy."); return; }
+  if (!value) { toast("Nothing to copy.", { error: false }); return; }
   try {
     await navigator.clipboard.writeText(value);
-    toast("Copied as Markdown.");
+    toast("Copied as Markdown.", { error: false });
   } catch (e) {
     toast("That could not be copied.", { error: true });
   }
@@ -3001,7 +3001,7 @@ function bindCompose(root, ctx) {
       let fits = false;
       try { fits = await sizeInlinePicture(img, isResizablePicture(file.type) ? size : "original", body); } catch (err) { fits = false; }
       if (!fits) {
-        toast("That picture is too large to put in the message. Attach it instead, or pick a smaller size.");
+        toast("That picture is too large to put in the message. Attach it instead, or pick a smaller size.", { error: true });
         continue;
       }
       let range = pictureRange && write.contains(pictureRange.startContainer) ? pictureRange : null;
@@ -3134,7 +3134,7 @@ function bindCompose(root, ctx) {
     }
     const size = btn.dataset.picSize;
     const fits = await sizeInlinePicture(img, size, body).catch(() => false);
-    if (!fits) toast("At that size the pictures are too large for the message. Pick a smaller size, or attach it.");
+    if (!fits) toast("At that size the pictures are too large for the message. Pick a smaller size, or attach it.", { error: true });
     if (img.isConnected) showBar(img);
     changed();
   });
@@ -3225,7 +3225,7 @@ function bindCompose(root, ctx) {
         const already = Object.values(staged).reduce((sum, item) => sum + (Number(item.size) || 0), 0);
         const adding = picked.reduce((sum, file) => sum + file.size, 0);
         if (already + adding > ATTACH_LIMIT) {
-          toast("That is too much to attach. Microsoft accepts up to 35 MB in one message.");
+          toast("That is too much to attach. Microsoft accepts up to 35 MB in one message.", { error: true });
           return;
         }
       }
@@ -3487,7 +3487,7 @@ function bindCompose(root, ctx) {
         if (kept) toast("Saved — " + kept, { error: false });
       } : null,
       manage: () => {
-        if (popCompose) return toast("Quick Parts are in Settings > Templates in the main window.");
+        if (popCompose) return toast("Quick Parts are in Settings > Templates in the main window.", { error: false });
         settingsPage = "templates";
         editingTemplate = null;
         setView("settings");
@@ -3505,7 +3505,7 @@ function bindCompose(root, ctx) {
     if (!node || !write.contains(node)) return;
     e.preventDefault();
     const hit = node.nodeType === 3 ? partBefore(node.data.slice(0, sel.anchorOffset)) : null;
-    if (!hit) return toast(loadParts().length ? "No Quick Part by that name" : "No Quick Parts yet: select text, then Quick Parts in the format bar");
+    if (!hit) return toast(loadParts().length ? "No Quick Part by that name" : "No Quick Parts yet: select text, then Quick Parts in the format bar", { error: false });
     const range = document.createRange();
     range.setStart(node, sel.anchorOffset - hit.length);
     range.setEnd(node, sel.anchorOffset);
@@ -3913,7 +3913,7 @@ function bindCompose(root, ctx) {
       if (ev.target.closest("[data-template-save]")) {
         closeT();
         const write = body.querySelector(".body-write") || body;
-        if (!plainFromHtml(write.innerHTML).trim()) return toast("Write the message first, then save it as a template.");
+        if (!plainFromHtml(write.innerHTML).trim()) return toast("Write the message first, then save it as a template.", { error: false });
         const name = window.prompt("Name this template", (form.querySelector("#compose-subject") || {}).value || "");
         if (!name || !name.trim()) return;
         if (upsertTemplate({ name, subject: (form.querySelector("#compose-subject") || {}).value || "", html: write.innerHTML })) toast("Saved as a template — " + name.trim(), { error: false });
@@ -3923,7 +3923,7 @@ function bindCompose(root, ctx) {
         closeT();
         settingsPage = "templates";
         editingTemplate = null;
-        if (popCompose) { toast("Templates are in Settings in the main window."); return; }
+        if (popCompose) { toast("Templates are in Settings in the main window.", { error: false }); return; }
         setView("settings");
       }
     });
@@ -3981,7 +3981,7 @@ function bindCompose(root, ctx) {
       if (ev.target.closest("[data-signature-manage]")) {
         closeS();
         settingsPage = "signatures";
-        if (popCompose) { toast("Signatures are in Settings in the main window."); return; }
+        if (popCompose) { toast("Signatures are in Settings in the main window.", { error: false }); return; }
         setView("settings");
       }
     });
@@ -3989,7 +3989,7 @@ function bindCompose(root, ctx) {
   const laterBtn = form.querySelector("#send-later");
   if (laterBtn) laterBtn.onclick = async () => {
     const problem = recipientProblem(form);
-    if (problem) { problem.field.setAttribute("aria-invalid", "true"); problem.field.focus(); return toast(problem.text); }
+    if (problem) { problem.field.setAttribute("aria-invalid", "true"); problem.field.focus(); return toast(problem.text, { error: false }); }
     // Gmail has no scheduled send, so Mailroom holds the message itself (#69).
     const gmail = isGoogleAccount(fromAccountId(formFromValue(form)));
     const note = gmail
@@ -4004,7 +4004,7 @@ function bindCompose(root, ctx) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (form.querySelector("#compose-files [data-staging]")) {
-      toast("Wait a moment. A file is still being attached.");
+      toast("Wait a moment. A file is still being attached.", { error: false });
       return;
     }
     // Send later sets this just for the submit; keep it across the check.
@@ -4015,7 +4015,7 @@ function bindCompose(root, ctx) {
       const box = problem.field.closest(".field, label");
       if (box && box.hidden) box.hidden = false;
       problem.field.focus();
-      toast(problem.text);
+      toast(problem.text, { error: false });
       return;
     }
     if (form.dataset.checking) return;

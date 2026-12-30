@@ -42,7 +42,7 @@ function saveSteps(list) {
     localStorage.setItem(STEPS_KEY, JSON.stringify(list));
     return true;
   } catch (e) {
-    toast("There is no room left to save that.");
+    toast("There is no room left to save that.", { error: true });
     return false;
   }
 }
@@ -159,13 +159,13 @@ let stepRunning = false;
 async function runQuickStep(step, targets) {
   if (readWindow || !step) return;
   const list = (targets || []).filter(m => m && !m.draft && !m.pendingSend && !["drafts", "outbox"].includes(messageBox(m)));
-  if (!list.length) return toast("Choose some mail first.");
+  if (!list.length) return toast("Choose some mail first.", { error: false });
   if (step.account && list.some(m => m.account !== step.account)) {
     const acct = accounts[step.account];
-    if (acct) return toast(step.name + " is only for mail in " + acct.name + ".");
+    if (acct) return toast(step.name + " is only for mail in " + acct.name + ".", { error: false });
   }
   const problem = stepProblem(step);
-  if (problem) return toast(problem);
+  if (problem) return toast(problem, { error: true });
   // A second press while the first is on its way would act on the next mail.
   if (stepRunning) return;
   stepRunning = true;
@@ -303,7 +303,7 @@ function renderStepForm(body) {
     else list.push(step);
     if (!saveSteps(list)) return;
     editingStep = null;
-    toast("Saved — " + step.name);
+    toast("Saved — " + step.name, { error: false });
     render();
   };
   if (!edit.name) form.querySelector("[name=name]").focus();

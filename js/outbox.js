@@ -531,7 +531,7 @@ function finishLocalSend(message) {
     if (at >= 0) messages.splice(at, 1);
     if (selected === message.id) selected = null;
     loadScheduled(message.account);
-    toast("Scheduled for " + scheduledWhen(message.sendLater) + ". It waits in Outbox until then.");
+    toast("Scheduled for " + scheduledWhen(message.sendLater) + ". It waits in Outbox until then.", { error: false });
   } else toast(message.meeting ? "Invite sent · " + message.meeting.title : "Sent from " + name, { error: false });
   loadedLiveFolders.delete(message.account + "\nsent");
   if (box === "outbox" && selected === message.id) box = "sent";
@@ -609,7 +609,7 @@ async function cancelScheduled(accountId, id, btn) {
   const left = (scheduledSends.get(accountId) || []).filter(item => item.id !== id);
   if (left.length) scheduledSends.set(accountId, left); else scheduledSends.delete(accountId);
   loadedLiveFolders.delete(accountId + "\ndrafts");
-  toast("Send cancelled. It is in Drafts, to edit or schedule again.");
+  toast("Send cancelled. It is in Drafts, to edit or schedule again.", { error: false });
   // Only if the Outbox is still what's on screen: the answer can take a
   // while, and by then you may be reading something else.
   if (view === "mail" && box === "outbox") openFolder(accountId, "drafts", folderIdFor(accountId, "drafts"), "folder");
@@ -710,7 +710,7 @@ async function deliverPending(message) {
       message.sendAt = Date.now() + 30000;
       message.time = "Sending";
       rememberOutbox();
-      toast(text);
+      toast(text, { error: false });
       return;
     }
     message.sendError = text;
@@ -790,7 +790,7 @@ function undoPending(id) {
   document.body.dataset.open = "1";
   stopPendingTimerIfIdle();
   rememberOutbox();
-  toast(message.heldUntil ? "Send cancelled. It is in Drafts." : "Send undone");
+  toast(message.heldUntil ? "Send cancelled. It is in Drafts." : "Send undone", { error: false });
   message.heldUntil = 0;
   render();
 }

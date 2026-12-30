@@ -158,7 +158,7 @@ function removeAccount(id) {
   rememberDefaults();
   syncAccountChoices();
   refreshAuthBanner();
-  toast(acct.name + " removed");
+  toast(acct.name + " removed", { error: false });
   render();
   if (!Object.keys(accounts).length) openAddAccountPopup();
 }
@@ -292,7 +292,7 @@ function renderAccountList(body) {
       emailSelect.value = defaultEmailId;
       calendarSelect.value = defaultCalendarId;
       paintDefaults();
-      toast("Defaults saved");
+      toast("Defaults saved", { error: false });
     };
     paintDefaults();
   }
@@ -329,7 +329,7 @@ function bindGoogleClient(body) {
       if (!document.body.contains(id)) return;
       id.value = accepted;
       secret.value = "";
-      toast("Google client saved");
+      toast("Google client saved", { error: false });
     } catch (err) {
       if (!document.body.contains(note)) return;
       note.hidden = false;
@@ -376,7 +376,7 @@ function bindClientId(body) {
         authProblem = "";
         refreshAuthBanner();
       }
-      toast("Client id saved");
+      toast("Client id saved", { error: false });
     } catch (err) {
       if (!document.body.contains(note)) return;
       note.hidden = false;
@@ -497,7 +497,7 @@ function bindAddAccountForm(root, opts) {
         showError(result);
         return;
       }
-      toast("Account added");
+      toast("Account added", { error: false });
       if (opts.onAdded) opts.onAdded(result.id);
       else openAccount(result.id);
       return;
@@ -558,7 +558,7 @@ function bindAddAccountForm(root, opts) {
       await loadCachedDrafts(result.id);
       // The address book fills in behind; the mail is ready now.
       Promise.resolve(syncAccountDirectory(result.id, false)).catch(() => {});
-      toast("Account added");
+      toast("Account added", { error: false });
       activeProfile = accountProfile(result.id);
       rememberActiveProfile();
       account = result.id;
@@ -792,7 +792,7 @@ function renderAccountSettings(body, draft) {
       note.textContent = error;
       return;
     }
-    toast("Account saved");
+    toast("Account saved", { error: false });
     settingsPage = "accounts";
     render();
   };
@@ -940,7 +940,7 @@ async function signInAccount(id) {
     expanded.clear();
     folded.clear();
     refreshAuthBanner();
-    toast("Signed in");
+    toast("Signed in", { error: false });
     tickPendingSends();
     setView("mail");
   } catch (err) {

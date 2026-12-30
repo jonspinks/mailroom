@@ -533,7 +533,7 @@ function togglePin(threadId) {
   if (isPinned(threadId)) pinnedOrder = pinnedOrder.filter(id => id !== threadId);
   else pinnedOrder.unshift(threadId);
   rememberPins();
-  toast(isPinned(threadId) ? "Pinned" : "Unpinned");
+  toast(isPinned(threadId) ? "Pinned" : "Unpinned", { error: false });
   render();
 }
 
@@ -805,13 +805,13 @@ async function moveFocus(list, to, always) {
       if (always && sender) messages.forEach(m => { if (m.account === acctId && messageBox(m) === "inbox" && String(m.email || "").toLowerCase() === sender) m.focus = to; });
     }
     invalidateConversations();
-    toast(always ? "Mail from " + (live[0].from || live[0].email) + " goes to " + label + " from now on." : "Moved to " + label + ".");
+    toast(always ? "Mail from " + (live[0].from || live[0].email) + " goes to " + label + " from now on." : "Moved to " + label + ".", { error: false });
     render();
   } catch (err) {
     live.forEach((m, i) => { m.focus = before[i]; });
     invalidateConversations();
     render();
-    toast(String(err && err.message || err || "That didn't move."));
+    toast(String(err && err.message || err || "That didn't move."), { error: true });
   }
 }
 
@@ -1229,8 +1229,8 @@ async function saveThisSearch() {
     }
   }
   if (view === "mail") render();
-  if (saved) toast(saved === 1 ? "Saved search folder" : "Saved " + saved + " search folders");
-  else if (problem) toast(problem);
+  if (saved) toast(saved === 1 ? "Saved search folder" : "Saved " + saved + " search folders", { error: false });
+  else if (problem) toast(problem, { error: true });
 }
 
 async function deleteSearchFolder(accountId, folder) {
@@ -1240,7 +1240,7 @@ async function deleteSearchFolder(accountId, folder) {
   try {
     await tauriInvoke("delete_search_folder", { email: acct.email, folderId: item.id, folder_id: item.id });
   } catch (err) {
-    return toast(String(err && err.message || err || "The search folder could not be deleted."));
+    return toast(String(err && err.message || err || "The search folder could not be deleted."), { error: true });
   }
   savedSearchHits.delete(accountId + "\n" + item.key);
   if (account === accountId && box === item.key) {
@@ -1254,7 +1254,7 @@ async function deleteSearchFolder(accountId, folder) {
   }
   await loadSearchFolders(accountId);
   if (view === "mail") render();
-  toast("Deleted search folder");
+  toast("Deleted search folder", { error: false });
 }
 
 function addDeeperMessages(accountId, items) {
@@ -1306,7 +1306,7 @@ async function searchDeeper() {
     deeper.exhausted = !anyNext;
   } catch (err) {
     if (serial !== deeperSerial) return;
-    toast(String((err && (err.message || err)) || "The server search did not finish."));
+    toast(String((err && (err.message || err)) || "The server search did not finish."), { error: true });
   } finally {
     if (serial === deeperSerial) {
       deeper.busy = false;
@@ -2265,7 +2265,7 @@ function bulkAction(act) {
     const prior = rememberMessages(flagging);
     flagging.forEach(m => { m.flagged = true; });
     pushMailAction(flagging, "flag", () => prior.forEach(item => { const m = messageById(item.id); if (m) m.flagged = item.flagged; }), prior);
-    toast("Flagged " + picked.size + " conversations");
+    toast("Flagged " + picked.size + " conversations", { error: false });
     return done();
   }
   if (act === "report-junk" || act === "not-junk") {
@@ -2278,7 +2278,7 @@ function bulkAction(act) {
   }
   if (act === "move") {
     const accountsIn = new Set(list.map(m => m.account));
-    if (accountsIn.size > 1) return toast("Move to works on one account at a time.");
+    if (accountsIn.size > 1) return toast("Move to works on one account at a time.", { error: false });
     picked.clear();
     showMoveDialog(list);
     return;

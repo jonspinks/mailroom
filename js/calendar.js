@@ -545,7 +545,7 @@ function dragTimedEvent(btn, down) {
       btn.removeEventListener("pointerup", up);
       if (!dragged) return;
       endDrag();
-      if (!dropped) toast("This calendar is read-only.");
+      if (!dropped) toast("This calendar is read-only.", { error: false });
     });
     try { btn.setPointerCapture(down.pointerId); } catch (e) {}
     btn.addEventListener("pointermove", move);
@@ -619,7 +619,7 @@ function dragChip(chip, down) {
     if (dropped || !over || !home) return;
     const days = Number(over.dataset.day) - Number(home.dataset.day);
     if (!days) return;
-    if (calendarReadOnly(ev.calendar)) return toast("This calendar is read-only.");
+    if (calendarReadOnly(ev.calendar)) return toast("This calendar is read-only.", { error: false });
     shiftCalendarEvent(ev, kind, days, 0);
   });
   try { chip.setPointerCapture(down.pointerId); } catch (e) {}
@@ -657,7 +657,7 @@ async function moveCalendarEvent(ev, target) {
   if (target.day === ev.day && target.start === ev.start && target.end !== ev.end) {
     if (String(ev.id).includes("@")) {
       render();
-      return toast("An event over several days changes length in its editor.");
+      return toast("An event over several days changes length in its editor.", { error: false });
     }
     return shiftCalendarEvent(ev, "timed", 0, 0, target.end - ev.end);
   }
@@ -711,19 +711,19 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
   if (eventBusySaving(ev)) return;
   if (calendarReadOnly(ev.calendar)) {
     render();
-    return toast("This calendar is read-only.");
+    return toast("This calendar is read-only.", { error: false });
   }
   const live = ev.live && serverCalendar(ev.calendar);
   if (live && ev.organizer && !ev.isOrganizer && !youOrganize(ev) && (ev.attendees || []).length) {
     render();
-    return toast("Only the organiser can move this meeting.");
+    return toast("Only the organiser can move this meeting.", { error: false });
   }
   const allDay = kind === "all" || ev.start == null;
   const spanning = String(ev.id).includes("@") && ev.spanStart && ev.spanEnd;
   if (!live) {
     if (spanning) {
       render();
-      return toast("An event over several days is moved in its editor.");
+      return toast("An event over several days is moved in its editor.", { error: false });
     }
     ev.day += days;
     if (!allDay) {
@@ -769,7 +769,7 @@ async function shiftCalendarEvent(ev, kind, days, mins, grow = 0) {
     recurrence = shiftedRecurrence(series && series.recurrence, days);
     if (recurrence === undefined) {
       render();
-      return toast("This series changes day in its editor.");
+      return toast("This series changes day in its editor.", { error: false });
     }
     eventId = ev.seriesMasterId;
     // The series' ends come in UTC, and the move is sent in this zone.
@@ -889,9 +889,9 @@ async function duplicateEvent(id, kind) {
 function copyCalendarEvent(id, kind, cut) {
   const ev = findCalendarEvent(id, kind);
   if (!ev || ev.pending) return;
-  if (cut && calendarReadOnly(ev.calendar)) return toast("This calendar is read-only. Copy the event instead.");
+  if (cut && calendarReadOnly(ev.calendar)) return toast("This calendar is read-only. Copy the event instead.", { error: false });
   if (cut && ev.live && ev.organizer && !ev.isOrganizer && !youOrganize(ev) && (ev.attendees || []).length) {
-    return toast("Only the organiser can move this meeting. Copy it instead.");
+    return toast("Only the organiser can move this meeting. Copy it instead.", { error: false });
   }
   const clip = calendarClipboard = { cut: !!cut, id: ev.id, kind, snap: eventSnapshot(ev, kind) };
   // The whole notes follow; a paste waits for them (see loadEventNotes).
@@ -915,17 +915,17 @@ function pasteTarget(snap) {
 
 async function pasteCalendarEvent(withPeople) {
   const clip = calendarClipboard;
-  if (!clip) return toast("Nothing to paste. Copy an event first (Ctrl+C).");
+  if (!clip) return toast("Nothing to paste. Copy an event first (Ctrl+C).", { error: false });
   const at = pasteTarget(clip.snap);
   if (clip.cut) {
     const ev = findCalendarEvent(clip.id, clip.kind);
-    if (!ev) { calendarClipboard = null; return toast("That event isn't on the calendar any more."); }
+    if (!ev) { calendarClipboard = null; return toast("That event isn't on the calendar any more.", { error: true }); }
     calendarClipboard = null;
     const days = at.day - ev.day;
     const mins = clip.snap.allDay ? 0 : at.start - ev.start;
     if (!days && !mins) return;
     if (await shiftCalendarEvent(ev, clip.kind, days, mins)) {
-      toast("Moved · " + ev.title, { label: "Undo", run: () => {
+      toast("Moved · " + ev.title, { error: false, label: "Undo", run: () => {
         const back = findCalendarEvent(clip.id, clip.kind);
         if (back) shiftCalendarEvent(back, clip.kind, -days, -mins);
       } });
@@ -943,7 +943,7 @@ async function pasteCalendarEvent(withPeople) {
   }
   const calId = findCalendar(seed.calendar) ? seed.calendar : preferredCalendarId();
   const owner = accountForCalendar(calId);
-  if (!owner) return toast("There is no calendar to paste into.");
+  if (!owner) return toast("There is no calendar to paste into.", { error: false });
   hiddenCal.delete(calId);
   const whole = !!seed.allDay;
   if (!serverCalendar(calId)) {
@@ -964,7 +964,7 @@ async function pasteCalendarEvent(withPeople) {
     }, whole ? {} : { start: seed.start, end: seed.end });
     (whole ? allday : events).push(made);
     render();
-    toast("Pasted · " + seed.title + lost, { label: "Undo", run: () => {
+    toast("Pasted · " + seed.title + lost, { error: false, label: "Undo", run: () => {
       const list = whole ? allday : events;
       const i = list.indexOf(made);
       if (i >= 0) list.splice(i, 1);
@@ -2107,7 +2107,7 @@ async function saveLiveEvent(job) {
   }, fail);
   if (!saved) return;
   if (standIn) pendingEntries(standIn).forEach(e => { e.pendingSaved = Date.now(); });
-  toast(editing ? "Event updated" : "Event added");
+  toast(editing ? "Event updated" : "Event added", { error: false });
   await syncCalendars(owner, true);
   if (view === "calendar") render();
 }
@@ -2691,7 +2691,7 @@ const eventResults = { q: "", token: 0, asked: "", loading: false, failed: [], i
 
 function openEventResults(q) {
   const text = String(q || "").trim();
-  if (searchWords(text).length === 0) return toast("Type at least two letters.");
+  if (searchWords(text).length === 0) return toast("Type at least two letters.", { error: false });
   queueServerEventSearch("");
   const box = document.getElementById("q-suggest");
   if (box) { box.hidden = true; box.innerHTML = ""; }

@@ -138,7 +138,7 @@ function openContactForm(existing) {
       place();
       closePop();
       setView("people");
-      toast("Contact added");
+      toast("Contact added", { error: false });
       return;
     }
     // Closes now; the contact is listed once the server has made it.
@@ -158,7 +158,7 @@ function openContactForm(existing) {
     if (!made) return;
     place();
     if (view === "people") render();
-    toast("Contact added");
+    toast("Contact added", { error: false });
   };
 }
 
@@ -173,7 +173,7 @@ async function saveContactEdit(person, next, form, fail) {
   if (!live) {
     closePop();
     render();
-    toast("Contact saved");
+    toast("Contact saved", { error: false });
     return;
   }
   const saved = await saveInBackground({
@@ -182,7 +182,7 @@ async function saveContactEdit(person, next, form, fail) {
     closed: () => render(),
     undo: () => { Object.assign(person, before); render(); }
   }, () => tauriInvoke("update_contact", { email: acct.email, contactId: person.id, name: next.name, address: next.email, phone: next.phone, title: next.title, company: next.company }), fail);
-  if (saved) toast("Contact saved");
+  if (saved) toast("Contact saved", { error: false });
 }
 
 async function deleteContact(person) {
@@ -200,7 +200,7 @@ async function deleteContact(person) {
   if (at >= 0) contacts.splice(at, 1);
   selectedContact = null;
   render();
-  toast("Contact deleted");
+  toast("Contact deleted", { error: false });
 }
 
 function renderContact() {
@@ -564,7 +564,7 @@ function listAccounts() {
 
 function openContactListForm(list) {
   const ids = listAccounts();
-  if (!list && !ids.length) return toast("Contact lists are for Microsoft accounts.");
+  if (!list && !ids.length) return toast("Contact lists are for Microsoft accounts.", { error: false });
   const chosen = list ? list.account : (ids.includes(contactAccount) ? contactAccount : ids[0]);
   const removed = new Set();
   popRoot.innerHTML = `
@@ -614,7 +614,7 @@ function openContactListForm(list) {
       del.textContent = "Delete list";
       fail(text);
     });
-    if (gone) toast("Contact list deleted");
+    if (gone) toast("Contact list deleted", { error: false });
   };
   form.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -628,7 +628,7 @@ function openContactListForm(list) {
       failed: list ? "The contact list wasn't saved" : "The contact list wasn't made"
     }, () => tauriInvoke("save_contact_list", { email: accounts[acct].email, listId: list ? list.id : "", list_id: list ? list.id : "", name: !list || name !== list.name ? name : null, add, remove }), fail);
     if (!saved) return;
-    toast(list ? "Contact list saved" : "Contact list made");
+    toast(list ? "Contact list saved" : "Contact list made", { error: false });
     await syncContactLists(acct);
     render();
   };
