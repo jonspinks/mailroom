@@ -1105,9 +1105,25 @@ pub struct DeltaFill {
     pub link: String,
 }
 
+/// Fill an empty folder from the one walk that also finds its link. A walk
+/// that stops early, or is refused, returns no link, so a later sync never
+/// starts from a point the cache did not reach. A delta's rows come in no
+/// promised order, so a folder with more mail than the fill keeps is listed
+/// newest first instead; the link from the walk is still good.
 pub fn fill_from_delta(email: &str, folder_id: &str, since: &str) -> Result<DeltaFill, String> {
-    let (messages, link) = walk_anchor(email, folder_id, since, true)?;
+    let (messages, link, more) = walk_anchor(email, folder_id, since, true)?;
+    if more {
+        return Ok(DeltaFill { messages: fetch_folder(email, folder_id, since)?, link });
+    }
     Ok(DeltaFill { messages, link })
+}
+
+/// Keep a page's rows up to the cap. True when some were left out.
+fn keep_to_cap(messages: &mut Vec<LiveMessage>, page: Vec<LiveMessage>, cap: usize) -> bool {
+    let room = cap.saturating_sub(messages.len());
+    let more = page.len() > room;
+    messages.extend(page.into_iter().take(room));
+    more
 }
 
 /// A delta link for a folder (2026-10-27). For mail, Graph doesn't honour
@@ -1116,18 +1132,19 @@ pub fn fill_from_delta(email: &str, folder_id: &str, since: &str) -> Result<Delt
 /// pages and never got a link, so mail moved or deleted elsewhere stayed in
 /// the cache. Start from the sync window, ask for big pages, and walk them.
 pub fn anchor_mail_delta(email: &str, folder_id: &str, since: &str) -> Result<String, String> {
-    let (_messages, link) = walk_anchor(email, folder_id, since, false)?;
+    let (_messages, link, _more) = walk_anchor(email, folder_id, since, false)?;
     if link.is_empty() {
         return Err("Graph did not return a delta link.".into());
     }
     Ok(link)
 }
 
-fn walk_anchor(email: &str, folder_id: &str, since: &str, keep: bool) -> Result<(Vec<LiveMessage>, String), String> {
+fn walk_anchor(email: &str, folder_id: &str, since: &str, keep: bool) -> Result<(Vec<LiveMessage>, String, bool), String> {
     let mut url = anchor_delta_url(folder_id, since)?;
     let client = http_client()?;
     let cap = MAIL_PAGE * MAIL_SYNC_PAGES;
     let mut messages = Vec::new();
+    let mut more = false;
     let mut seen = 0usize;
     for page_no in 0..ANCHOR_PAGES {
         if page_no > 0 && !trusted_delta_link(&url) {
@@ -1137,23 +1154,22 @@ fn walk_anchor(email: &str, folder_id: &str, since: &str, keep: bool) -> Result<
         let page = graph_get_paged(&client, &token, &url, Some(ANCHOR_PAGE_SIZE)).map_err(delta_error)?;
         let parsed = parse_delta_page(&page);
         seen += parsed.changed.len() + parsed.removed.len() + parsed.patched.len();
-        if keep && messages.len() < cap {
-            let room = cap - messages.len();
-            messages.extend(parsed.changed.into_iter().take(room));
+        if keep {
+            more |= keep_to_cap(&mut messages, parsed.changed, cap);
         }
         if !parsed.delta_link.is_empty() {
-            return Ok((messages, parsed.delta_link));
+            return Ok((messages, parsed.delta_link, more));
         }
         if parsed.next_link.is_empty() {
             if keep {
-                return Ok((messages, String::new()));
+                return Ok((messages, String::new(), more));
             }
             return Err(format!("Graph ended without a delta link after {} pages, {seen} messages.", page_no + 1));
         }
         url = parsed.next_link;
     }
     if keep {
-        return Ok((messages, String::new()));
+        return Ok((messages, String::new(), true));
     }
     Err(format!("Graph did not return a delta link within {ANCHOR_PAGES} pages, {seen} messages."))
 }
@@ -1863,15 +1879,55 @@ pub fn window_ids(email: &str, folder_id: &str, since: &str) -> Result<Vec<Strin
 }
 
 /// The window listing for a backfill. Later rounds of the same folder reuse
-/// it; `forget_window_ids` drops it when the round is finished. (#300)
+/// it; `forget_window_ids` drops it when the round is finished, or when a
+/// round added nothing, so the next one lists afresh. (#300)
 pub fn window_ids_once(email: &str, folder_id: &str, since: &str) -> Result<Vec<String>, String> {
     let key = window_key(email, folder_id, since);
-    if let Some(ids) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).as_ref().and_then(|map| map.get(&key).cloned()) {
+    if let Some(ids) = WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).as_ref().and_then(|map| kept_window_ids(map, &key, Instant::now())) {
         return Ok(ids);
     }
     let ids = window_ids(email, folder_id, since)?;
-    WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).get_or_insert_with(HashMap::new).insert(key, ids.clone());
+    keep_window_ids(WINDOW_IDS.lock().unwrap_or_else(|err| err.into_inner()).get_or_insert_with(HashMap::new), key, ids.clone(), Instant::now());
     Ok(ids)
+}
+
+/// A listing is reused for this long. A backfill calls again within
+/// seconds; an older listing names mail that may have gone since.
+const WINDOW_IDS_FOR: Duration = Duration::from_secs(10 * 60);
+/// Listings kept at once. A listing can be 20,000 ids, and a folder whose
+/// backfill was left half way (or whose window moved on a day) never asks
+/// for its own to be dropped.
+const WINDOW_IDS_KEPT: usize = 4;
+
+type WindowIds = HashMap<String, (Instant, Vec<String>)>;
+
+fn kept_window_ids(map: &WindowIds, key: &str, now: Instant) -> Option<Vec<String>> {
+    let (at, ids) = map.get(key)?;
+    (now.saturating_duration_since(*at) < WINDOW_IDS_FOR).then(|| ids.clone())
+}
+
+fn keep_window_ids(map: &mut WindowIds, key: String, ids: Vec<String>, now: Instant) {
+    map.retain(|_, (at, _)| now.saturating_duration_since(*at) < WINDOW_IDS_FOR);
+    map.remove(&key);
+    while map.len() >= WINDOW_IDS_KEPT {
+        let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone()) else { break };
+        map.remove(&oldest);
+    }
+    map.insert(key, (now, ids));
+}
+
+/// Ids still to fetch after a round: the rest of the missing ones, and any
+/// in this batch that Graph refused, which the next round asks for again.
+pub fn backfill_remaining(missing: usize, asked: usize, refused: usize) -> usize {
+    missing.saturating_sub(asked) + refused.min(asked)
+}
+
+/// Whether the next backfill round should list the window again. It should
+/// when the round is finished, and when it added nothing: the ids it asked
+/// for have gone from the server, and the same listing would only ask for
+/// them again, so the folder's backfill would stall there.
+pub fn backfill_lists_again(added: usize, remaining: usize) -> bool {
+    remaining == 0 || added == 0
 }
 
 pub fn forget_window_ids(email: &str, folder_id: &str, since: &str) {
@@ -1886,36 +1942,119 @@ fn window_key(email: &str, folder_id: &str, since: &str) -> String {
 }
 
 /// `HashMap::new` is not const here, so the map is made on first use.
-static WINDOW_IDS: std::sync::Mutex<Option<HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
+static WINDOW_IDS: std::sync::Mutex<Option<WindowIds>> = std::sync::Mutex::new(None);
+
+/// What a run of `$batch` reads brought back. `refused` ids got no answer
+/// even after the retries; `error` is the first reason. The rows that did
+/// arrive are still here, so a caller can keep them.
+#[derive(Default)]
+pub struct FoundMessages {
+    pub hits: Vec<MailSearchHit>,
+    pub refused: usize,
+    pub error: String,
+}
+
+/// One round of a batch, sorted: rows that came, and the requests Graph
+/// throttled, which may go again after `wait` seconds.
+#[derive(Default)]
+struct BatchRound {
+    found: Vec<(usize, MailSearchHit)>,
+    again: Vec<usize>,
+    wait: Option<u64>,
+    refused: Vec<usize>,
+    error: String,
+}
+
+/// A batch runs under the mailbox's limit of four at once and answers the
+/// rest 429 inside a 200, each with its own Retry-After. Those go again;
+/// the rows that did arrive are kept. A 404 or 400 has gone since. Any
+/// other refusal is not asked again. `asked` maps a request's number in
+/// this round to its place in the chunk.
+fn sort_batch(asked: &[usize], reply: &serde_json::Value) -> BatchRound {
+    let mut round = BatchRound::default();
+    for item in reply["responses"].as_array().into_iter().flatten() {
+        let Some(place) = item["id"].as_str().and_then(|id| id.parse::<usize>().ok()).and_then(|n| asked.get(n).copied()) else {
+            continue;
+        };
+        let status = item["status"].as_u64().unwrap_or(0);
+        match status {
+            200 => {
+                if let Some(hit) = hit_from(item["body"].clone()) {
+                    round.found.push((place, hit));
+                }
+            }
+            404 | 400 => {}
+            429 | 503 => {
+                round.again.push(place);
+                let wait = item["headers"]
+                    .as_object()
+                    .and_then(|headers| headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("retry-after")))
+                    .and_then(|(_, value)| value.as_str().map(str::trim).and_then(|text| text.parse::<u64>().ok()).or_else(|| value.as_u64()));
+                round.wait = round.wait.max(wait);
+                if round.error.is_empty() {
+                    round.error = format!("Graph refused the request ({status}).");
+                }
+            }
+            _ => {
+                round.refused.push(place);
+                round.error = format!("Graph refused the request ({status}).");
+            }
+        }
+    }
+    round
+}
+
+/// Times one chunk of twenty is asked: four at once clears it in five.
+const BATCH_TRIES: usize = 5;
 
 /// List rows for these ids, with the folder each is in. One that has gone
-/// since is left out. Twenty at a time: one $batch instead of one GET each (#296).
-pub fn messages_by_id(email: &str, ids: &[String]) -> Result<Vec<MailSearchHit>, String> {
+/// since is left out. Twenty at a time: one $batch instead of one GET each
+/// (#296). A throttled read goes again; the rows that came are never thrown
+/// away for one that did not.
+pub fn messages_by_id(email: &str, ids: &[String]) -> Result<FoundMessages, String> {
+    let mut out = FoundMessages::default();
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let token = auth::access_token_for(email)?;
     let client = http_client()?;
-    let mut out = Vec::new();
     for chunk in ids.chunks(20) {
-        let reply = graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &message_batch(chunk)?)?;
-        let responses = reply["responses"].as_array().cloned().unwrap_or_default();
-        let mut found = vec![None; chunk.len()];
-        for item in responses {
-            let Some(index) = item["id"].as_str().and_then(|id| id.parse::<usize>().ok()) else { continue };
-            if index >= chunk.len() {
-                continue;
+        let mut found: Vec<Option<MailSearchHit>> = vec![None; chunk.len()];
+        let mut pending: Vec<usize> = (0..chunk.len()).collect();
+        for attempt in 0..BATCH_TRIES {
+            let asking: Vec<String> = pending.iter().map(|place| chunk[*place].clone()).collect();
+            let reply = match graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &message_batch(&asking)?) {
+                Ok(reply) => reply,
+                Err(err) => {
+                    if out.error.is_empty() {
+                        out.error = err;
+                    }
+                    break;
+                }
+            };
+            let round = sort_batch(&pending, &reply);
+            for (place, hit) in round.found {
+                found[place] = Some(hit);
             }
-            let status = item["status"].as_u64().unwrap_or(0);
-            if status == 200 {
-                found[index] = hit_from(item["body"].clone());
-            } else if status == 404 || status == 400 {
-                found[index] = None;
-            } else {
-                return Err(format!("Graph refused the request ({status})."));
+            if !round.error.is_empty() && (out.error.is_empty() || !round.refused.is_empty()) {
+                out.error = round.error;
+            }
+            out.refused += round.refused.len();
+            pending = round.again;
+            if pending.is_empty() {
+                break;
+            }
+            if attempt + 1 < BATCH_TRIES {
+                std::thread::sleep(Duration::from_secs(round.wait.unwrap_or(1 << attempt.min(3)).min(10)));
             }
         }
-        out.extend(found.into_iter().flatten());
+        out.refused += pending.len();
+        out.hits.extend(found.into_iter().flatten());
+    }
+    if out.refused == 0 {
+        out.error.clear();
+    } else if out.hits.is_empty() {
+        return Err(out.error);
     }
     Ok(out)
 }
@@ -2571,7 +2710,18 @@ pub fn sender_json(from: &str) -> Result<Option<serde_json::Value>, String> {
 }
 
 const MAYBE_SENT: &str = "Microsoft did not answer, so the message may have been sent. Look in Sent Items before sending it again.";
-const SEND_TIMED_OUT: &str = "The send ran out of time. The message is still in Outbox.";
+
+/// A send with no answer. Before the connection was made, nothing went out.
+/// After it, the body may have gone up whole, so a lost reply and a wait
+/// that ran out both mean Microsoft may have taken the message: this is one
+/// request, and there is no telling how far it got.
+fn send_lost(never_connected: bool, detail: &str) -> String {
+    if never_connected {
+        format!("Could not reach Microsoft Graph: {detail}")
+    } else {
+        MAYBE_SENT.into()
+    }
+}
 
 pub fn send_mail(email: &str, mail: &OutgoingMail) -> Result<(), String> {
     if email.trim().is_empty() {
@@ -2590,17 +2740,7 @@ pub fn send_mail(email: &str, mail: &OutgoingMail) -> Result<(), String> {
         .timeout(transfer_timeout(body.len() as u64))
         .body(body)
         .send_graph(&token)
-        .map_err(|err| {
-            // A timeout is the client giving up. A lost reply, once connected,
-            // may mean Microsoft already took the message.
-            if err.is_connect() {
-                format!("Could not reach Microsoft Graph: {err}")
-            } else if err.is_timeout() {
-                SEND_TIMED_OUT.into()
-            } else {
-                MAYBE_SENT.into()
-            }
-        })?;
+        .map_err(|err| send_lost(err.is_connect(), &err.to_string()))?;
     let status = response.status();
     if status.is_success() {
         return Ok(());
@@ -2885,12 +3025,16 @@ struct CalendarMemory {
     lists: HashMap<String, (Instant, Vec<LiveCalendar>)>,
     links: HashMap<String, String>,
     plain: HashSet<String>,
+    /// Each calendar's series masters, as a delta walk last sent them.
+    masters: HashMap<String, SeriesMasters>,
 }
+
+type SeriesMasters = HashMap<String, serde_json::Value>;
 
 fn calendar_memory() -> &'static Mutex<CalendarMemory> {
     static MEMORY: std::sync::OnceLock<Mutex<CalendarMemory>> = std::sync::OnceLock::new();
     MEMORY.get_or_init(|| {
-        Mutex::new(CalendarMemory { lists: HashMap::new(), links: HashMap::new(), plain: HashSet::new() })
+        Mutex::new(CalendarMemory { lists: HashMap::new(), links: HashMap::new(), plain: HashSet::new(), masters: HashMap::new() })
     })
 }
 
@@ -3026,6 +3170,124 @@ fn graph_events(items: &[serde_json::Value], calendar_id: &str) -> Vec<LiveEvent
     items.iter().filter_map(|item| event_from_value(item, calendar_id)).collect()
 }
 
+/// What a delta walk's rows come to. `needs_full` means the rows alone
+/// cannot be shown truthfully, and the calendar is read whole instead.
+#[derive(Debug, Default)]
+struct SettledDelta {
+    events: Vec<LiveEvent>,
+    removed: Vec<String>,
+    needs_full: bool,
+}
+
+/// Masters remembered for one calendar. Past this the memory starts again,
+/// and an occurrence that misses its master has the calendar read whole.
+const SERIES_MASTERS_KEPT: usize = 300;
+
+/// A delta row that is only an occurrence's own fields: its id, its times,
+/// its type and its master's id. Microsoft's page says a delta row carries
+/// what `calendarView` does, but for a series the delta sends the master
+/// once and its occurrences like this. A whole row always has a subject (a
+/// string, even when empty) and an all-day flag.
+fn sparse_event(row: &serde_json::Value) -> bool {
+    !row.get("subject").is_some_and(|item| item.is_string()) && !row.get("isAllDay").is_some_and(|item| item.is_boolean())
+}
+
+/// An occurrence as the page shows it: the master's title, place, all-day
+/// flag, show-as, people, answer and meeting link, with the occurrence's
+/// own id and times (and anything else it did send) over them.
+fn join_occurrence(master: &serde_json::Value, row: &serde_json::Value) -> serde_json::Value {
+    let mut whole = master.clone();
+    if let (Some(whole), Some(own)) = (whole.as_object_mut(), row.as_object()) {
+        whole.remove("recurrence");
+        for (name, value) in own {
+            if !value.is_null() {
+                whole.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    whole
+}
+
+/// Turn a delta walk's rows into events. `calendarView` never lists a
+/// series master, and the delta does: a master is kept for joining and is
+/// not an event of its own. A sparse occurrence takes the rest from its
+/// master, from this walk or an earlier one. An exception arrives whole and
+/// is kept as sent. On a later round (`incremental`) a row that is not
+/// shown, such as a meeting its organiser cancelled, is removed from the
+/// page, which still holds the old copy.
+fn settle_calendar_delta(
+    changed: &[serde_json::Value],
+    removed: Vec<String>,
+    calendar_id: &str,
+    masters: &mut SeriesMasters,
+    incremental: bool,
+) -> SettledDelta {
+    let mut out = SettledDelta { removed, ..SettledDelta::default() };
+    let row_id = |row: &serde_json::Value| row.get("id").and_then(|id| id.as_str()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let is_master = |row: &serde_json::Value| row["type"].as_str() == Some("seriesMaster");
+    // A series deleted whole: its occurrences are not always named one by
+    // one, so the calendar is read again.
+    for id in &out.removed {
+        if masters.remove(id).is_some() && incremental {
+            out.needs_full = true;
+        }
+    }
+    let arriving: Vec<String> = changed.iter().filter(|row| is_master(row)).filter_map(row_id).collect();
+    if masters.len() + arriving.len() > SERIES_MASTERS_KEPT {
+        masters.clear();
+    }
+    for row in changed.iter().filter(|row| is_master(row)) {
+        if let Some(id) = row_id(row) {
+            masters.insert(id, row.clone());
+        }
+    }
+    let mut with_children = HashSet::new();
+    for row in changed.iter().filter(|row| !is_master(row)) {
+        let Some(id) = row_id(row) else { continue };
+        let master_id = row["seriesMasterId"].as_str().unwrap_or("").trim();
+        if !master_id.is_empty() {
+            with_children.insert(master_id.to_string());
+        }
+        let joined;
+        let value = if sparse_event(row) {
+            match masters.get(master_id) {
+                Some(master) => {
+                    joined = join_occurrence(master, row);
+                    &joined
+                }
+                // Better the whole calendar again than a "(No title)" block.
+                None => {
+                    out.needs_full = true;
+                    continue;
+                }
+            }
+        } else {
+            row
+        };
+        match event_from_value(value, calendar_id) {
+            Some(event) => out.events.push(event),
+            None if incremental => out.removed.push(id),
+            None => {}
+        }
+    }
+    // A series changed and none of its days came with it: the page's copies
+    // of those days are stale, and only a whole read brings them.
+    if incremental && arriving.iter().any(|id| !with_children.contains(id)) {
+        out.needs_full = true;
+    }
+    out
+}
+
+fn settle_walk(email: &str, calendar_id: &str, page: CalendarDeltaPage, incremental: bool) -> SettledDelta {
+    let plain = calendar_plain_key(email, calendar_id);
+    let mut masters = calendar_memory().lock().ok().and_then(|mut mem| mem.masters.remove(&plain)).unwrap_or_default();
+    let settled = settle_calendar_delta(&page.changed, page.removed, calendar_id, &mut masters, incremental);
+    if let Ok(mut mem) = calendar_memory().lock() {
+        mem.masters.insert(plain, masters);
+    }
+    settled
+}
+
 fn read_graph_window(
     client: &reqwest::blocking::Client,
     token: &str,
@@ -3041,15 +3303,23 @@ fn read_graph_window(
     if incremental && !skips_delta {
         let stored = calendar_memory().lock().ok().and_then(|mem| mem.links.get(&key).cloned()).filter(|link| trusted_calendar_delta(link));
         let mut gone = false;
+        // Set when a walk's rows cannot be shown as they are. The link is
+        // kept, and this round reads the calendar whole.
+        let mut whole = false;
         if let Some(link) = stored.clone() {
             match calendar_delta_pages(client, token, &link) {
-                Ok(page) => {
-                    if !page.delta.is_empty() {
+                Ok(mut page) => {
+                    let delta = std::mem::take(&mut page.delta);
+                    if !delta.is_empty() {
                         if let Ok(mut mem) = calendar_memory().lock() {
-                            mem.links.insert(key, page.delta);
+                            mem.links.insert(key.clone(), delta);
                         }
                     }
-                    return Ok((graph_events(&page.changed, calendar_id), page.removed, false));
+                    let settled = settle_walk(email, calendar_id, page, true);
+                    if !settled.needs_full {
+                        return Ok((settled.events, settled.removed, false));
+                    }
+                    whole = true;
                 }
                 Err(err) if delta_gone(&err) => {
                     if let Ok(mut mem) = calendar_memory().lock() {
@@ -3060,16 +3330,20 @@ fn read_graph_window(
                 Err(err) => return Err(err),
             }
         }
-        if stored.is_none() || gone {
+        if !whole && (stored.is_none() || gone) {
             if let Ok(url) = calendar_delta_url(calendar_id, start, end) {
                 match calendar_delta_pages(client, token, &url) {
-                    Ok(page) => {
-                        if !page.delta.is_empty() {
+                    Ok(mut page) => {
+                        let delta = std::mem::take(&mut page.delta);
+                        if !delta.is_empty() {
                             if let Ok(mut mem) = calendar_memory().lock() {
-                                mem.links.insert(key, page.delta);
+                                mem.links.insert(key, delta);
                             }
                         }
-                        return Ok((graph_events(&page.changed, calendar_id), Vec::new(), true));
+                        let settled = settle_walk(email, calendar_id, page, false);
+                        if !settled.needs_full {
+                            return Ok((settled.events, Vec::new(), true));
+                        }
                     }
                     Err(err) if crate::errors::refusal_status(&err) == Some(400) || delta_gone(&err) => {
                         if let Ok(mut mem) = calendar_memory().lock() {
@@ -4432,6 +4706,228 @@ mod tests {
         assert_eq!(transfer_timeout(50_000).as_secs(), 61);
         assert_eq!(transfer_timeout(25 * 1024 * 1024).as_secs(), 60 + (25 * 1024 * 1024) / 50_000);
         assert_eq!(transfer_timeout(u64::MAX).as_secs(), 20 * 60);
+    }
+
+    #[test]
+    fn a_send_that_got_no_answer_may_have_gone() {
+        // Out of time, or the reply was lost: the body may be with Microsoft.
+        assert_eq!(send_lost(false, "operation timed out"), MAYBE_SENT);
+        assert!(send_lost(false, "connection closed").contains("may have been sent"));
+        // Never connected: nothing went out.
+        assert!(send_lost(true, "dns error").starts_with("Could not reach Microsoft Graph"));
+    }
+
+    fn batch_row(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "subject": "Hello", "receivedDateTime": "2026-12-01T12:00:00Z", "parentFolderId": "inbox",
+            "from": { "emailAddress": { "name": "Ada", "address": "ada@example.com" } }
+        })
+    }
+
+    #[test]
+    fn a_throttled_read_in_a_batch_does_not_lose_the_rows_that_came() {
+        let reply = serde_json::json!({ "responses": [
+            { "id": "0", "status": 200, "body": batch_row("m0") },
+            { "id": "1", "status": 429, "headers": { "Retry-After": "3" }, "body": { "error": { "code": "ApplicationThrottled" } } },
+            { "id": "2", "status": 404 },
+            { "id": "3", "status": 503, "headers": { "retry-after": "7" } },
+            { "id": "4", "status": 200, "body": batch_row("m4") },
+            { "id": "5", "status": 500 },
+            { "id": "9", "status": 200, "body": batch_row("stray") }
+        ] });
+        let round = sort_batch(&[0, 1, 2, 3, 4, 5], &reply);
+        let got: Vec<(usize, &str)> = round.found.iter().map(|(place, hit)| (*place, hit.message.id.as_str())).collect();
+        assert_eq!(got, vec![(0, "m0"), (4, "m4")]);
+        assert_eq!(round.again, vec![1, 3]);
+        assert_eq!(round.wait, Some(7));
+        assert_eq!(round.refused, vec![5]);
+        assert!(round.error.contains("(500)"));
+
+        // The second round asks only for the two that were throttled, and
+        // its answers land in their own places in the chunk.
+        let ids = ["a", "b", "c", "d", "e", "f"].map(String::from);
+        let asking: Vec<String> = round.again.iter().map(|place| ids[*place].clone()).collect();
+        assert_eq!(message_batch(&asking).unwrap()["requests"].as_array().unwrap().len(), 2);
+        let second = sort_batch(&round.again, &serde_json::json!({ "responses": [
+            { "id": "1", "status": 200, "body": batch_row("m3") },
+            { "id": "0", "status": 200, "body": batch_row("m1") }
+        ] }));
+        let got: Vec<(usize, &str)> = second.found.iter().map(|(place, hit)| (*place, hit.message.id.as_str())).collect();
+        assert_eq!(got, vec![(3, "m3"), (1, "m1")]);
+        assert!(second.again.is_empty() && second.refused.is_empty() && second.error.is_empty());
+    }
+
+    #[test]
+    fn a_backfill_round_that_adds_nothing_lists_the_window_again() {
+        // Forty ids asked for, all gone from the server: nothing added.
+        assert!(backfill_lists_again(0, 60));
+        assert!(backfill_lists_again(12, 0));
+        assert!(!backfill_lists_again(12, 60));
+        // A refused id is still to fetch.
+        assert_eq!(backfill_remaining(100, 40, 0), 60);
+        assert_eq!(backfill_remaining(40, 40, 3), 3);
+        assert_eq!(backfill_remaining(10, 10, 0), 0);
+    }
+
+    #[test]
+    fn window_listings_are_few_and_do_not_last() {
+        let start = Instant::now();
+        let mut map = WindowIds::new();
+        keep_window_ids(&mut map, "a".into(), vec!["1".into()], start);
+        assert_eq!(kept_window_ids(&map, "a", start + Duration::from_secs(60)), Some(vec!["1".to_string()]));
+        assert_eq!(kept_window_ids(&map, "a", start + WINDOW_IDS_FOR), None);
+        for (n, key) in ["b", "c", "d", "e", "f"].iter().enumerate() {
+            keep_window_ids(&mut map, key.to_string(), Vec::new(), start + Duration::from_secs(n as u64 + 1));
+        }
+        assert_eq!(map.len(), WINDOW_IDS_KEPT);
+        assert!(!map.contains_key("a") && !map.contains_key("b") && map.contains_key("f"));
+        // An old listing is dropped when a new one is kept.
+        keep_window_ids(&mut map, "g".into(), Vec::new(), start + WINDOW_IDS_FOR + Duration::from_secs(30));
+        assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn a_fill_knows_when_the_walk_held_more_than_it_keeps() {
+        let row = |id: &str| parse_message(batch_row(id)).unwrap();
+        let mut kept = Vec::new();
+        assert!(!keep_to_cap(&mut kept, vec![row("a"), row("b")], 3));
+        assert!(!keep_to_cap(&mut kept, vec![row("c")], 3));
+        assert!(keep_to_cap(&mut kept, vec![row("d")], 3));
+        assert_eq!(kept.len(), 3);
+        assert!(!keep_to_cap(&mut kept, Vec::new(), 3));
+    }
+
+    fn series_master() -> serde_json::Value {
+        serde_json::json!({
+            "id": "master-1", "type": "seriesMaster", "subject": "Weekly sync", "isAllDay": false, "showAs": "busy",
+            "location": { "displayName": "Room 4" },
+            "organizer": { "emailAddress": { "name": "Ada", "address": "ada@example.com" } },
+            "responseStatus": { "response": "accepted" },
+            "onlineMeeting": { "joinUrl": "https://teams.example/join" },
+            "isReminderOn": true, "reminderMinutesBeforeStart": 10,
+            "recurrence": { "pattern": { "type": "weekly" } },
+            "start": { "dateTime": "2026-12-01T15:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-01T16:00:00.0000000", "timeZone": "UTC" }
+        })
+    }
+
+    fn sparse_occurrence(id: &str, day: &str) -> serde_json::Value {
+        serde_json::json!({
+            "@odata.type": "#microsoft.graph.event", "id": id, "type": "occurrence", "seriesMasterId": "master-1",
+            "start": { "dateTime": format!("{day}T15:00:00.0000000"), "timeZone": "UTC" },
+            "end": { "dateTime": format!("{day}T16:00:00.0000000"), "timeZone": "UTC" }
+        })
+    }
+
+    #[test]
+    fn a_delta_occurrence_takes_its_title_from_its_series_master() {
+        let rows = vec![
+            series_master(),
+            sparse_occurrence("occ-1", "2026-12-08"),
+            sparse_occurrence("occ-2", "2026-12-15"),
+            serde_json::json!({
+                "id": "exc-1", "type": "exception", "seriesMasterId": "master-1", "subject": "Weekly sync (moved)", "isAllDay": false,
+                "start": { "dateTime": "2026-12-23T10:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-12-23T11:00:00.0000000", "timeZone": "UTC" }
+            }),
+            serde_json::json!({
+                "id": "single", "type": "singleInstance", "subject": "Dentist", "isAllDay": false,
+                "start": { "dateTime": "2026-12-09T10:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-12-09T11:00:00.0000000", "timeZone": "UTC" }
+            }),
+        ];
+        let mut masters = SeriesMasters::new();
+        let settled = settle_calendar_delta(&rows, Vec::new(), "cal-1", &mut masters, false);
+        assert!(!settled.needs_full);
+        // The master is not an event of its own.
+        let ids: Vec<&str> = settled.events.iter().map(|event| event.id.as_str()).collect();
+        assert_eq!(ids, vec!["occ-1", "occ-2", "exc-1", "single"]);
+        let first = &settled.events[0];
+        assert_eq!((first.title.as_str(), first.location.as_str(), first.show_as.as_str()), ("Weekly sync", "Room 4", "busy"));
+        assert_eq!((first.start.as_str(), first.kind.as_str(), first.series_master_id.as_str()), ("2026-12-08T15:00:00.0000000Z", "occurrence", "master-1"));
+        assert_eq!((first.organizer_email.as_str(), first.response.as_str(), first.join_url.as_str(), first.reminder), ("ada@example.com", "accepted", "https://teams.example/join", 10));
+        assert!(!first.all_day);
+        // An exception is kept as it came.
+        assert_eq!(settled.events[2].title, "Weekly sync (moved)");
+        assert!(masters.contains_key("master-1"));
+
+        // A later round names only an occurrence: the master is remembered.
+        let later = settle_calendar_delta(&[sparse_occurrence("occ-3", "2026-12-29")], Vec::new(), "cal-1", &mut masters, true);
+        assert!(!later.needs_full);
+        assert_eq!(later.events[0].title, "Weekly sync");
+
+        // With no master to hand, the calendar is read whole: never "(No title)".
+        let lost = settle_calendar_delta(&[sparse_occurrence("occ-4", "2027-01-05")], Vec::new(), "cal-1", &mut SeriesMasters::new(), true);
+        assert!(lost.needs_full && lost.events.is_empty());
+
+        // A row that came whole needs no master, as Microsoft's page describes.
+        let whole = serde_json::json!({
+            "id": "occ-5", "type": "occurrence", "seriesMasterId": "master-9", "subject": "Stand-up", "isAllDay": false,
+            "start": { "dateTime": "2026-12-08T09:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-08T09:15:00.0000000", "timeZone": "UTC" }
+        });
+        let plain = settle_calendar_delta(&[whole], Vec::new(), "cal-1", &mut SeriesMasters::new(), true);
+        assert!(!plain.needs_full);
+        assert_eq!(plain.events[0].title, "Stand-up");
+    }
+
+    #[test]
+    fn an_all_day_series_keeps_its_days_and_a_holiday_stays_all_day() {
+        let mut master = series_master();
+        master["isAllDay"] = serde_json::json!(true);
+        master["subject"] = serde_json::json!("Christmas Day");
+        master["showAs"] = serde_json::json!("free");
+        let day = serde_json::json!({
+            "id": "xmas-26", "type": "occurrence", "seriesMasterId": "master-1",
+            "start": { "dateTime": "2026-12-25T00:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-26T00:00:00.0000000", "timeZone": "UTC" }
+        });
+        let settled = settle_calendar_delta(&[master, day], Vec::new(), "holidays", &mut SeriesMasters::new(), false);
+        let event = &settled.events[0];
+        assert!(event.all_day);
+        assert_eq!((event.start.as_str(), event.end.as_str(), event.title.as_str(), event.show_as.as_str()), ("2026-12-25", "2026-12-26", "Christmas Day", "free"));
+
+        // A holiday that came whole but without the flag is still a day (3.10.17).
+        let unflagged = serde_json::json!({
+            "id": "xmas", "subject": "Christmas Day", "isAllDay": false, "showAs": "free",
+            "start": { "dateTime": "2026-12-25T00:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-26T00:00:00.0000000", "timeZone": "UTC" }
+        });
+        let settled = settle_calendar_delta(&[unflagged], Vec::new(), "plan2", &mut SeriesMasters::new(), true);
+        assert!(settled.events[0].all_day && !settled.needs_full);
+    }
+
+    #[test]
+    fn a_cancelled_meeting_leaves_the_grid_on_the_next_refresh() {
+        let cancelled = serde_json::json!({
+            "id": "meet-1", "type": "singleInstance", "subject": "Canceled: Review", "isAllDay": false, "isCancelled": true,
+            "start": { "dateTime": "2026-12-09T10:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-09T11:00:00.0000000", "timeZone": "UTC" }
+        });
+        let settled = settle_calendar_delta(std::slice::from_ref(&cancelled), vec!["old-1".into()], "cal-1", &mut SeriesMasters::new(), true);
+        assert!(settled.events.is_empty());
+        assert_eq!(settled.removed, vec!["old-1".to_string(), "meet-1".to_string()]);
+        // A whole read replaces the calendar, so there is nothing to remove.
+        let first = settle_calendar_delta(&[cancelled], Vec::new(), "cal-1", &mut SeriesMasters::new(), false);
+        assert!(first.events.is_empty() && first.removed.is_empty());
+
+        // A cancelled series takes its days with it.
+        let mut master = series_master();
+        master["isCancelled"] = serde_json::json!(true);
+        let settled = settle_calendar_delta(&[master, sparse_occurrence("occ-1", "2026-12-08")], Vec::new(), "cal-1", &mut SeriesMasters::new(), true);
+        assert!(settled.events.is_empty());
+        assert_eq!(settled.removed, vec!["occ-1".to_string()]);
+    }
+
+    #[test]
+    fn a_series_that_changed_or_went_without_its_days_is_read_whole() {
+        let mut masters = SeriesMasters::new();
+        assert!(settle_calendar_delta(&[series_master()], Vec::new(), "cal-1", &mut masters, true).needs_full);
+        // On the first walk the calendar is replaced anyway.
+        assert!(!settle_calendar_delta(&[series_master()], Vec::new(), "cal-1", &mut masters, false).needs_full);
+        let gone = settle_calendar_delta(&[], vec!["master-1".into()], "cal-1", &mut masters, true);
+        assert!(gone.needs_full && masters.is_empty());
+        assert_eq!(gone.removed, vec!["master-1".to_string()]);
     }
 
     #[test]

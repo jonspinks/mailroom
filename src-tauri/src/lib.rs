@@ -512,6 +512,9 @@ impl MailCache for LiveCache {
     fn clear_link(&self, email: &str, folder: &str) -> Result<(), String> {
         store::clear_delta_link(email, folder)
     }
+    fn save_link(&self, email: &str, folder: &str, link: &str) -> Result<(), String> {
+        store::save_delta_link(email, folder, link)
+    }
     fn state(&self, email: &str, folder: &str) -> Result<store::FolderSyncState, String> {
         store::folder_sync_state(email, folder)
     }
@@ -553,6 +556,9 @@ impl MailSource for GraphSource {
     }
     fn fetch_empty(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String> {
         graph::fetch_folder(email, folder, since)
+    }
+    fn fill_empty(&self, email: &str, folder: &str, since: &str) -> Result<graph::DeltaFill, String> {
+        graph::fill_from_delta(email, folder, since)
     }
     fn extra_removed(&self, email: &str, folder: &str, since: &str) -> Vec<String> {
         // A reply is saved into this cache from the conversation, then sent.
@@ -829,7 +835,11 @@ fn backfill_graph(key: &str, folder: &str, since: &str, cached: &[graph::LiveMes
         return Ok(BackfillResult { added: 0, have, total: server.len(), remaining: 0 });
     }
     let batch: Vec<String> = missing.iter().take(GRAPH_BACKFILL_BATCH).cloned().collect();
-    let rows: Vec<graph::LiveMessage> = graph::messages_by_id(key, &batch)?
+    // A round that fails, or adds nothing, was working from a listing that
+    // names mail no longer there. The next round lists afresh.
+    let found = graph::messages_by_id(key, &batch).inspect_err(|_| graph::forget_window_ids(key, folder, since))?;
+    let rows: Vec<graph::LiveMessage> = found
+        .hits
         .into_iter()
         .filter(|hit| hit.parent_folder_id.is_empty() || hit.parent_folder_id == folder)
         .map(|hit| hit.message)
@@ -838,8 +848,8 @@ fn backfill_graph(key: &str, folder: &str, since: &str, cached: &[graph::LiveMes
         store::upsert_folder_messages(key, folder, &rows)?;
     }
     let have = store::folder_message_count(key, folder)?;
-    let remaining = missing.len().saturating_sub(batch.len());
-    if remaining == 0 {
+    let remaining = graph::backfill_remaining(missing.len(), batch.len(), found.refused);
+    if graph::backfill_lists_again(rows.len(), remaining) {
         graph::forget_window_ids(key, folder, since);
     }
     google::log(&format!("graph backfill for a folder of {key}: +{} ({have} cached, {} in window, {remaining} to go)", rows.len(), server.len()));
