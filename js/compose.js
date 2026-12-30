@@ -1577,7 +1577,9 @@ function mdWrap(kind, text) {
 // inside a word is left, since no Markdown reads snake_case as emphasis.
 function mdEscape(text) {
   return String(text || "")
-    .replace(/[\\`*\[\]<>~]/g, "\\$&")
+    // The bar too, wherever it is: in a table row it would end the cell, and
+    // escaping it here, with the backslash, leaves no half-escaped pair.
+    .replace(/[\\`*\[\]<>~|]/g, "\\$&")
     .replace(/(^|[^A-Za-z0-9])_|_(?![A-Za-z0-9])/g, m => m.replace("_", "\\_"))
     .replace(/^([ \t]*)(#{1,6}(?=\s|$)|[-+](?=\s)|={3,}|-{3,})/gm, "$1\\$2")
     .replace(/^([ \t]*\d{1,9})([.)])(?=\s)/gm, "$1\\$2");
@@ -1687,7 +1689,7 @@ function mdBlock(node) {
   if (tag === "ul" || tag === "ol") return "\n\n" + mdList(node) + "\n\n";
   if (tag === "table") {
     const seen = el => !el.closest("[hidden], [data-md-unseen], [aria-hidden='true']") && !mdUnseen(el);
-    const rows = [...node.querySelectorAll("tr")].filter(seen).map(tr => [...tr.children].filter(seen).map(cell => tidyMarkdown(mdInline(cell)).replace(/\|/g, "\\|").replace(/\n+/g, " ")).join(" | "));
+    const rows = [...node.querySelectorAll("tr")].filter(seen).map(tr => [...tr.children].filter(seen).map(cell => tidyMarkdown(mdInline(cell)).replace(/\n+/g, " ")).join(" | "));
     return rows.length ? "\n\n" + rows.join("\n") + "\n\n" : "";
   }
   if (tag === "p") return "\n\n" + mdInline(node).trim() + "\n\n";
