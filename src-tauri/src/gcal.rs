@@ -283,7 +283,16 @@ pub fn event_from(value: &Value, calendar_id: &str, fallback_reminder: i64) -> O
         .flatten()
         .find(|p| p["entryPointType"].as_str() == Some("video"))
         .and_then(|p| p["uri"].as_str());
-    let join_url = value["hangoutLink"].as_str().or(video).filter(|url| url.starts_with("https://")).unwrap_or("").to_string();
+    // Google's own conference first; then a Zoom, Teams or Webex link in the
+    // place or the description, which an add-on or an invitation puts there.
+    let join_url = value["hangoutLink"]
+        .as_str()
+        .or(video)
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_string)
+        .or_else(|| value["location"].as_str().and_then(crate::meeting::meeting_link))
+        .or_else(|| crate::meeting::meeting_link(description))
+        .unwrap_or_default();
     let master = value["recurringEventId"].as_str().unwrap_or("");
     let title = summary;
     Some(LiveEvent {
@@ -333,9 +342,18 @@ fn pages(client: &reqwest::blocking::Client, token: &str, first: &str, key: &str
     Ok(out)
 }
 
-/// What the grid asks Google for. The description stays out: it is the
-/// event's letter, and it is read when the event is opened.
-const LIST_FIELDS: &str = "items(id,summary,status,start,end,location,transparency,organizer(displayName,email,self),attendees(email,displayName,responseStatus,self,resource),reminders,hangoutLink,conferenceData(entryPoints),recurringEventId),nextPageToken,nextSyncToken";
+/// An event as the grid's list sends it. The description was asked for and
+/// read for a link to join by, and is not sent on: it is the event's
+/// letter, and the page reads it when the event is opened.
+fn listed_event(value: &Value, calendar_id: &str, fallback_reminder: i64) -> Option<LiveEvent> {
+    let mut event = event_from(value, calendar_id, fallback_reminder)?;
+    event.notes.clear();
+    Some(event)
+}
+
+/// What the grid asks Google for. The description is in it only so a join
+/// link in it is found (`listed_event`).
+const LIST_FIELDS: &str = "items(id,summary,status,start,end,location,description,transparency,organizer(displayName,email,self),attendees(email,displayName,responseStatus,self,resource),reminders,hangoutLink,conferenceData(entryPoints),recurringEventId),nextPageToken,nextSyncToken";
 
 pub fn events_list_url(calendar_id: &str, from: &str, to: &str) -> String {
     format!(
@@ -420,7 +438,7 @@ fn google_changes(items: &[Value], calendar_id: &str, fallback: i64) -> (Vec<Liv
         }
         if item["status"].as_str() == Some("cancelled") {
             removed.push(event_key(calendar_id, id));
-        } else if let Some(event) = event_from(item, calendar_id, fallback) {
+        } else if let Some(event) = listed_event(item, calendar_id, fallback) {
             events.push(event);
         }
     }
@@ -1845,7 +1863,7 @@ mod tests {
         let list = events_list_url("me@x.example", "2026-10-19T00:00:00Z", "2026-10-26T00:00:00Z");
         assert!(list.contains("fields="));
         assert!(list.contains("nextSyncToken"));
-        assert!(!list.contains("description"), "the list does not ask for the letter");
+        assert!(list.contains("location%2Cdescription%2C") || list.contains("location,description,"), "the description is read for a join link");
         let next = events_sync_url("me@x.example", "token/1").unwrap();
         assert!(next.contains("syncToken=token%2F1"));
         assert!(next.contains("singleEvents=true"));
@@ -1899,6 +1917,39 @@ BEGIN:VEVENT\r\nDTSTART:20261126T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         assert_eq!(split_key("plainid").unwrap().0, "primary");
         assert!(split_key("x~not base64!").is_err());
         assert!(split_key(&event_key("jon@gmail.com", "../../etc")).is_err());
+    }
+
+    #[test]
+    fn a_listed_google_event_has_its_join_link_and_no_notes() {
+        let event = |extra: Value| {
+            let mut value = json!({
+                "id": "abc", "status": "confirmed", "summary": "Kiln review",
+                "start": { "dateTime": "2027-01-06T09:00:00-05:00" }, "end": { "dateTime": "2027-01-06T09:30:00-05:00" }
+            });
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            value
+        };
+        let long = "Agenda for the kiln review. ".repeat(200);
+        let zoom = event(json!({ "description": format!("{long}<br><a href=\"https://us02web.zoom.us/j/99123?pwd=x&amp;from=addon\">Join Zoom Meeting</a>") }));
+        let (events, removed) = google_changes(std::slice::from_ref(&zoom), "primary", 10);
+        assert!(removed.is_empty());
+        assert_eq!(events[0].join_url, "https://us02web.zoom.us/j/99123?pwd=x&from=addon");
+        assert_eq!(events[0].notes, "", "the description is not sent to the page");
+        assert!(event_from(&zoom, "primary", 10).unwrap().notes.contains("Agenda"), "a search match keeps its notes");
+        // Google's own conference first, then the place, then the description.
+        let meet = event(json!({ "hangoutLink": "https://meet.google.com/abc-defg-hij", "location": "https://zoom.us/j/1", "description": "https://acme.webex.com/meet/maya" }));
+        assert_eq!(listed_event(&meet, "primary", 10).unwrap().join_url, "https://meet.google.com/abc-defg-hij");
+        let video = event(json!({
+            "conferenceData": { "entryPoints": [{ "entryPointType": "phone", "uri": "tel:+1-555-0100" }, { "entryPointType": "video", "uri": "https://zoom.us/j/777" }] },
+            "location": "https://acme.webex.com/meet/maya"
+        }));
+        assert_eq!(listed_event(&video, "primary", 10).unwrap().join_url, "https://zoom.us/j/777");
+        let place = event(json!({ "location": "Webex: https://acme.webex.com/meet/maya", "description": "https://zoom.us/j/1" }));
+        assert_eq!(listed_event(&place, "primary", 10).unwrap().join_url, "https://acme.webex.com/meet/maya");
+        let wrapped = event(json!({ "description": "<a href=\"https://www.google.com/url?q=https://teams.microsoft.com/l/meetup-join/abc&amp;sa=D\">Join</a>" }));
+        assert_eq!(listed_event(&wrapped, "primary", 10).unwrap().join_url, "https://teams.microsoft.com/l/meetup-join/abc");
+        let none = event(json!({ "location": "Studio", "description": "See https://example.com/agenda, http://zoom.us/j/1 and https://zoom.us.evil.example/j/1" }));
+        assert_eq!(listed_event(&none, "primary", 10).unwrap().join_url, "");
     }
 
     #[test]

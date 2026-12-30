@@ -750,18 +750,19 @@ function meetingProvider(url) {
   return found ? found[0] : "";
 }
 
-// The link to join an event: Microsoft's own online meeting first, then a
-// Zoom, Meet, Teams or Webex link in the location or notes.
+// The link to join an event. A synced event brings its own (`joinUrl`):
+// the calendar's online meeting, or the first Zoom, Meet, Teams or Webex
+// link in its place or its notes, found while it was read
+// (src-tauri/src/meeting.rs, which has these same patterns), because the
+// list carries no more of the notes than a preview. An event not synced
+// yet is read here, the same way: the first such link, place before notes.
 function meetingLink(ev) {
   if (!ev) return null;
   if (ev.joinUrl && /^https:\/\//i.test(ev.joinUrl)) return { url: ev.joinUrl, provider: meetingProvider(ev.joinUrl) || "Teams" };
   const text = String(ev.where || "") + " " + String(ev.notes || "");
-  const urls = text.match(/https:\/\/[^\s<>"'()]+/gi) || [];
-  for (const [provider, re] of MEETING_LINKS) {
-    const hit = urls.map(u => u.replace(/[.,;:!?]+$/, "")).find(u => re.test(u));
-    if (hit) return { url: hit, provider };
-  }
-  return null;
+  const urls = (text.match(/https:\/\/[^\s<>"'()]+/gi) || []).map(u => u.replace(/[.,;:!?]+$/, ""));
+  const hit = urls.find(u => meetingProvider(u));
+  return hit ? { url: hit, provider: meetingProvider(hit) } : null;
 }
 
 // Join from the calendar (1.9.2, #136): an online meeting offers Join from

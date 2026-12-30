@@ -652,8 +652,12 @@ fn page_size_header(page_size: Option<usize>) -> Option<String> {
 
 /// With a page size: Graph's delta pages are 10 messages unless asked.
 fn graph_get_paged(client: &reqwest::blocking::Client, token: &str, url: &str, page_size: Option<usize>) -> Result<serde_json::Value, String> {
+    graph_get_preferring(client, token, url, page_size_header(page_size))
+}
+
+fn graph_get_preferring(client: &reqwest::blocking::Client, token: &str, url: &str, prefer: Option<String>) -> Result<serde_json::Value, String> {
     let mut request = client.get(url).bearer_auth(token).header("Accept", "application/json");
-    if let Some(prefer) = page_size_header(page_size) {
+    if let Some(prefer) = prefer {
         request = request.header("Prefer", prefer);
     }
     let response = request
@@ -2917,8 +2921,16 @@ fn apply_each(
     applied
 }
 
-/// The grid. The event's own text is fetched when it is opened. `bodyPreview`
-/// is enough for the few lines the block can show.
+/// The grid. `bodyPreview` is enough for the few lines the block can show,
+/// and the event's own text is fetched when it is opened. The body is asked
+/// for here as well, as plain text (`EVENT_BODY_AS_TEXT`), and only read for
+/// a link to join by: a Zoom or Webex link is often nowhere else. It is not
+/// sent on to the page (`listed_event`).
+const EVENT_VIEW_SELECT: &str = "id,subject,start,end,isAllDay,showAs,location,body,bodyPreview,organizer,attendees,isCancelled,responseStatus,isOrganizer,type,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,onlineMeeting,onlineMeetingUrl";
+/// Microsoft turns the body into text itself, with each link's address
+/// after its words. An invitation's HTML is many times the size.
+const EVENT_BODY_AS_TEXT: &str = "outlook.body-content-type=\"text\"";
+/// A title search. No body: its matches are few and are opened one by one.
 const EVENT_LIST_SELECT: &str = "id,subject,start,end,isAllDay,showAs,location,bodyPreview,organizer,attendees,isCancelled,responseStatus,isOrganizer,type,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,onlineMeeting";
 const EVENT_SELECT: &str = "id,subject,start,end,isAllDay,showAs,location,body,bodyPreview,organizer,attendees,isCancelled,responseStatus,isOrganizer,type,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,onlineMeeting";
 const CONTACT_SELECT: &str = "id,displayName,emailAddresses,businessPhones,mobilePhone,homePhones,jobTitle,companyName";
@@ -2998,7 +3010,7 @@ pub fn calendar_view_url(calendar_id: &str, start: &str, end: &str) -> Result<St
         return Err("Choose a date.".into());
     }
     Ok(format!(
-        "https://graph.microsoft.com/v1.0/me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=50&$select={EVENT_LIST_SELECT}",
+        "https://graph.microsoft.com/v1.0/me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=50&$select={EVENT_VIEW_SELECT}",
         path_segment(id),
         path_segment(start.trim()),
         path_segment(end.trim())
@@ -3218,7 +3230,10 @@ fn calendar_delta_pages(client: &reqwest::blocking::Client, token: &str, start: 
         if !trusted_calendar_delta(&url) {
             return Err("That calendar link is not from Microsoft.".into());
         }
-        let page = graph_get_paged(client, token, &url, Some(50)).map_err(|err| consent_message(&err))?;
+        // The delta takes no $select, so every row has its body. As text it
+        // is a fraction of the size, and it is only read for a join link.
+        let prefer = format!("odata.maxpagesize=50, {EVENT_BODY_AS_TEXT}");
+        let page = graph_get_preferring(client, token, &url, Some(prefer)).map_err(|err| consent_message(&err))?;
         let parsed = parse_calendar_delta(&page);
         changed.extend(parsed.changed);
         removed.extend(parsed.removed);
@@ -3247,7 +3262,22 @@ pub struct CalendarWindow {
 }
 
 fn graph_events(items: &[serde_json::Value], calendar_id: &str) -> Vec<LiveEvent> {
-    items.iter().filter_map(|item| event_from_value(item, calendar_id)).collect()
+    items.iter().filter_map(|item| listed_event(item, calendar_id)).collect()
+}
+
+/// The pages of a `calendarView`, with the bodies as text.
+fn calendar_view_pages(client: &reqwest::blocking::Client, token: &str, start: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut out = Vec::new();
+    let mut next = Some(start.to_string());
+    for _ in 0..CALENDAR_EVENT_PAGES {
+        let Some(url) = next.take() else { break };
+        let page = graph_get_preferring(client, token, &url, Some(EVENT_BODY_AS_TEXT.to_string())).map_err(|err| consent_message(&err))?;
+        if let Some(items) = page.get("value").and_then(|value| value.as_array()) {
+            out.extend(items.iter().cloned());
+        }
+        next = page.get("@odata.nextLink").and_then(|value| value.as_str()).map(str::to_string);
+    }
+    Ok(out)
 }
 
 /// What a delta walk's rows come to. `needs_full` means the rows alone
@@ -3344,7 +3374,7 @@ fn settle_calendar_delta(
         } else {
             row
         };
-        match event_from_value(value, calendar_id) {
+        match listed_event(value, calendar_id) {
             Some(event) => out.events.push(event),
             None if incremental => out.removed.push(id),
             None => {}
@@ -3435,7 +3465,7 @@ fn read_graph_window(
             }
         }
     }
-    let items = graph_pages(client, token, &calendar_view_url(calendar_id, start, end)?, CALENDAR_EVENT_PAGES)?;
+    let items = calendar_view_pages(client, token, &calendar_view_url(calendar_id, start, end)?)?;
     Ok((graph_events(&items, calendar_id), Vec::new(), true))
 }
 
@@ -4019,12 +4049,35 @@ fn event_from_value(value: &serde_json::Value, calendar_id: &str) -> Option<Live
         } else {
             -1
         },
-        join_url: value["onlineMeeting"]["joinUrl"]
-            .as_str()
-            .filter(|url| url.starts_with("https://"))
-            .unwrap_or("")
-            .to_string(),
+        join_url: event_join_url(value),
     })
+}
+
+/// An event as the grid's list sends it: the short preview for notes,
+/// whether Microsoft sent the body or not. The join link was read from the
+/// whole body first, so the page needs no more of it.
+fn listed_event(value: &serde_json::Value, calendar_id: &str) -> Option<LiveEvent> {
+    let mut event = event_from_value(value, calendar_id)?;
+    let preview = value.get("bodyPreview").and_then(|item| item.as_str()).unwrap_or("").trim();
+    event.notes = clip_len(if preview.is_empty() { &event.notes } else { preview }, EVENT_PREVIEW_MAX);
+    Some(event)
+}
+
+/// As long as Graph's own `bodyPreview`.
+const EVENT_PREVIEW_MAX: usize = 255;
+
+/// The link to join by. Microsoft's own online meeting first; then the
+/// first Zoom, Meet, Teams or Webex link in the place, or in the event's
+/// text, read whole and not as the clipped notes.
+fn event_join_url(value: &serde_json::Value) -> String {
+    let https = |item: &serde_json::Value| item.as_str().map(str::trim).filter(|url| url.starts_with("https://")).map(str::to_string);
+    let text = |item: &serde_json::Value| item.as_str().and_then(crate::meeting::meeting_link);
+    https(&value["onlineMeeting"]["joinUrl"])
+        .or_else(|| https(&value["onlineMeetingUrl"]))
+        .or_else(|| text(&value["location"]["displayName"]))
+        .or_else(|| text(&value["body"]["content"]))
+        .or_else(|| text(&value["bodyPreview"]))
+        .unwrap_or_default()
 }
 
 fn attendee_from_value(value: &serde_json::Value) -> Option<LiveAttendee> {
@@ -6080,7 +6133,10 @@ mod tests {
         assert!(url.contains("startDateTime=2026-10-19T07%3A00%3A00.000Z"));
         assert!(url.contains("endDateTime=2026-10-26T07%3A00%3A00.000Z"));
         assert!(url.contains("bodyPreview"));
-        assert!(!url.contains("$select=body,") && !url.contains(",body,"), "the list does not ask for the body");
+        assert!(url.contains(",body,") && url.contains("onlineMeeting,onlineMeetingUrl"), "the body is read for a join link");
+        assert!(EVENT_BODY_AS_TEXT.contains("body-content-type=\"text\""), "and asked for as text");
+        let search = search_events_url("cal", "review", search_limit(false)).unwrap();
+        assert!(!search.contains(",body,"), "a title search asks for no body");
         assert!(calendar_view_url("  ", "2026-10-19T00:00:00Z", "2026-10-20T00:00:00Z").is_err());
         assert!(calendar_view_url("cal", "today", "2026-10-20T00:00:00Z").is_err());
         assert_eq!(CALENDAR_LIST_PAGES, 4);
@@ -6231,6 +6287,104 @@ mod tests {
         assert!(!trusted_mail_link("https://evil.example/v1.0/me/mailFolders/abc/messages"));
         assert_eq!(MAIL_PAGE, 100);
         assert_eq!(MAIL_SYNC_PAGES, 25);
+    }
+
+    #[test]
+    fn a_listed_event_has_its_join_link_and_only_the_preview() {
+        let event = |extra: serde_json::Value| {
+            let mut value = serde_json::json!({
+                "id": "evt",
+                "subject": "Kiln review",
+                "isAllDay": false,
+                "start": { "dateTime": "2027-01-06T17:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2027-01-06T18:00:00.0000000", "timeZone": "UTC" }
+            });
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            listed_event(&value, "cal-1").unwrap()
+        };
+        // The link is far past the preview, as text and as HTML.
+        let long = "Agenda for the kiln review. ".repeat(200);
+        let text = event(serde_json::json!({
+            "bodyPreview": long.chars().take(255).collect::<String>(),
+            "body": { "contentType": "text", "content": format!("{long}\r\nJoin Zoom Meeting<https://us02web.zoom.us/j/99123?pwd=x>\r\nglaze samples") }
+        }));
+        assert_eq!(text.join_url, "https://us02web.zoom.us/j/99123?pwd=x");
+        assert_eq!(text.notes.chars().count(), 255, "the page gets the preview, not the body");
+        assert!(!text.notes.contains("zoom") && !text.notes.contains("glaze"));
+        let html = event(serde_json::json!({
+            "bodyPreview": "Agenda",
+            "body": { "contentType": "html", "content": format!("<html><body><p>{long}</p><a href=\"https://acme.webex.com/meet/maya?a=1&amp;b=2\">Join</a></body></html>") }
+        }));
+        assert_eq!(html.join_url, "https://acme.webex.com/meet/maya?a=1&b=2");
+        assert_eq!(html.notes, "Agenda");
+        // No preview from Graph: the start of the body stands in.
+        let bare = event(serde_json::json!({ "body": { "contentType": "text", "content": long } }));
+        assert_eq!(bare.notes.chars().count(), 255);
+        // Microsoft's own meeting comes first, then the place, then the text.
+        let teams = event(serde_json::json!({
+            "onlineMeeting": { "joinUrl": "https://teams.microsoft.com/l/meetup-join/abc" },
+            "location": { "displayName": "https://zoom.us/j/1" },
+            "body": { "contentType": "text", "content": "https://meet.google.com/abc-defg-hij" }
+        }));
+        assert_eq!(teams.join_url, "https://teams.microsoft.com/l/meetup-join/abc");
+        let old = event(serde_json::json!({ "onlineMeeting": null, "onlineMeetingUrl": "https://meet.lync.example/maya/ABC123", "location": { "displayName": "https://zoom.us/j/1" } }));
+        assert_eq!(old.join_url, "https://meet.lync.example/maya/ABC123");
+        let place = event(serde_json::json!({
+            "onlineMeeting": { "joinUrl": "http://teams.microsoft.com/l/meetup-join/abc" },
+            "location": { "displayName": "Zoom: https://zoom.us/j/1" },
+            "body": { "contentType": "text", "content": "https://meet.google.com/abc-defg-hij" }
+        }));
+        assert_eq!(place.join_url, "https://zoom.us/j/1", "only https");
+        let preview = event(serde_json::json!({ "bodyPreview": "Join https://meet.google.com/abc-defg-hij" }));
+        assert_eq!(preview.join_url, "https://meet.google.com/abc-defg-hij", "a row with no body still has its preview");
+        // Nothing to join: other links and look-alikes are not offered.
+        let none = event(serde_json::json!({
+            "location": { "displayName": "Studio" },
+            "bodyPreview": "See https://example.com/agenda",
+            "body": { "contentType": "text", "content": "See https://example.com/agenda and https://zoom.us.evil.example/j/1" }
+        }));
+        assert_eq!(none.join_url, "");
+    }
+
+    #[test]
+    fn a_delta_occurrence_takes_its_join_link_from_the_series() {
+        let master = serde_json::json!({
+            "id": "master-9",
+            "type": "seriesMaster",
+            "subject": "Weekly glaze call",
+            "isAllDay": false,
+            "bodyPreview": "Agenda",
+            "body": { "contentType": "html", "content": format!("<p>{}</p><a href=\"https://zoom.us/j/5551234\">Join</a>", "Agenda. ".repeat(600)) },
+            "start": { "dateTime": "2026-12-01T15:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-01T15:30:00.0000000", "timeZone": "UTC" }
+        });
+        let day = serde_json::json!({
+            "id": "occ-9",
+            "type": "occurrence",
+            "seriesMasterId": "master-9",
+            "start": { "dateTime": "2027-01-05T15:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2027-01-05T15:30:00.0000000", "timeZone": "UTC" }
+        });
+        let mut masters = SeriesMasters::new();
+        let settled = settle_calendar_delta(&[master, day.clone()], Vec::new(), "cal-1", &mut masters, false);
+        assert_eq!(settled.events.len(), 1);
+        assert_eq!(settled.events[0].join_url, "https://zoom.us/j/5551234");
+        assert_eq!(settled.events[0].notes, "Agenda", "and the preview for notes");
+        // A later round, with the master only remembered.
+        let later = settle_calendar_delta(&[day], Vec::new(), "cal-1", &mut masters, true);
+        assert_eq!(later.events[0].join_url, "https://zoom.us/j/5551234");
+        // An event that came whole carries its own.
+        let whole = serde_json::json!({
+            "id": "one",
+            "type": "singleInstance",
+            "subject": "Webex",
+            "isAllDay": false,
+            "body": { "contentType": "text", "content": "Join<https://acme.webex.com/meet/maya>" },
+            "start": { "dateTime": "2027-01-05T17:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2027-01-05T17:30:00.0000000", "timeZone": "UTC" }
+        });
+        let plain = settle_calendar_delta(&[whole], Vec::new(), "cal-1", &mut SeriesMasters::new(), true);
+        assert_eq!(plain.events[0].join_url, "https://acme.webex.com/meet/maya");
     }
 
     #[test]
