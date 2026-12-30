@@ -3,7 +3,8 @@ use serde_json::Value;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const GROK_URL: &str = "https://api.x.ai/v1/responses";
 const GROK_MODEL: &str = "grok-4.7";
@@ -45,6 +46,8 @@ pub struct AiStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AiText {
     pub text: String,
+    /// The connection dropped part way: `text` is what had arrived.
+    pub incomplete: bool,
 }
 
 /// Words so far, sent while an answer is still being written.
@@ -116,17 +119,7 @@ pub fn save_key(provider: &str, key: &str) -> Result<(), String> {
     let id = provider_id(provider)?;
     let user = provider_user(provider)?;
     let key = normalise_key(key)?;
-    let path = key_file(user);
-    if keyring_saves(user, &key) {
-        if path.exists() {
-            let _ = fs::remove_file(&path);
-        }
-    } else {
-        if let Ok(entry) = keyring::Entry::new("mailroom", user) {
-            let _ = entry.delete_credential();
-        }
-        write_key_file(&path, &key)?;
-    }
+    crate::auth::save_secret(&crate::auth::SecretService, user, &key, &key_file(user), "key")?;
     if let Some(stamp) = now_rfc3339() {
         let _ = store_added(&added_file(), id, &stamp);
     }
@@ -136,21 +129,15 @@ pub fn save_key(provider: &str, key: &str) -> Result<(), String> {
 pub fn clear_key(provider: &str) -> Result<(), String> {
     let id = provider_id(provider)?;
     let user = provider_user(provider)?;
-    if let Ok(entry) = keyring::Entry::new("mailroom", user) {
-        let _ = entry.delete_credential();
-    }
-    let path = key_file(user);
-    if path.exists() {
-        fs::remove_file(&path).map_err(|err| err.to_string())?;
-    }
+    crate::auth::forget_secret(&crate::auth::SecretService, user, &key_file(user), "key")?;
     let _ = forget_added(&added_file(), id);
     Ok(())
 }
 
-pub fn ask(provider: &str, question: &str, notes: &[MailNote], omitted: usize, on_text: &dyn Fn(&str)) -> Result<AiText, String> {
+pub fn ask(provider: &str, question: &str, notes: &[MailNote], omitted: usize, stream: &Stream, on_text: &dyn Fn(&str)) -> Result<AiText, String> {
     let prompt = ask_wide_prompt(question, notes, omitted)?;
-    let text = complete_live(provider, &prompt, ASK_ANSWER_TOKENS, ASK_SECS, on_text)?;
-    Ok(AiText { text })
+    let (text, incomplete) = complete_live(provider, &prompt, ASK_ANSWER_TOKENS, ASK_SECS, stream, on_text)?;
+    Ok(AiText { text, incomplete })
 }
 
 // The lines of a long message worth keeping for a question about money: its
@@ -253,9 +240,10 @@ fn translate_prompt(language: &str, text: &str) -> Result<(String, bool), String
 pub fn draft(provider: &str, to: &str, subject: &str, draft: &str, notes: &[MailNote]) -> Result<AiText, String> {
     let prompt = draft_prompt(to, subject, draft, &excerpts(notes))?;
     let text = complete(provider, &prompt)?;
-    Ok(AiText { text })
+    Ok(AiText { text, incomplete: false })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn assist(
     provider: &str,
     turns: &[AssistTurn],
@@ -263,11 +251,12 @@ pub fn assist(
     subject: &str,
     draft: &str,
     notes: &[MailNote],
+    stream: &Stream,
     on_text: &dyn Fn(&str),
 ) -> Result<AiText, String> {
     let prompt = assist_prompt(turns, to, subject, draft, &excerpts(notes))?;
-    let text = complete_live(provider, &prompt, 1200, 90, on_text)?;
-    Ok(AiText { text })
+    let (text, incomplete) = complete_live(provider, &prompt, 1200, 90, stream, on_text)?;
+    Ok(AiText { text, incomplete })
 }
 
 fn complete(provider: &str, prompt: &str) -> Result<String, String> {
@@ -306,19 +295,56 @@ fn complete_whole(provider: &str, prompt: &str, max_tokens: u32, secs: u64) -> R
     Ok((text.to_string(), ran_out(&value)))
 }
 
-static AI_TICKET: AtomicU64 = AtomicU64::new(1);
-
-/// Stop the answer that is being written. The next one keeps going.
-pub fn cancel_stream() {
-    AI_TICKET.fetch_add(1, Ordering::SeqCst);
+/// One answer being written: which window asked, and for what ("ask" or
+/// "assist"). Stop reaches only the answers it names, so stopping an Ask
+/// leaves an Assist in another window, or beside it, to finish.
+pub struct Stream {
+    window: String,
+    what: String,
+    stopped: Arc<AtomicBool>,
 }
 
-fn stream_ticket() -> u64 {
-    AI_TICKET.load(Ordering::SeqCst)
+/// The answers being written now. A weak hold: an answer that has ended
+/// drops out on its own.
+static STREAMS: Mutex<Vec<(String, String, std::sync::Weak<AtomicBool>)>> = Mutex::new(Vec::new());
+
+fn streams() -> std::sync::MutexGuard<'static, Vec<(String, String, std::sync::Weak<AtomicBool>)>> {
+    STREAMS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn still_writing(ticket: u64) -> bool {
-    AI_TICKET.load(Ordering::SeqCst) == ticket
+impl Stream {
+    /// Start one, before any waiting, so a Stop during the wait counts.
+    pub fn begin(window: &str, what: &str) -> Stream {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let mut running = streams();
+        running.retain(|(_, _, flag)| flag.strong_count() > 0);
+        running.push((window.to_string(), what.to_string(), Arc::downgrade(&stopped)));
+        Stream { window: window.to_string(), what: what.to_string(), stopped }
+    }
+
+    fn writing(&self) -> bool {
+        !self.stopped.load(Ordering::SeqCst)
+    }
+}
+
+impl std::fmt::Debug for Stream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.window, self.what)
+    }
+}
+
+/// Stop the answers being written for one window: those for `what` ("ask"
+/// or "assist"), or all of that window's when it names none. Other windows'
+/// answers, and the next one here, keep going.
+pub fn cancel_stream(window: &str, what: Option<&str>) {
+    let what = what.map(str::trim).filter(|what| !what.is_empty());
+    for (from, kind, flag) in streams().iter() {
+        if from == window && what.is_none_or(|what| what == kind) {
+            if let Some(flag) = flag.upgrade() {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
 }
 
 /// The new words in one server event, or nothing if the event is not text.
@@ -367,23 +393,24 @@ fn retry_wait(headers: &reqwest::header::HeaderMap) -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
-fn wait_or_stop(ticket: u64, total: std::time::Duration) -> bool {
+fn wait_or_stop(stream: &Stream, total: std::time::Duration) -> bool {
     let step = std::time::Duration::from_millis(200);
     let mut left = total;
     while !left.is_zero() {
-        if !still_writing(ticket) {
+        if !stream.writing() {
             return false;
         }
         let pause = if left < step { left } else { step };
         std::thread::sleep(pause);
         left = left.saturating_sub(pause);
     }
-    still_writing(ticket)
+    stream.writing()
 }
 
 /// The answer as it is written. `on_text` is given the whole answer so far.
-/// A stop between chunks returns what was already written.
-fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_text: &dyn Fn(&str)) -> Result<String, String> {
+/// A stop between chunks returns what was already written. So does a
+/// connection that drops part way, marked incomplete (the second value).
+fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, stream: &Stream, on_text: &dyn Fn(&str)) -> Result<(String, bool), String> {
     let user = provider_user(provider)?;
     let key = load_key(user, provider)?;
     let claude = user == "claude-api-key";
@@ -395,15 +422,14 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
         request.body["max_tokens"] = serde_json::json!(max_tokens);
     }
     let request = with_stream(request);
-    let ticket = stream_ticket();
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(secs))
         .build()
         .map_err(|err| scrub(&err.to_string(), &key))?;
     let mut response = None;
     for attempt in 0..2 {
-        if !still_writing(ticket) {
-            return Ok(String::new());
+        if !stream.writing() {
+            return Ok((String::new(), false));
         }
         let mut builder = client.post(request.url);
         for (name, value) in &request.headers {
@@ -420,8 +446,8 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
             if attempt == 1 {
                 return Err(failure_message(status.as_u16(), &text, &key, claude));
             }
-            if !wait_or_stop(ticket, wait) {
-                return Ok(String::new());
+            if !wait_or_stop(stream, wait) {
+                return Ok((String::new(), false));
             }
             continue;
         }
@@ -433,14 +459,29 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
         break;
     }
     let response = response.ok_or_else(|| "No answer came back.".to_string())?;
+    read_stream(BufReader::new(response), &key, claude, stream, on_text)
+}
+
+/// Read an answer off the wire, line by line. The text, and whether the
+/// connection dropped before the end: what had arrived by then is kept, as
+/// it is for Stop, instead of being thrown away with an error.
+fn read_stream(reader: impl BufRead, key: &str, claude: bool, stream: &Stream, on_text: &dyn Fn(&str)) -> Result<(String, bool), String> {
     let mut full = String::new();
     let mut raw = String::new();
     let mut saw_delta = false;
-    for line in BufReader::new(response).lines() {
-        if !still_writing(ticket) {
+    let mut incomplete = false;
+    for line in reader.lines() {
+        if !stream.writing() {
             break;
         }
-        let line = line.map_err(|err| scrub(&err.to_string(), &key))?;
+        let line = match line {
+            Ok(line) => line,
+            Err(_) if !full.trim().is_empty() => {
+                incomplete = true;
+                break;
+            }
+            Err(err) => return Err(scrub(&err.to_string(), key)),
+        };
         raw.push_str(&line);
         raw.push('\n');
         let Some(data) = line.trim().strip_prefix("data:") else {
@@ -450,11 +491,11 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
-        let Ok(value) = serde_json::from_str::<Value>(&scrub(data, &key)) else {
+        let Ok(value) = serde_json::from_str::<Value>(&scrub(data, key)) else {
             continue;
         };
         if let Some(message) = stream_failure(&value) {
-            return Err(scrub(&message, &key));
+            return Err(scrub(&message, key));
         }
         if let Some(piece) = take_delta(&value) {
             if piece.is_empty() {
@@ -465,7 +506,7 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
             on_text(&full);
         }
     }
-    if !saw_delta && still_writing(ticket) {
+    if !saw_delta && stream.writing() {
         if let Ok(value) = serde_json::from_str::<Value>(raw.trim()) {
             full = if claude { claude_text(&value)? } else { grok_text(&value)? };
             if !full.is_empty() {
@@ -475,12 +516,12 @@ fn complete_live(provider: &str, prompt: &str, max_tokens: u32, secs: u64, on_te
     }
     let text = full.trim().to_string();
     if text.is_empty() {
-        if !still_writing(ticket) {
-            return Ok(String::new());
+        if !stream.writing() {
+            return Ok((String::new(), false));
         }
         return Err("No answer came back.".into());
     }
-    Ok(text)
+    Ok((text, incomplete))
 }
 
 fn provider_id(name: &str) -> Result<&'static str, String> {
@@ -690,49 +731,41 @@ fn keyring_created(_user: &str) -> Option<String> {
 }
 
 fn key_present(user: &str) -> bool {
-    if let Ok(entry) = keyring::Entry::new("mailroom", user) {
-        if let Ok(saved) = entry.get_password() {
-            if normalise_key(&saved).is_ok() {
-                return true;
-            }
-        }
-    }
-    read_key_file(&key_file(user)).is_some()
+    matches!(saved_key(&crate::auth::SecretService, user, &key_file(user), false), Ok(Some(_)))
 }
 
 fn load_key(user: &str, provider: &str) -> Result<String, String> {
-    if let Ok(entry) = keyring::Entry::new("mailroom", user) {
-        if let Ok(saved) = entry.get_password() {
-            if let Ok(key) = normalise_key(&saved) {
-                return Ok(key);
-            }
-        }
-    }
-    if let Some(key) = read_key_file(&key_file(user)) {
-        return Ok(key);
-    }
-    Err(format!("Save a {} key in Settings.", provider_label(provider)))
-}
-
-fn keyring_saves(user: &str, secret: &str) -> bool {
-    let Ok(entry) = keyring::Entry::new("mailroom", user) else {
-        return false;
-    };
-    if entry.set_password(secret).is_err() {
-        return false;
-    }
-    let Ok(again) = keyring::Entry::new("mailroom", user) else {
-        return false;
-    };
-    match again.get_password() {
-        Ok(saved) if saved == secret => true,
-        _ => {
-            let _ = entry.delete_credential();
-            false
-        }
+    match saved_key(&crate::auth::SecretService, user, &key_file(user), true) {
+        Ok(Some(key)) => Ok(key),
+        Ok(None) => Err(format!("Save a {} key in Settings.", provider_label(provider))),
+        Err(why) => Err(crate::auth::shut_text(why, "the saved key can't be read")),
     }
 }
 
+/// The saved key. A file is only written when the keyring could not be, so
+/// a key in a file is newer than any in the keyring: it wins, and with
+/// `tidy` it moves into the keyring once that answers. A keyring that is
+/// locked or not answering is said, not read as "no key".
+fn saved_key(vault: &dyn crate::auth::Vault, user: &str, path: &Path, tidy: bool) -> Result<Option<String>, crate::auth::Shut> {
+    if let Some(key) = read_key_file(path) {
+        if tidy && vault.set(user, &key).is_ok() {
+            vault.mark_used();
+            let _ = fs::remove_file(path);
+        }
+        return Ok(Some(key));
+    }
+    match vault.get(user) {
+        Ok(Some(saved)) => {
+            vault.mark_used();
+            Ok(normalise_key(&saved).ok())
+        }
+        Ok(None) => Ok(None),
+        Err(why) if crate::auth::wait_for(vault, why) => Err(why),
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn write_key_file(path: &Path, secret: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|err| err.to_string())?;
@@ -1444,5 +1477,88 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_behind_a_shut_keyring_is_not_no_key() {
+        use crate::auth::{FakeVault, Shut};
+        let dir = std::env::temp_dir().join(format!("mailroom-ai-vault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grok-api-key");
+        let vault = FakeVault::default();
+        vault.held.borrow_mut().insert("grok-api-key".into(), "kept-key-value".into());
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, true).unwrap().as_deref(), Some("kept-key-value"));
+        // Locked, or away after it has held the key: said, not "no key".
+        vault.down.set(Some(Shut::Locked));
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, true), Err(Shut::Locked));
+        vault.down.set(Some(Shut::Away));
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, true), Err(Shut::Away));
+        // A machine that has never had a keyring just has no key.
+        let none = FakeVault::default();
+        none.down.set(Some(Shut::Away));
+        assert_eq!(super::saved_key(&none, "grok-api-key", &path, true), Ok(None));
+        // A key in a file is the newer one: it wins and moves in, once the
+        // keyring answers. Looking for the status does not move it.
+        write_key_file(&path, "newer-key-value").unwrap();
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, true).unwrap().as_deref(), Some("newer-key-value"));
+        assert!(path.exists());
+        vault.down.set(None);
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, false).unwrap().as_deref(), Some("newer-key-value"));
+        assert!(path.exists());
+        assert_eq!(super::saved_key(&vault, "grok-api-key", &path, true).unwrap().as_deref(), Some("newer-key-value"));
+        assert!(!path.exists());
+        assert_eq!(vault.held.borrow().get("grok-api-key").map(String::as_str), Some("newer-key-value"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_ends_only_the_answer_it_names() {
+        use super::{cancel_stream, Stream};
+        let ask = Stream::begin("main", "ask");
+        let assist = Stream::begin("main", "assist");
+        let popped = Stream::begin("assist", "assist");
+        cancel_stream("main", Some("ask"));
+        assert!(!ask.writing(), "the Ask was not stopped");
+        assert!(assist.writing(), "stopping an Ask ended the Assist beside it");
+        assert!(popped.writing(), "stopping an Ask ended another window's answer");
+        // No name: everything this window asked for, and only that.
+        let again = Stream::begin("main", "ask");
+        cancel_stream("main", None);
+        assert!(!again.writing() && !assist.writing());
+        assert!(popped.writing());
+        // The next answer keeps going.
+        assert!(Stream::begin("main", "assist").writing());
+        cancel_stream("assist", Some(" assist "));
+        assert!(!popped.writing());
+    }
+
+    #[test]
+    fn an_answer_cut_off_by_the_network_keeps_what_arrived() {
+        use super::{read_stream, Stream};
+        use std::io::{BufRead, BufReader, Read};
+        /// Some of an answer, then the connection times out.
+        struct Dropped(std::io::Cursor<Vec<u8>>);
+        impl Read for Dropped {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.read(buf)? {
+                    0 => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+                    n => Ok(n),
+                }
+            }
+        }
+        let wire = |events: &[&str]| events.iter().map(|text| format!("data: {{\"type\":\"content_block_delta\",\"delta\":{{\"text\":\"{text}\"}}}}\n\n")).collect::<String>();
+        let reader = |text: String| -> Box<dyn BufRead> { Box::new(BufReader::new(Dropped(std::io::Cursor::new(text.into_bytes())))) };
+        let seen = std::cell::RefCell::new(String::new());
+        let stream = Stream::begin("test-cut", "ask");
+        let (text, incomplete) = read_stream(reader(wire(&["Dear ", "Ada,"])), "key-value-123", true, &stream, &|so_far| *seen.borrow_mut() = so_far.to_string()).unwrap();
+        assert_eq!(text, "Dear Ada,");
+        assert!(incomplete, "a cut-off answer was passed as whole");
+        assert_eq!(*seen.borrow(), "Dear Ada,");
+        // Nothing had arrived: that is still an error.
+        assert!(read_stream(reader(String::new()), "key-value-123", true, &stream, &|_| {}).is_err());
+        // An answer that ends by itself is whole.
+        let whole = std::io::Cursor::new(wire(&["Done."]).into_bytes());
+        assert_eq!(read_stream(whole, "key-value-123", true, &stream, &|_| {}).unwrap(), ("Done.".to_string(), false));
     }
 }

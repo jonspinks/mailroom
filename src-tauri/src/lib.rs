@@ -2057,20 +2057,21 @@ async fn delete_folder(email: String, folder_id: String) -> Result<(), String> {
 }
 
 /// The Outbox, and the note handed from one window to another. The page
-/// names which note, never a path (#285).
+/// names which note, never a path (#285), and each window only reaches the
+/// notes it has a use for (deskstore::permitted).
 #[tauri::command]
-fn put_store(key: String, value: String) -> Result<(), String> {
-    deskstore::put(key.trim(), &value)
+fn put_store(window: tauri::Window, key: String, value: String) -> Result<(), String> {
+    deskstore::put(window.label(), key.trim(), &value)
 }
 
 #[tauri::command]
-fn read_store(key: String) -> Result<String, String> {
-    deskstore::read(key.trim())
+fn read_store(window: tauri::Window, key: String) -> Result<String, String> {
+    deskstore::read(window.label(), key.trim())
 }
 
 #[tauri::command]
-fn take_store(key: String) -> Result<String, String> {
-    deskstore::take(key.trim())
+fn take_store(window: tauri::Window, key: String) -> Result<String, String> {
+    deskstore::take(window.label(), key.trim())
 }
 
 /// Keep a picked file until its message is sent. The page gets an id back.
@@ -2886,14 +2887,16 @@ async fn translate_mail(provider: String, language: String, text: String) -> Res
 
 #[tauri::command]
 async fn ask_mail(
+    window: tauri::Window,
     provider: String,
     question: String,
     messages: Vec<ai::MailNote>,
     omitted: Option<usize>,
     on_chunk: tauri::ipc::Channel<ai::AiChunk>,
 ) -> Result<ai::AiText, String> {
+    let stream = ai::Stream::begin(window.label(), "ask");
     in_background(move || {
-        ai::ask(&provider, &question, &messages, omitted.unwrap_or(0), &|text| {
+        ai::ask(&provider, &question, &messages, omitted.unwrap_or(0), &stream, &|text| {
             let _ = on_chunk.send(ai::AiChunk { text: text.to_string() });
         })
     })
@@ -2987,6 +2990,7 @@ async fn draft_mail(
 
 #[tauri::command]
 async fn assist_mail(
+    window: tauri::Window,
     provider: String,
     turns: Vec<ai::AssistTurn>,
     to: String,
@@ -2995,17 +2999,20 @@ async fn assist_mail(
     thread: Vec<ai::MailNote>,
     on_chunk: tauri::ipc::Channel<ai::AiChunk>,
 ) -> Result<ai::AiText, String> {
+    let stream = ai::Stream::begin(window.label(), "assist");
     in_background(move || {
-        ai::assist(&provider, &turns, &to, &subject, &draft, &thread, &|text| {
+        ai::assist(&provider, &turns, &to, &subject, &draft, &thread, &stream, &|text| {
             let _ = on_chunk.send(ai::AiChunk { text: text.to_string() });
         })
     })
     .await
 }
 
+/// Stop this window's answer: `what` names one ("ask" or "assist"), and
+/// with none, all of this window's.
 #[tauri::command]
-async fn cancel_ai() {
-    ai::cancel_stream();
+async fn cancel_ai(window: tauri::Window, what: Option<String>) {
+    ai::cancel_stream(window.label(), what.as_deref());
 }
 
 #[tauri::command]

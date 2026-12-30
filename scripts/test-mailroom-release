@@ -5,7 +5,8 @@ set -uo pipefail
 script="$(readlink -f "${1:?path to mailroom-release}")"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cd "$work"
-export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1 HOME="$work/home"
+mkdir -p "$HOME"
 git config --global user.name Test; git config --global user.email test@example.invalid
 git config --global init.defaultBranch main; git config --global advice.detachedHead false
 ssh-keygen -q -t ed25519 -N "" -C a -f keyA; ssh-keygen -q -t ed25519 -N "" -C b -f keyB
@@ -74,6 +75,25 @@ git checkout -q main; git tag -d v1.0.5 >/dev/null; git push -q origin :v1.0.5
 
 git -c gpg.format=ssh -c user.signingkey="$work/keyB.pub" tag -s v0.9.0 "v1.0.0^{}" -m old; git push -q origin v0.9.0
 check "an older signed tag is never a downgrade" "" "$(run)"
+
+# A good release, then one that is not signed: the good one is offered, and
+# the other is not dropped without a word.
+release 1.1.0 keyB
+setver 1.1.1; git commit -qam "Mailroom 1.1.1"; git tag -a v1.1.1 -m "unsigned"; git push -q origin main v1.1.1
+check "a signed release before an unsigned one is still offered" "v1.1.0 1.1.0" "$(cd "$work/install" && scripts/mailroom-release latest 2>"$work/err")"
+check "and why the newer one was refused is said" "Mailroom 1.1.1 is not signed with the Mailroom release key, so it was not installed." "$(cat "$work/err")"
+check "the commit that was checked is named when asked" "v1.1.0 1.1.0 $(git rev-parse 'v1.1.0^{commit}')" "$(cd "$work/install" && scripts/mailroom-release latest --commit 2>/dev/null)"
+check "and nothing else is taken after latest" 64 "$(cd "$work/install" && scripts/mailroom-release latest --all >/dev/null 2>&1; echo $?)"
+
+# Someone else is between checking the tags and using them: wait for them.
+lock="$HOME/.local/state/mailroom/refs.lock"
+rm -f "$work/held" "$work/free"
+flock "$lock" bash -c 'touch "$0/held"; while [ ! -e "$0/free" ]; do sleep 0.1; done' "$work" & holder=$!
+for _ in $(seq 50); do [ -e "$work/held" ] && break; sleep 0.1; done
+check "a check waits while the tags are in use" 124 "$(cd "$work/install" && timeout 2 scripts/mailroom-release latest >/dev/null 2>&1; echo $?)"
+check "the updater holds the lock itself and is not kept waiting" "v1.1.0 1.1.0" "$(cd "$work/install" && MAILROOM_REFS_LOCKED=1 timeout 20 scripts/mailroom-release latest 2>/dev/null)"
+touch "$work/free"; wait "$holder"
+check "and the check goes on once they are free" "v1.1.0 1.1.0" "$(cd "$work/install" && timeout 20 scripts/mailroom-release latest 2>/dev/null)"
 
 (cd "$work/install" && git rm -q release-signers && git commit -qm "no key")
 check "a copy without release-signers refuses" "This copy of Mailroom has no release-signers file, so no update can be checked." "$(run)"

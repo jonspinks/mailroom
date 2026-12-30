@@ -471,6 +471,120 @@ fn park_bad_cache(path: &std::path::Path, raw: &str) {
             let _ = std::fs::rename(&side, std::path::PathBuf::from(format!("{}{suffix}", dest.display())));
         }
     }
+    let _ = std::fs::remove_file(damage_note(path));
+    prune_parked(path);
+}
+
+/// How many set-aside caches are kept. Each can be a whole mailbox in size.
+const PARKED_KEPT: usize = 2;
+
+/// Delete all but the newest set-aside caches, with their side files.
+fn prune_parked(path: &std::path::Path) {
+    let Some(dir) = path.parent() else { return };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("mail.db");
+    let prefix = format!("{name}.bad-");
+    // "mail.db.bad-1796488200-wal" belongs to the cache parked at that second.
+    let stamp_of = |file: &str| -> Option<u64> {
+        let digits: String = file.strip_prefix(&prefix)?.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    };
+    let Ok(listed) = std::fs::read_dir(dir) else { return };
+    let parked: Vec<(u64, std::path::PathBuf)> = listed
+        .flatten()
+        .filter_map(|entry| stamp_of(&entry.file_name().to_string_lossy()).map(|stamp| (stamp, entry.path())))
+        .collect();
+    let mut stamps: Vec<u64> = parked.iter().map(|(stamp, _)| *stamp).collect();
+    stamps.sort_unstable_by(|a, b| b.cmp(a));
+    stamps.dedup();
+    let Some(oldest_kept) = stamps.get(PARKED_KEPT.saturating_sub(1)).copied() else { return };
+    for (stamp, file) in parked {
+        if stamp < oldest_kept {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// A note beside a cache found damaged while it was in use. The open
+/// connections are kept for the life of the app, so the file cannot be set
+/// aside under them: the next start sees the note and does it then.
+fn damage_note(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{}.damaged", path.display()))
+}
+
+fn note_damage(path: &std::path::Path, raw: &str) {
+    if !cache_file_unreadable(raw) || damage_note(path).exists() {
+        return;
+    }
+    crate::google::log(&format!("mail cache: {raw}; it is set aside at the next start"));
+    let _ = std::fs::write(damage_note(path), "");
+}
+
+/// A statement on the open cache failed with `raw`. If that says the file
+/// is damaged, it is set aside at the next start. A lock, a full disk or a
+/// read error says nothing about the file, and leaves it alone.
+pub fn note_failure(raw: &str) {
+    if !cache_file_unreadable(raw) {
+        return;
+    }
+    let path = db_path();
+    // Only a cache this session has open: the text alone is not proof.
+    if hold(&STORES).iter().any(|(known, _)| *known == path) {
+        note_damage(&path, raw);
+    }
+}
+
+/// What a look through the file found.
+#[derive(Debug, PartialEq)]
+enum Checked {
+    Sound,
+    Damaged(String),
+    /// It ran out of time, or could not look (a lock, a read error).
+    Unknown,
+}
+
+/// How long the first open waits for the check. A larger cache is finished
+/// off the main path, by `finish_check`.
+const CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Walk the file's pages (`quick_check`: the structure, not every index
+/// entry). The schema check at open only touches a few pages, so damage
+/// elsewhere used to surface later as a failed read. Stopped at `limit`.
+fn quick_check(conn: &Connection, limit: Option<std::time::Duration>) -> Checked {
+    let watch = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let timer = limit.map(|limit| {
+        let watch = watch.clone();
+        let stop = conn.get_interrupt_handle();
+        std::thread::spawn(move || {
+            let (done, bell) = &*watch;
+            let (done, timed) = bell.wait_timeout_while(hold(done), limit, |done| !*done).unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Still held, so the check cannot end and another statement
+            // start between the look and the interrupt.
+            if timed.timed_out() && !*done {
+                stop.interrupt();
+            }
+        })
+    });
+    let found: Result<String, rusqlite::Error> = conn.query_row("pragma quick_check(1)", [], |row| row.get(0));
+    *hold(&watch.0) = true;
+    watch.1.notify_all();
+    if let Some(timer) = timer {
+        let _ = timer.join();
+    }
+    match found {
+        Ok(text) if text.eq_ignore_ascii_case("ok") => Checked::Sound,
+        Ok(text) => Checked::Damaged(format!("quick_check: {}", text.split_whitespace().collect::<Vec<_>>().join(" "))),
+        Err(err) if cache_file_unreadable(&err.to_string()) => Checked::Damaged(err.to_string()),
+        Err(_) => Checked::Unknown,
+    }
+}
+
+/// The rest of a check that ran out of time at open, on a connection of its
+/// own so nothing waits for it. Damage is noted for the next start.
+fn finish_check(path: &std::path::Path) {
+    let Ok(conn) = open_reader(path) else { return };
+    if let Checked::Damaged(why) = quick_check(&conn, None) {
+        note_damage(path, &why);
+    }
 }
 
 fn add_people(conn: &Connection, table: &str) -> Result<(), String> {
@@ -688,6 +802,8 @@ struct Store {
     /// Raised after a write, which may have left rows for the search index.
     stirred: std::sync::Mutex<bool>,
     bell: std::sync::Condvar,
+    /// The check at open ran its whole course.
+    checked: bool,
 }
 
 /// One store per file. The path follows HOME, which tests point elsewhere.
@@ -711,19 +827,45 @@ fn store_at(path: std::path::PathBuf) -> Result<&'static Store, String> {
     // The schema is checked here, once per file, with the list held: a second
     // caller waits for the first instead of racing it.
     let opened: &'static Store = Box::leak(Box::new(open_store(&path)?));
-    stores.push((path, opened));
-    let _ = std::thread::Builder::new().name("mail-cache".into()).spawn(move || tend(opened));
+    if !opened.checked {
+        let path = path.clone();
+        let _ = std::thread::Builder::new().name("mail-cache-check".into()).spawn(move || finish_check(&path));
+    }
+    stores.push((path.clone(), opened));
+    let _ = std::thread::Builder::new().name("mail-cache".into()).spawn(move || tend(opened, &path));
     Ok(opened)
 }
 
 fn open_store(path: &std::path::Path) -> Result<Store, String> {
-    match open_store_once(path) {
-        Ok(store) => Ok(store),
+    open_store_within(path, CHECK_LIMIT)
+}
+
+fn open_store_within(path: &std::path::Path, limit: std::time::Duration) -> Result<Store, String> {
+    if damage_note(path).exists() {
+        park_bad_cache(path, "found damaged while it was in use");
+    }
+    prune_parked(path);
+    let mut store = match open_store_once(path) {
+        Ok(store) => store,
         Err(err) if cache_file_unreadable(&err) => {
             park_bad_cache(path, &err);
-            open_store_once(path)
+            return open_store_once(path).map(|store| Store { checked: true, ..store });
         }
-        Err(err) => Err(err),
+        Err(err) => return Err(err),
+    };
+    let found = quick_check(&hold(&store.writer), Some(limit));
+    match found {
+        Checked::Damaged(why) => {
+            // Closed first: nothing else has these connections yet.
+            drop(store);
+            park_bad_cache(path, &why);
+            open_store_once(path).map(|store| Store { checked: true, ..store })
+        }
+        Checked::Sound => {
+            store.checked = true;
+            Ok(store)
+        }
+        Checked::Unknown => Ok(store),
     }
 }
 
@@ -746,6 +888,7 @@ fn open_store_once(path: &std::path::Path) -> Result<Store, String> {
         searcher: std::sync::Mutex::new(searcher),
         stirred: std::sync::Mutex::new(true),
         bell: std::sync::Condvar::new(),
+        checked: false,
     })
 }
 
@@ -805,7 +948,7 @@ fn searching() -> Result<std::sync::MutexGuard<'static, Connection>, String> {
 /// action is never kept waiting for long. The one long step is building the
 /// unread index on a cache from before it: that reads the whole file once,
 /// and writes wait for it while reads carry on.
-fn tend(store: &'static Store) {
+fn tend(store: &'static Store, path: &std::path::Path) {
     loop {
         {
             let mut stirred = hold(&store.stirred);
@@ -817,6 +960,9 @@ fn tend(store: &'static Store) {
         // An error waits for the next write rather than spinning on it.
         loop {
             let more = catch_up(&mut hold(&store.writer));
+            if let Err(err) = &more {
+                note_damage(path, err);
+            }
             if !matches!(more, Ok(true)) {
                 break;
             }
@@ -3585,6 +3731,140 @@ mod tests {
             .filter(|name| name.contains(".bad-"))
             .collect();
         assert_eq!(parked.len(), 1, "{parked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn parked_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".bad-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A cache with enough mail to fill many pages, then one page deep in
+    /// the file overwritten: it still opens, and its schema still reads.
+    fn damaged_cache(dir: &std::path::Path) -> std::path::PathBuf {
+        let _ = std::fs::remove_dir_all(dir);
+        let path = dir.join("mail.db");
+        let store = open_store(&path).unwrap();
+        {
+            let writer = hold(&store.writer);
+            let filler = "x".repeat(3000);
+            for n in 0..400 {
+                writer
+                    .execute(
+                        "insert into messages (id, thread, subject, from_name, from_email, received, preview, body_html, unread)
+                         values (?1, ?1, 'Subject', 'Ada', 'ada@example.com', '', ?2, '', 0)",
+                        params![format!("m{n}"), filler],
+                    )
+                    .unwrap();
+            }
+            writer.query_row("pragma wal_checkpoint(truncate)", [], |_| Ok(())).unwrap();
+        }
+        drop(store);
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 400_000, "{}", bytes.len());
+        let page = 4096;
+        let at = (bytes.len() / page / 2) * page;
+        for byte in &mut bytes[at..at + page] {
+            *byte = 0xff;
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let _ = std::fs::remove_file(dir.join("mail.db-wal"));
+        let _ = std::fs::remove_file(dir.join("mail.db-shm"));
+        path
+    }
+
+    #[test]
+    fn damage_the_schema_check_misses_is_found_at_open() {
+        let dir = std::env::temp_dir().join(format!("mailroom-bad-deep-{}", std::process::id()));
+        let path = damaged_cache(&dir);
+        // The old open took this file as it was.
+        let old = open_store_once(&path).expect("the schema still reads");
+        assert!(matches!(quick_check(&hold(&old.writer), None), Checked::Damaged(_)));
+        drop(old);
+        let _ = std::fs::remove_file(dir.join("mail.db-wal"));
+        let _ = std::fs::remove_file(dir.join("mail.db-shm"));
+        let store = open_store(&path).unwrap();
+        assert!(store.checked);
+        let left: i64 = hold(&store.writer).query_row("select count(*) from messages", [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 0, "the damaged cache was kept");
+        assert_eq!(quick_check(&hold(&store.reader), None), Checked::Sound);
+        drop(store);
+        assert_eq!(parked_in(&dir).iter().filter(|name| !name.ends_with("-wal") && !name.ends_with("-shm")).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cache_found_damaged_in_use_is_set_aside_at_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("mailroom-bad-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("mail.db");
+        let store = open_store(&path).unwrap();
+        mailbox(&mut hold(&store.writer));
+        // A lock, a full disk or a read error says nothing about the file.
+        for raw in ["database is locked", "database or disk is full", "disk I/O error", "unable to open database file"] {
+            note_damage(&path, raw);
+            assert!(!damage_note(&path).exists(), "{raw}");
+        }
+        note_damage(&path, "database disk image is malformed");
+        assert!(damage_note(&path).exists());
+        assert!(parked_in(&dir).is_empty(), "the file was moved from under its open connections");
+        drop(store);
+        // The next start: set aside, and a fresh cache.
+        let store = open_store(&path).unwrap();
+        let folders: i64 = hold(&store.writer).query_row("select count(*) from folders", [], |row| row.get(0)).unwrap();
+        assert_eq!(folders, 0);
+        assert!(!damage_note(&path).exists());
+        assert!(!parked_in(&dir).is_empty());
+        drop(store);
+        // A sound cache is left alone by the next open.
+        let before = parked_in(&dir);
+        drop(open_store(&path).unwrap());
+        assert_eq!(parked_in(&dir), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_check_that_runs_out_of_time_parks_nothing() {
+        let dir = std::env::temp_dir().join(format!("mailroom-bad-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("mail.db");
+        let store = open_store(&path).unwrap();
+        mailbox(&mut hold(&store.writer));
+        // Stopped before it began: not sound, not damaged.
+        let found = quick_check(&hold(&store.writer), Some(std::time::Duration::ZERO));
+        assert_ne!(found, Checked::Damaged(String::new()));
+        assert!(matches!(found, Checked::Unknown | Checked::Sound));
+        // The connection is not left interrupted for the next statement.
+        let folders: i64 = hold(&store.writer).query_row("select count(*) from folders", [], |row| row.get(0)).unwrap();
+        assert!(folders > 0);
+        assert!(parked_in(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_newest_set_aside_caches_are_kept() {
+        let dir = std::env::temp_dir().join(format!("mailroom-bad-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mail.db");
+        for name in ["mail.db.bad-100", "mail.db.bad-100-wal", "mail.db.bad-200", "mail.db.bad-300", "mail.db.bad-300-shm", "mail.db.bad-400", "mail.db.badge", "other.db.bad-1"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        prune_parked(&path);
+        assert_eq!(parked_in(&dir), vec!["mail.db.bad-300", "mail.db.bad-300-shm", "mail.db.bad-400", "other.db.bad-1"]);
+        assert!(dir.join("mail.db.badge").exists());
+        // Setting another aside drops the oldest of those.
+        std::fs::write(&path, b"this is not a database").unwrap();
+        drop(open_store(&path).unwrap());
+        let left = parked_in(&dir);
+        assert!(!left.iter().any(|name| name.starts_with("mail.db.bad-300")), "{left:?}");
+        assert!(left.contains(&"mail.db.bad-400".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

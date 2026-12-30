@@ -16,6 +16,8 @@ pub fn friendly(raw: &str) -> String {
     }
     if let Some(sentence) = cache_sentence(raw) {
         crate::google::log(&format!("mail cache: {raw}"));
+        // A damaged cache is set aside at the next start, as the sentence says.
+        crate::store::note_failure(raw);
         return sentence;
     }
     raw.to_string()
@@ -25,7 +27,9 @@ pub fn friendly(raw: &str) -> String {
 fn cache_sentence(raw: &str) -> Option<String> {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("database disk image is malformed") || lower.contains("file is not a database") || lower.contains("not a database") {
-        return Some("The saved mail could not be read, so Mailroom will fill it in again from the server.".into());
+        // The file is in use now, so it is set aside at the next start
+        // (store.rs). One found damaged at a start never gets this far.
+        return Some("The saved mail on this computer is damaged. Quit Mailroom and open it again, and it will be filled in again from the server.".into());
     }
     if lower.contains("unable to open database") || lower.contains("disk i/o error") || lower.contains("database or disk is full") {
         return Some("The saved mail could not be opened. Quit Mailroom and open it again.".into());
@@ -136,7 +140,7 @@ mod tests {
     fn a_broken_cache_is_one_sentence() {
         assert_eq!(
             friendly("database disk image is malformed"),
-            "The saved mail could not be read, so Mailroom will fill it in again from the server."
+            "The saved mail on this computer is damaged. Quit Mailroom and open it again, and it will be filled in again from the server."
         );
         assert_eq!(
             friendly("unable to open database file"),
