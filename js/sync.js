@@ -167,6 +167,8 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
       forgetMessage(prev);
       messages[at] = next;
       rememberMessage(next);
+      // Read or marked unread somewhere else: the bar's count moves too.
+      if (!!prev.unread !== !!next.unread) noteUnread();
       changed = true;
       return;
     }
@@ -1849,6 +1851,10 @@ async function pollMail() {
     if (changed) {
       renderFolders();
       if (view === "mail") renderList();
+    } else if (view === "mail" && (searchActive() || listDayTurned())) {
+      // Nothing new, but an open search is still asked again, and past
+      // midnight "Today" has to become "Yesterday".
+      renderList();
     }
     reportUnread(false);
     releaseQuietMail();

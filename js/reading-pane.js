@@ -2005,6 +2005,7 @@ async function ensureInvite(m) {
   m.liveInvite = invite;
   m.invite = true;
   m.meeting = { title: invite.subject || m.subject, when: inviteWhen(invite), where: invite.location || "" };
+  touchMessages();
   paintReadingSoon();
 }
 

@@ -26,6 +26,17 @@ function forgetMessage(m) {
   if (!list.length) messagesById.delete(m.id);
 }
 
+// A message takes a new id when the server moves it. The id is only ever
+// changed here, so the index never points at the old one.
+function renameMessage(m, id) {
+  if (!m || m.id === id) return;
+  const list = messagesById.get(m.id);
+  const held = !!list && list.includes(m);
+  forgetMessage(m);
+  m.id = id;
+  if (held) rememberMessage(m);
+}
+
 function messageWhere(id, accountId, pred) {
   const list = id == null || id === "" ? null : messagesById.get(id);
   if (!list) return null;
@@ -805,8 +816,38 @@ async function moveFocus(list, to, always) {
 }
 
 const savedSearchHits = new Map();
+// The grouped list is kept between paints, and trusted only where nothing
+// about the mail can have changed: a scroll, and choosing a message. Every
+// other paint of the list groups it again (renderList), so a change to a
+// message needs a render after it and nothing more. invalidateConversations
+// is for a change that is read before the next render.
 let convCache = null;
 let convCacheKey = "";
+let listKeepsGroups = false;
+
+// Choosing a message changes no mail: the render it asks for keeps the
+// grouped list. Only that one render, and only if nothing let go of the
+// list meanwhile.
+function withSameGroups(run) {
+  listKeepsGroups = true;
+  try {
+    return run();
+  } finally {
+    listKeepsGroups = false;
+  }
+}
+
+// Mail changed where no render follows, such as an invite found while a
+// message is read: group again, and paint the list soon.
+let mailChangedTimer = 0;
+function touchMessages() {
+  invalidateConversations();
+  if (mailChangedTimer) return;
+  mailChangedTimer = setTimeout(() => {
+    mailChangedTimer = 0;
+    if (view === "mail") renderList();
+  }, 0);
+}
 
 function conversationKey() {
   let pages = "";
@@ -1370,14 +1411,45 @@ function topResultIds(items) {
 const LIST_BATCH = 150;
 const LIST_AHEAD = 1500; // px kept drawn past the part in view
 const LIST_ROW = 92; // contain-intrinsic-size of a conversation, in styles.css
+const LIST_GAPS = ["list-above", "list-hole", "list-rest"];
 let listShownKey = "";
 let listOrder = []; // every conversation in list order, drawn or not
 let listPin = ""; // a thread the keys asked to draw, wherever the scroll is
 let listPinnedPaint = false;
 const listHeights = new Map();
 let listGroupHeight = 0;
+// What a row not yet measured is taken to be: the average of the rows last
+// measured at this density. A card is taller than LIST_ROW, more so with a
+// file under it, and the difference adds up over a long list.
+let listRowGuess = { density: "", height: 0 };
+let listPaintDay = "";
+
+function listRowHeight() {
+  return listRowGuess.height && listRowGuess.density === (document.body.dataset.density || "") ? listRowGuess.height : LIST_ROW;
+}
+
+// The day has turned since the list was painted: "Today" is yesterday now.
+function listDayTurned() {
+  return !!listPaintDay && listPaintDay !== new Date().toDateString();
+}
+
+// The first conversation in view and where it sits, so a paint that changes
+// the heights above it can put it back where it was.
+function listAnchor(listEl) {
+  const box = listEl.getBoundingClientRect();
+  for (const node of rows.children) {
+    if (!node._listKey || !node._listKey.startsWith("conv\n")) continue;
+    const at = node.getBoundingClientRect();
+    if (at.bottom <= box.top || at.top >= box.bottom) continue;
+    return { key: node._listKey, id: node._listKey.slice(5), top: at.top, offset: at.top - box.top };
+  }
+  return null;
+}
 
 function renderList() {
+  const keep = listKeepsGroups;
+  listKeepsGroups = false;
+  if (!keep) invalidateConversations();
   withListMemo(paintList);
   if (!listPinnedPaint) drawMoreList();
 }
@@ -1411,11 +1483,15 @@ function drawMoreList() {
   if (!listEl || !listEl.clientHeight) return;
   for (let i = 0; i < 3; i++) {
     const box = listEl.getBoundingClientRect();
-    const above = document.getElementById("list-above");
-    const rest = document.getElementById("list-rest");
-    const intoAbove = above && above.getBoundingClientRect().bottom > box.top + 40;
-    const intoRest = rest && rest.getBoundingClientRect().top < box.bottom - 40;
-    if (!intoAbove && !intoRest) return;
+    // A gap in view is rows not drawn: above the drawn ones, below them, or
+    // between them and the open message, which is drawn wherever it is.
+    const inView = LIST_GAPS.some(id => {
+      const gap = document.getElementById(id);
+      if (!gap) return false;
+      const at = gap.getBoundingClientRect();
+      return at.bottom > box.top + 40 && at.top < box.bottom - 40;
+    });
+    if (!inView) return;
     withListMemo(paintList);
   }
 }
@@ -1430,11 +1506,17 @@ const listPartHtml = new Map();
 // What a drawn conversation is showing. The markup is kept until this
 // changes, so a paint does not build every row again (#293).
 function listPaintSalt(sort, mixed) {
+  // Every address and the profile decide the External pill. Folder names
+  // show only in a search of all folders. A row says whether it is picked
+  // only while something is.
+  const everywhere = searchScope === "all";
   const accts = Object.keys(accounts).map(id => {
     const acct = accounts[id] || {};
-    return [id, acct.name || "", acct.cls || "", acct.email || "", acct.provider || ""].join("\n");
+    const mine = (acct.emails || []).map(item => item.address || "").concat(acct.aliases || []).join(",");
+    const names = everywhere ? (acct.liveFolders || []).concat(acct.searchFolders || []).map(item => (item.key || item.id || "") + "\t" + (item.name || "")).join(",") : "";
+    return [id, acct.name || "", acct.cls || "", acct.email || "", acct.provider || "", accountProfile(id), mine, names].join("\n");
   }).join("\n");
-  return [account, box, searchScope, sort.by, sort.reverse ? 1 : 0, mixed ? 1 : 0, new Date().toDateString(), accts].join("\u0001");
+  return [account, box, searchScope, sort.by, sort.reverse ? 1 : 0, mixed ? 1 : 0, picked.size ? 1 : 0, new Date().toDateString(), accts].join("\u0001");
 }
 
 function listMessageSig(m) {
@@ -1499,6 +1581,8 @@ function paintList() {
   if (!sameList) listHeights.clear();
   listShownKey = key;
   const keepScroll = listEl && sameList ? listEl.scrollTop : 0;
+  const anchor = keepScroll && !pinned ? listAnchor(listEl) : null;
+  listPaintDay = new Date().toDateString();
   listOrder = [];
   ensureSearchCache();
   applyQueuedActions();
@@ -1663,18 +1747,29 @@ function paintList() {
   // The rows near the scroll, or near the conversation the keys just moved to.
   const thread = selected ? (messageById(selected) || {}).thread : "";
   const spans = [];
+  const rowGuess = listRowHeight();
   let prevGroup = "";
+  // Where the scroll is in these heights. They change as rows are measured,
+  // so it is counted from the row in view when there is one.
+  let scroll = sameList ? keepScroll : 0;
+  let run = 0;
+  let anchored = false;
   orderedItems.forEach(c => {
     const group = groupOf.get(c.id);
     const hidden = collapsedMailGroups.has(group.id);
     const heading = group.id === prevGroup ? 0 : (listGroupHeight || LIST_ROW / 2);
     prevGroup = group.id;
-    spans.push({ heading, body: hidden ? 0 : (listHeights.get(c.id) || LIST_ROW) });
+    if (anchor && anchor.id === c.id && !hidden) {
+      scroll = Math.max(0, run + heading - anchor.offset);
+      anchored = true;
+    }
+    const body = hidden ? 0 : (listHeights.get(c.id) || rowGuess);
+    run += heading + body;
+    spans.push({ heading, body });
   });
   const pinAt = pinned ? orderedItems.findIndex(c => c.id === pinned) : -1;
   listPinnedPaint = pinAt >= 0;
   const viewH = listEl ? listEl.clientHeight : 640;
-  const scroll = sameList ? keepScroll : 0;
   let from;
   let to;
   if (pinAt >= 0) {
@@ -1787,11 +1882,48 @@ function paintList() {
   placeListParts(parts);
   const measuredGroup = rows.querySelector(".date-group");
   if (measuredGroup && measuredGroup.offsetHeight) listGroupHeight = measuredGroup.offsetHeight;
+  sizeListRows();
+  let measured = 0;
+  let closed = 0;
   rows.querySelectorAll(".conv").forEach(el => {
     const id = (el.querySelector("[data-thread]") || {}).dataset;
-    if (id && id.thread && el.offsetHeight) listHeights.set(id.thread, el.offsetHeight);
+    const height = el.offsetHeight;
+    if (!id || !id.thread || !height) return;
+    listHeights.set(id.thread, height);
+    if (el.classList.contains("open")) return;
+    measured += height;
+    closed += 1;
   });
+  if (closed) listRowGuess = { density: document.body.dataset.density || "", height: measured / closed };
   if (listEl && (keepScroll || !sameList)) listEl.scrollTop = keepScroll;
+  // The row that was in view goes back where it was, whatever the rows
+  // drawn above it turned out to measure.
+  if (listEl && anchored) {
+    const node = [...rows.children].find(el => el._listKey === anchor.key);
+    if (node) {
+      const moved = node.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(moved) >= 1) listEl.scrollTop += moved;
+    }
+  }
+}
+
+// A row off screen is not laid out (content-visibility), and stands at a
+// placeholder's height until it nears the part in view. Then it grows, and
+// everything under it moves. So a row new to the list is laid out once, and
+// its own height is the placeholder from then on. A new density or width
+// sizes them all again.
+function sizeListRows() {
+  const mark = (document.body.dataset.density || "") + "\n" + rows.clientWidth + "\n";
+  const fresh = [...rows.children].filter(node => node.classList.contains("conv") && node._listSized !== mark + node._listHtml);
+  if (!fresh.length) return;
+  fresh.forEach(node => { node.style.contentVisibility = "visible"; });
+  const heights = fresh.map(node => node.offsetHeight);
+  fresh.forEach((node, i) => {
+    node.style.contentVisibility = "";
+    if (!heights[i]) return;
+    node.style.containIntrinsicSize = "auto " + heights[i] + "px";
+    node._listSized = mark + node._listHtml;
+  });
 }
 
 // Selecting a message, flagging one or a sync landing changes a line or two
@@ -2182,7 +2314,8 @@ function selectListedMessage(id) {
   revealReading = true;
   if (msg.draft) focusReply = true;
   document.body.dataset.open = "1";
-  shownInPane(openedWith(msg));
+  const targets = openedWith(msg);
+  withSameGroups(() => shownInPane(targets));
 }
 let folderScopeChosen = false;
 let searchScopeAuto = false;
