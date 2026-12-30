@@ -2495,7 +2495,7 @@
   .forward-meeting-dialog .field-hint.error { color: var(--danger); }
   .goto-dialog .move-choice[aria-selected="true"] { background: var(--hover); }
   .goto-dialog .move-choice .meta { margin-left: auto; font-size: var(--text-label); color: var(--muted); }
-  /* The command bar: near the top of the window, where the eye already is. */
+  /* The Ctrl K hint in the search field. */
   .search-kbd { font: inherit; font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line-strong); border-radius: min(var(--r-sm), var(--r-max)); padding: 2px 8px; line-height: 20px; }
   .search-kbd { flex: none; background: transparent; cursor: pointer; }
   .search-kbd:hover { color: var(--ink); }
