@@ -14,6 +14,7 @@ mod inline;
 mod launch;
 mod linkmenu;
 mod mailbox;
+mod meeting;
 mod migrate;
 mod msgheaders;
 mod notify;

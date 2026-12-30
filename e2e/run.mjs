@@ -110,12 +110,9 @@ test("calendar: All events in the series keeps the series' own first day; an unr
   same((await calls("save_event")).map(a => [a.eventId, a.fields.recurrence]), [["occ-1", undefined]], "the series is not written");
 });
 
-test("calendar: a copy takes the event's whole notes, an unread body is never saved, and Join reads ahead for a link in the notes", { fake: true, tz: true, setup: () => {
+test("calendar: a copy takes the event's whole notes, and an unread body is never saved", { fake: true, tz: true, setup: () => {
   const whole = "Agenda for the kiln review. ".repeat(12) + "Bring the glaze samples.";
-  window.__eventNotes = { Single: whole, "own-1": whole, "z-1": "Join here: https://us02web.zoom.us/j/99123?pwd=x" };
-  const z = d => d.toISOString().replace(/\.\d+Z$/, "Z");
-  // A meeting under way today whose Zoom link is only in its body.
-  window.__farEvent = { id: "z-1", title: "Zoom in the notes", start: z(new Date(Date.now() - 60000)), end: z(new Date(Date.now() + 20 * 60000)) };
+  window.__eventNotes = { Single: whole, "own-1": whole };
 } }, async ({ p, calls, clear, toast }) => {
   await p.evaluate(() => { setView("calendar"); calView = "week"; render(); }); await wait(1200);
   const whole = await p.evaluate(() => window.__eventNotes.Single);
@@ -144,14 +141,52 @@ test("calendar: a copy takes the event's whole notes, an unread body is never sa
   await p.$eval("#event-form [name=notes]", e => { e.value = "typed over"; });
   await p.click('#event-form button[type="submit"]'); await wait(600);
   same((await calls("save_event")).map(a => [a.eventId, a.fields.subject, "notes" in a.fields]), [["meet-1", "Meet call moved", false]], "the save sends no notes");
-  // Join: the link is only in the body, which is read ahead for today's meetings.
-  await p.evaluate(() => { window.__fail = {}; });
-  same(await p.evaluate(() => !!joinableNow(events.find(e => e.eventId === "z-1"))), false, "the list alone has no link");
-  await p.evaluate(() => readNotesAhead()); await wait(300);
-  same(await p.evaluate(() => (joinableNow(events.find(e => e.eventId === "z-1")) || {}).provider), "Zoom", "Join shows once the notes are read");
+});
+
+test("calendar: Join comes with the list for a link that is only in the notes, and a word deep in the notes is found (#391)", { fake: true, tz: true, setup: () => {
+  // Next week, at midday. The list has no notes: the link was found while
+  // the event was read, and only the server knows the description.
+  const at = new Date(Date.now() + 7 * 86400000); at.setHours(12, 0, 0, 0);
+  const z = d => d.toISOString().replace(/\.\d+Z$/, "Z");
+  window.__farEvent = { id: "z-1", title: "Glaze supplier call", start: z(at), end: z(new Date(at.getTime() + 30 * 60000)), notes: "", joinUrl: "https://us02web.zoom.us/j/99123?pwd=x" };
+  window.__serverHits = [Object.assign({ calendarId: "AAMkCal1", allDay: false, showAs: "busy", organizerName: "", organizerEmail: "", attendees: [], response: "", isOrganizer: true, kind: "singleInstance", seriesMasterId: "" }, window.__farEvent,
+    { notes: "Agenda for the supplier call. ".repeat(20) + "Ask about the celadon batch. " + "Then prices. ".repeat(20) })];
+} }, async ({ p, calls, clear }) => {
+  await p.evaluate(() => { calFocus = new Date(window.__farEvent.start); setView("calendar"); calView = "week"; render(); }); await wait(1200);
+  const ev = () => p.evaluate(() => { const e = events.find(e => e.eventId === "z-1"); return e && { notes: e.notes, joinUrl: e.joinUrl }; });
+  same(await ev(), { notes: "", joinUrl: "https://us02web.zoom.us/j/99123?pwd=x" }, "the list brings the link and no notes");
+  const setClock = (minutesBefore) => p.evaluate((m) => {
+    const at = eventStart(events.find(e => e.eventId === "z-1")) - m * 60000;
+    window.__realNow = window.__realNow || Date.now;
+    Date.now = () => at;
+    refreshJoinable(); renderCalendar();
+  }, minutesBefore);
+  const joins = () => p.evaluate(() => [...document.querySelectorAll(".event .event-join")].map(j => events.find(e => e.id === j.closest(".event").dataset.event).title));
+  await setClock(11);
+  same(await joins(), [], "no Join eleven minutes before");
+  await setClock(10);
+  same(await joins(), ["Glaze supplier call"], "Join ten minutes before");
+  same(await p.$eval(".event .event-join", j => j.title), "Join the Zoom meeting", "and it says which service");
+  await clear();
+  await p.evaluate(() => document.querySelector(".event .event-join").scrollIntoView({ block: "center" }));
+  await p.click(".event .event-join"); await wait(300);
+  same((await calls("open_link")).map(a => a.url), ["https://us02web.zoom.us/j/99123?pwd=x"], "the meeting opens");
+  await setClock(-30);
+  same(await joins(), [], "no Join once it has ended");
+  await p.evaluate(() => { Date.now = window.__realNow; });
+  // Time passes and the calendar syncs again: nothing reads the notes for it.
   await p.evaluate(() => syncCalendars(null, true)); await wait(500);
-  await p.evaluate(() => renderCalendar());
-  same(await p.evaluate(() => (joinableNow(events.find(e => e.eventId === "z-1")) || {}).provider), "Zoom", "and stays through a sync");
+  same((await calls("event_notes")).length, 0, "no notes were read to find the link");
+  // Search: the word is far past any preview, so only the server can match it.
+  await clear();
+  same(await p.evaluate(() => searchEvents("celadon", 8).length), 0, "nothing loaded has the word");
+  await p.click("#q"); await p.type("#q", "celadon"); await wait(900);
+  const rows = await p.$$eval("#q-suggest button", bs => bs.map(b => b.textContent.trim()));
+  expect(rows.some(r => r.startsWith("Glaze supplier call")), "the server's match follows by itself", rows);
+  same((await calls("search_events")).map(a => a.text), ["celadon"], "asked once");
+  await p.keyboard.press("Enter"); await wait(900);
+  const listed = await p.$$eval("#cal-results .result .result-title", els => els.map(e => e.textContent));
+  same(listed, ["Glaze supplier call"], "and Enter lists it");
 });
 
 test("dark mode reads bgcolor and font colours the way HTML does, and never paints text clear", { fake: true }, async ({ p }) => {

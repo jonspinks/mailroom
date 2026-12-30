@@ -817,9 +817,8 @@ let calendarClipboard = null;
 // The grid's list leaves out the event body (3.5.0): Google sends none and
 // Microsoft a short preview. Whatever copies an event or saves its notes
 // reads the whole text first. Resolves to whether ev.notes is now all of it;
-// when it isn't, nothing may be saved from it.
-const eventNotesRead = new Map();
-const eventNotesMissed = new Map();
+// when it isn't, nothing may be saved from it. Join needs none of this: an
+// event's link to join comes with the list (meetingLink).
 async function loadEventNotes(ev) {
   if (!ev || !ev.live || !ev.eventId || ev.pending) return true;
   if (ev.notesWhole) return true;
@@ -828,58 +827,13 @@ async function loadEventNotes(ev) {
   try {
     const notes = await tauriInvoke("event_notes", { email: acct.email, eventId: ev.eventId });
     if (typeof notes !== "string") return false;
-    eventNotesRead.set(ev.account + "|" + ev.eventId, { notes, at: Date.now() });
     ev.notes = notes;
     ev.notesWhole = true;
     return true;
   } catch (err) {
-    eventNotesMissed.set(ev.account + "|" + ev.eventId, Date.now());
     return false;
   }
 }
-
-// A Zoom or Webex link is often only in the body, so Join had gone from
-// those meetings. The notes of the next few meetings of today are read
-// ahead, and kept through a sync, which brings the short list again.
-const NOTES_AHEAD = 4;
-const NOTES_AHEAD_KEPT_MS = 15 * 60000;
-// A body that could not be read is not asked for again for a while.
-const NOTES_AHEAD_RETRY_MS = 5 * 60000;
-function keepNotesRead() {
-  if (!eventNotesRead.size) return;
-  const now = Date.now();
-  events.concat(allday).forEach(ev => {
-    if (!ev.live || !ev.eventId || ev.notesWhole) return;
-    const got = eventNotesRead.get(ev.account + "|" + ev.eventId);
-    if (!got || now - got.at > NOTES_AHEAD_KEPT_MS) return;
-    ev.notes = got.notes;
-    ev.notesWhole = true;
-  });
-}
-let notesAheadBusy = false;
-async function readNotesAhead() {
-  if (sideWindow || !inDesktop() || notesAheadBusy) return;
-  keepNotesRead();
-  const now = Date.now();
-  const today = dayFromDate(todayDate());
-  const due = events
-    .filter(ev => ev.live && ev.eventId && !ev.pending && !ev.notesWhole && ev.day === today && ev.start != null && !ev.hidden && ev.response !== "declined"
-      && !meetingLink(ev) && eventStart(ev) + Math.max(0, ev.end - ev.start) * 60000 > now
-      && !(now - (eventNotesMissed.get(ev.account + "|" + ev.eventId) || 0) < NOTES_AHEAD_RETRY_MS))
-    .sort((a, b) => a.start - b.start)
-    .slice(0, NOTES_AHEAD);
-  if (!due.length) return;
-  notesAheadBusy = true;
-  try {
-    for (const ev of due) await loadEventNotes(ev);
-  } finally {
-    notesAheadBusy = false;
-  }
-  keepNotesRead();
-  refreshJoinable();
-}
-// Started once the page has loaded: this file runs before the events exist.
-window.addEventListener("load", () => setInterval(readNotesAhead, 10 * 1000));
 
 function eventSnapshot(ev, kind) {
   const allDay = kind === "all" || ev.start == null;
@@ -1334,7 +1288,6 @@ document.addEventListener("keydown", ev => {
 });
 
 function renderCalendar() {
-  keepNotesRead();
   eventDaysPaint = bucketEventDays();
   try {
     renderCalendarGrid();
