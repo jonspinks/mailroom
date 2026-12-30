@@ -62,6 +62,10 @@ pub struct UpdateStatus {
     /// An update is being built now, perhaps started before Mailroom was
     /// closed and opened again.
     pub building: bool,
+    /// Why a newer release than `latest` was passed over (unsigned, another
+    /// key), when one was. Empty otherwise.
+    #[serde(default)]
+    pub refused: String,
     pub repo: String,
 }
 
@@ -69,7 +73,10 @@ pub struct UpdateStatus {
 /// scripts/mailroom-release (#96): Some((tag, version)), None when up to
 /// date, or the reason it refused (unsigned, another key, not a
 /// fast-forward). The updater runs the same script, so the two agree.
-fn signed_release(repo: &Path) -> Result<Option<(String, String)>, String> {
+/// With it comes what the script said about a newer release it would not
+/// take: it still answers with the older one it trusts, so that reason is on
+/// stderr beside a success.
+fn signed_release_said(repo: &Path) -> Result<(Option<(String, String)>, String), String> {
     let out = Command::new(repo.join("scripts").join("mailroom-release"))
         .arg("latest")
         .current_dir(repo)
@@ -82,7 +89,12 @@ fn signed_release(repo: &Path) -> Result<Option<(String, String)>, String> {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.lines().last().unwrap_or("The release check failed.").trim().to_string());
     }
-    Ok(release_line(&String::from_utf8_lossy(&out.stdout)))
+    Ok((release_line(&String::from_utf8_lossy(&out.stdout)), refusal_line(&String::from_utf8_lossy(&out.stderr))))
+}
+
+/// The last thing the script said on stderr, as one short line.
+fn refusal_line(text: &str) -> String {
+    text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("").chars().take(300).collect()
 }
 
 /// "v2.1.2 2.1.2" → ("v2.1.2", "2.1.2"); anything else is no release.
@@ -131,9 +143,10 @@ fn building() -> bool {
 
 pub fn check(current: &str) -> Result<UpdateStatus, String> {
     let repo = repo_dir().ok_or_else(not_a_clone)?;
-    let release = signed_release(&repo)?;
+    let (release, refused) = signed_release_said(&repo)?;
     let mut status = status_of(&repo, current, release)?;
     status.building = building();
+    status.refused = refused;
     Ok(status)
 }
 
@@ -172,6 +185,7 @@ fn status_of(repo: &Path, current: &str, release: Option<(String, String)>) -> R
         local_changes,
         unfinished,
         building: false,
+        refused: String::new(),
         repo: repo.display().to_string(),
     })
 }
@@ -339,6 +353,13 @@ pub fn restart(app: &tauri::AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{change_from, Change};
+
+    #[test]
+    fn a_passed_over_release_gives_its_reason() {
+        assert_eq!(super::refusal_line(""), "");
+        assert_eq!(super::refusal_line("fetching\n\nv9.9.9 is not signed by a key this copy trusts.\n\n"), "v9.9.9 is not signed by a key this copy trusts.");
+        assert_eq!(super::refusal_line(&"x".repeat(900)).len(), 300);
+    }
 
     #[test]
     fn whats_new_reads_squashed_pull_request_titles() {
