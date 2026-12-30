@@ -686,7 +686,7 @@ function showCommandBar() {
   if (sideWindow) return;
   const q = document.getElementById("q");
   if (!q) return;
-  // The header field is the command bar. Ctrl+K and / open it (#313).
+  // The header field is the command bar. Ctrl+K opens it (#313).
   commandKeys = true;
   q.focus();
   q.select();

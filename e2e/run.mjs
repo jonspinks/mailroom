@@ -8053,6 +8053,20 @@ test("a moved message opens, flags and comes back under its new id", { fake: tru
   same(await p.evaluate(() => [...messagesById.keys()].sort().join()), await p.evaluate(() => [...new Set(messages.map(m => m.id))].sort().join()), "the index holds exactly the ids in use");
 });
 
+// As it was reported (2026-12-30): archive a message on a Microsoft account,
+// press Undo, and the message is back in the Inbox but cannot be chosen.
+test("archive, Undo, then click: the message that came back opens", { fake: true, setup: MOVED_IDS }, async ({ p }) => {
+  await p.click('.row[data-id="m1"]'); await wait(400);
+  await p.click("#archive"); await wait(500);
+  await p.click("#toast button"); await wait(700);
+  const back = await p.evaluate(() => { const m = messages.find(x => x.subject === "Kiln schedule"); return m && [m.id, messageBox(m)]; });
+  same(back && back[1], "inbox", "Undo puts it back in the Inbox");
+  expect(back[0] !== "m1", "under the new id the server gave it", back);
+  await p.click('.row[data-id="m2"]'); await wait(300);
+  await p.click(`.row[data-id="${back[0]}"]`); await wait(400);
+  same(await p.evaluate(() => [selected, document.querySelector("#reading h2").textContent]), [back[0], "Kiln schedule"], "and a click opens it");
+});
+
 // Whether every part of the list in view has something drawn in it.
 const LIST_FILLED = `(() => {
   const l = document.querySelector(".list"), b = l.getBoundingClientRect();
