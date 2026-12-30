@@ -88,8 +88,18 @@ const bodyOrder = [];
 
 function bodyOnScreen(m) {
   if (!m || m.draft || m.pendingSend) return true;
+  if (bodyQuoted(m)) return true;
   const open = selected && messageById(selected);
   return !!(open && open.account === m.account && (open.id === m.id || (open.thread && open.thread === m.thread)));
+}
+
+// A reply or forward quotes the letter it answers when it is sent, and its
+// draft is a thread of its own. So a letter that a draft, the open reply or
+// an Outbox row answers keeps its text however many others are opened: a
+// reply left in Drafts went out quoting only the preview (3.10.11).
+function bodyQuoted(m) {
+  if (replyDraft && replyDraft.msgId === m.id) return true;
+  return messages.some(other => (other.draft || other.pendingSend) && other.account === m.account && (other.replyTo === m.id || other.replyServerId === m.id));
 }
 
 function rememberOpenedBody(m) {

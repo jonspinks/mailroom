@@ -3185,6 +3185,8 @@
     line-height: 16px;
   }
   .assist-insert:hover { text-decoration: underline; }
+  /* Copy and Insert sit side by side: apart, not "CopyInsert". */
+  .assist-insert + .assist-insert { margin-left: 14px; }
   .assist-compose {
     flex: none;
     display: flex;
@@ -4076,6 +4078,8 @@
     background: transparent;
   }
   .toast-dismiss::before { content: "×"; }
+  /* How many times the same error came (see toast). */
+  .toast-count { opacity: 0.75; font-variant-numeric: tabular-nums; }
   .toast button {
     border: 0;
     background: transparent;

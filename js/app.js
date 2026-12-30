@@ -1391,7 +1391,7 @@ const SHORTCUTS = [
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
   ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last change"],
   ["Ctrl+= / Ctrl+-", "Make everything larger or smaller"], ["Ctrl+0", "Back to normal size"],
-  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"],
+  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search mail"], ["?", "This list"],
   ["Arrows, Page Up/Down", "Move around the calendar grid; Enter opens or creates"],
   ["Ctrl+C / Ctrl+X, Ctrl+V", "Copy or cut a calendar event, paste it at the grid's place"]
 ];
@@ -1489,6 +1489,42 @@ function selectWordForMenu(ev) {
 }
 document.addEventListener("contextmenu", selectWordForMenu, true);
 
+// "/" is Search: the header field, with what is typed searched for. It
+// opened the command bar (#313), where the first row is armed: "/", then
+// "delete" and Enter put the open conversation in Trash. Now Enter searches
+// mail, with that as the armed first row and the commands offered below it.
+// Ctrl+K is the command bar, commands first.
+let slashSearch = false;
+function searchFromSlash() {
+  const q = document.getElementById("q");
+  if (!q || sideWindow) return;
+  commandKeys = false;
+  slashSearch = true;
+  q.focus();
+  q.select();
+  paintSearchSuggest();
+}
+// After the list's own painting (message-list.js binds first): the Search
+// mail row goes to the top and is armed.
+function armSlashSearch() {
+  const box = document.getElementById("q-suggest");
+  if (!slashSearch || commandKeys || view !== "mail" || !box || box.hidden) return;
+  const row = [...box.querySelectorAll("[data-command]")].reverse().find(btn => /^Search mail for /.test(btn.textContent.trim()));
+  if (!row) return;
+  const head = row.previousElementSibling && row.previousElementSibling.matches(".suggest-head") ? row.previousElementSibling : null;
+  box.prepend(row);
+  if (head) box.prepend(head);
+  box.querySelectorAll("button").forEach(btn => { btn.classList.toggle("active", btn === row); btn.setAttribute("aria-selected", btn === row ? "true" : "false"); });
+  box.scrollTop = 0;
+}
+(() => {
+  const q = document.getElementById("q");
+  if (!q) return;
+  q.addEventListener("input", armSlashSearch);
+  q.addEventListener("blur", () => { slashSearch = false; });
+  q.addEventListener("pointerdown", () => { slashSearch = false; });
+})();
+
 document.addEventListener("keydown", (ev) => {
   // The PDF viewer owns the keyboard while it is open. Escape and Ctrl+A
   // are handled as it opens; everything else, including copy, stays with
@@ -1546,7 +1582,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (key === "?") { ev.preventDefault(); return showShortcuts(); }
-  if (key === "/") { ev.preventDefault(); return showCommandBar(); }
+  if (key === "/") { ev.preventDefault(); return searchFromSlash(); }
   if (ctrl && (key === "n" || key === "N")) {
     const btn = document.getElementById("compose");
     if (btn) { ev.preventDefault(); btn.click(); }

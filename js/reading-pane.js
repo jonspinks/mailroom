@@ -265,24 +265,24 @@ async function runMediaAction(act) {
   mediaTarget = null;
   if (act === "open-link") {
     const pending = tauriInvoke("open_link", { url: t.href });
-    if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That link could not be opened.")));
+    if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That link could not be opened."), { error: true }));
     return;
   }
   if (act === "copy-link") {
-    try { await navigator.clipboard.writeText(t.href); toast("Link copied."); } catch (e) { toast("The link could not be copied."); }
+    try { await navigator.clipboard.writeText(t.href); toast("Link copied."); } catch (e) { toast("The link could not be copied.", { error: true }); }
     return;
   }
   if (!inDesktop()) { toast("Pictures are saved from the desktop app."); return; }
   const data = await pictureData(t.img, t.src);
-  if (!data) { toast("That picture could not be read. Show blocked content first if it is from the web."); return; }
+  if (!data) { toast("That picture could not be read. Show blocked content first if it is from the web.", { error: true }); return; }
   if (act === "copy-picture") {
     try { await tauriInvoke("copy_picture", bytesFromBase64(data.base64)); toast("Picture copied."); }
-    catch (err) { toast(String(err && err.message || err || "The picture could not be copied.")); }
+    catch (err) { toast(String(err && err.message || err || "The picture could not be copied."), { error: true }); }
     return;
   }
   let directory = "";
   try { directory = await tauriInvoke("pick_download_folder"); }
-  catch (err) { toast(String(err && err.message || err || "The folder picker could not be opened.")); return; }
+  catch (err) { toast(String(err && err.message || err || "The folder picker could not be opened."), { error: true }); return; }
   if (!directory) return;
   try {
     const path = await tauriInvoke("save_picture", bytesFromBase64(data.base64), {
@@ -290,7 +290,7 @@ async function runMediaAction(act) {
     });
     toast("Saved " + String(path).split("/").pop() + ".");
   } catch (err) {
-    toast(String(err && err.message || err || "That picture could not be saved."));
+    toast(String(err && err.message || err || "That picture could not be saved."), { error: true });
   }
 }
 
@@ -516,7 +516,7 @@ function printMessage(m) {
     shown.childNodes.forEach(node => fit.appendChild(node.cloneNode(true)));
   }
   const call = tauriInvoke("print_page");
-  if (call) Promise.resolve(call).catch(err => toast(String(err && err.message || err)));
+  if (call) Promise.resolve(call).catch(err => toast(String(err && err.message || err), { error: true }));
   else window.print();
 }
 
@@ -621,7 +621,7 @@ function showPartyCard(msg, anchor) {
       const email = btn.dataset.copy || "";
       if (!email) return;
       const ok = await copyText(email);
-      toast(ok ? "Copied" : "Could not copy");
+      toast(ok ? "Copied" : "Could not copy", { error: true });
     };
   });
   card.querySelectorAll(".party-mail").forEach(mail => {
@@ -1099,7 +1099,7 @@ function renderReading() {
       const msg = messageById(btn.dataset.trustSender);
       const domain = msg && organisationalDomain(msg.email);
       if (!domain || !addSafeSender(domain)) return;
-      toast("Added " + domain + " to Safe senders");
+      toast("Added " + domain + " to Safe senders", { error: false });
       renderReading();
     };
   });
@@ -1299,7 +1299,7 @@ function downloadableFiles(msg) {
 }
 
 function toastDownloadUnavailable(msg) {
-  toast(serverMessage(msg) ? "That attachment could not be downloaded from here." : "This sample file is not on this computer.");
+  toast(serverMessage(msg) ? "That attachment could not be downloaded from here." : "This sample file is not on this computer.", { error: true });
 }
 
 function openDownloadPicker(msg) {
@@ -1371,7 +1371,7 @@ async function saveChosenAttachments(msg, files) {
   try {
     directory = await tauriInvoke("pick_download_folder");
   } catch (err) {
-    toast(String(err && err.message || err || "The folder picker could not be opened."));
+    toast(String(err && err.message || err || "The folder picker could not be opened."), { error: true });
     return;
   }
   if (!directory) return;
@@ -1383,7 +1383,7 @@ async function saveChosenAttachments(msg, files) {
     const n = Number(count) || files.length;
     toast(n === 1 ? "Downloaded 1 attachment." : "Downloaded " + n + " attachments.");
   } catch (err) {
-    toast(String(err && err.message || err || "That attachment could not be downloaded."));
+    toast(String(err && err.message || err || "That attachment could not be downloaded."), { error: true });
   }
 }
 
@@ -1621,7 +1621,7 @@ function openAttachedMail(msg, file) {
   if (!pending || !pending.then) return;
   pending
     .then(message => openMailFile({ kind: "eml", file: file.name, message }))
-    .catch(err => toast(String(err && err.message || err || "That email could not be opened.")));
+    .catch(err => toast(String(err && err.message || err || "That email could not be opened."), { error: true }));
 }
 
 function openAttachment(msg, file) {
@@ -1649,11 +1649,11 @@ function openAttachmentOutside(msg, file) {
     return;
   }
   if (!msg || !file || file.unknown || !file.name) {
-    toast("That attachment could not be opened from here.");
+    toast("That attachment could not be opened from here.", { error: true });
     return;
   }
   if (!serverMessage(msg) || !file.id) {
-    toast(serverMessage(msg) ? "That attachment could not be opened from here." : "This sample file is not on this computer.");
+    toast(serverMessage(msg) ? "That attachment could not be opened from here." : "This sample file is not on this computer.", { error: true });
     return;
   }
   const email = String((accounts[msg.account] && accounts[msg.account].email) || "");
@@ -1666,7 +1666,7 @@ function openAttachmentOutside(msg, file) {
     name: file.name
   });
   if (pending && pending.then) {
-    pending.catch(err => toast(String(err && err.message || err || "That file could not be opened.")));
+    pending.catch(err => toast(String(err && err.message || err || "That file could not be opened."), { error: true }));
   }
 }
 
@@ -1975,12 +1975,12 @@ async function unsubscribeFrom(m) {
       openNoteLink(done.url);
       toast("Finish unsubscribing on the sender's page.");
     } else {
-      toast("Unsubscribed from " + m.from + ".");
+      toast("Unsubscribed from " + m.from + ".", { error: false });
       unsubscribeFor.set(m.id, null);
       if (view === "mail") renderReading();
     }
   } catch (err) {
-    toast(String(err && err.message || err || "That did not work. Try again later."));
+    toast(String(err && err.message || err || "That did not work. Try again later."), { error: true });
   }
 }
 
@@ -1998,7 +1998,7 @@ async function ensureInvite(m) {
     invite = await tauriInvoke("message_invite", { email: acct.email, messageId: m.id });
   } catch (err) {
     inviteChecked.delete(m.id);
-    toast(String(err && err.message || err || "That invite could not be opened."));
+    toast(String(err && err.message || err || "That invite could not be opened."), { error: true });
     return;
   }
   if (!invite || !invite.eventId) return;
@@ -2017,7 +2017,7 @@ async function answerInviteMessage(msg, answer) {
     await ensureInvite(msg);
   }
   const invite = msg.liveInvite;
-  if (!invite) { toast("That invite can't be answered from here. Open it to see why."); return false; }
+  if (!invite) { toast("That invite can't be answered from here. Open it to see why.", { error: true }); return false; }
   if (invite.cancelled) { toast("This meeting was cancelled."); return false; }
   if (invite.organizer) { toast("You organise this meeting."); return false; }
   const title = invite.subject || msg.subject;
@@ -2053,7 +2053,7 @@ async function answerLiveMeeting(accountId, eventId, response, title, more) {
       authProblem = ANSWER_AGAIN;
       refreshAuthBanner();
     }
-    toast(text);
+    toast(text, { error: true });
     return false;
   }
   messages.forEach(m => {
@@ -2066,7 +2066,7 @@ async function answerLiveMeeting(accountId, eventId, response, title, more) {
   [...events, ...allday].forEach(ev => {
     if (ev.live && String(ev.eventId || ev.id).split("@")[0] === eventId) applyEventResponse(ev, response);
   });
-  toast((more && more.proposedStart ? label(response) + ", new time proposed · " : label(response) + " · ") + (title || "Meeting"));
+  toast((more && more.proposedStart ? label(response) + ", new time proposed · " : label(response) + " · ") + (title || "Meeting"), { error: false });
   render();
   // A meeting first answered from its invite may not be in the calendar
   // copy yet: fetch that account's calendar now, not at the next poll.
@@ -2094,7 +2094,7 @@ function proposeTimeForInvite(msg) {
   const inv = msg.liveInvite;
   const from = localWhen(inv.start);
   const to = localWhen(inv.end);
-  if (!from || !to) return toast("That meeting's time can't be read.");
+  if (!from || !to) return toast("That meeting's time can't be read.", { error: true });
   openProposeTime({
     accountId: msg.account,
     eventId: inv.eventId,
@@ -2120,7 +2120,7 @@ function proposeTimeForEvent(ev) {
 
 function openProposeTime(seed) {
   const acct = accounts[seed.accountId];
-  if (!acct || isGoogleAccount(seed.accountId)) return toast("Google Calendar can't propose a new time. Reply to the organiser instead.");
+  if (!acct || isGoogleAccount(seed.accountId)) return toast("Google Calendar can't propose a new time. Reply to the organiser instead.", { error: true });
   popRoot.innerHTML = `<div class="backdrop dim" id="backdrop"></div>
     <form class="dialog propose-time" id="propose-form" role="dialog" aria-modal="true" aria-label="Propose a new time">
       <h2>Propose a new time</h2>
@@ -2233,7 +2233,7 @@ async function acceptProposal(msg) {
   try {
     await tauriInvoke("save_event", { email: acct.email, eventId: inv.eventId, calendarId: null, fields });
   } catch (err) {
-    return toast(String(err && err.message || err || "The meeting could not be moved."));
+    return toast(String(err && err.message || err || "The meeting could not be moved."), { error: true });
   }
   messages.forEach(m => {
     if (!m.liveInvite || m.liveInvite.eventId !== inv.eventId) return;
@@ -2242,7 +2242,7 @@ async function acceptProposal(msg) {
     if (m.meeting) m.meeting.when = inviteWhen(m.liveInvite);
   });
   inv.proposalTaken = true;
-  toast("Moved · " + fields.subject);
+  toast("Moved · " + fields.subject, { error: false });
   render();
   await syncCalendars(msg.account, true);
   if (view === "calendar") render();
@@ -2991,19 +2991,45 @@ function styleDecl(style, name) {
   return found ? found[1].replace(/!important/i, "").trim() : "";
 }
 
+// A colour written in an attribute (bgcolor, <font color>) is read the way
+// HTML reads it, not the way CSS does: "FFFFFF" has no #, and junk counts as
+// zeros. Older newsletters write them so, and read as CSS they were no
+// colour at all: the table stayed white under text turned light. This is
+// HTML's "rules for parsing a legacy colour value"; "" when it has none.
+function legacyColour(value) {
+  let raw = String(value || "").trim();
+  if (!raw || /^transparent$/i.test(raw)) return "";
+  if (/^[a-z]+$/i.test(raw) && realColour(raw)) return raw;
+  if (/^#[0-9a-f]{3}$/i.test(raw)) return "#" + raw.slice(1).replace(/./g, "$&$&");
+  raw = raw.replace(/[\u{10000}-\u{10FFFF}]/gu, "00").slice(0, 128).replace(/^#/, "").replace(/[^0-9a-f]/gi, "0");
+  while (!raw.length || raw.length % 3) raw += "0";
+  let size = raw.length / 3;
+  let parts = [raw.slice(0, size), raw.slice(size, size * 2), raw.slice(size * 2)];
+  if (size > 8) { parts = parts.map(part => part.slice(size - 8)); size = 8; }
+  while (size > 2 && parts.every(part => part[0] === "0")) { parts = parts.map(part => part.slice(1)); size -= 1; }
+  return "#" + parts.map(part => part.slice(0, 2).padStart(2, "0")).join("");
+}
+
+// A colour that could be read and paints something. A sample that comes
+// back clear is a value nothing understood, or one with nothing to turn.
+function realColour(raw) {
+  const sample = colourSample(raw);
+  return !!sample && sample.a > 0;
+}
+
 // The first real colour in a declared value. A shorthand may carry more
 // than a colour ("1px solid #ccc", "#fff url(...)"), and a word that is not
 // a colour is left out.
 function firstColour(value) {
   const raw = String(value || "").trim();
   if (!raw || /^(transparent|none|inherit|initial|unset|currentcolor)$/i.test(raw)) return "";
-  if (colourSample(raw)) return raw;
+  if (realColour(raw)) return raw;
   const token = raw.match(/#(?:[0-9a-f]{3,8})\b|rgba?\([^)]+\)|hsla?\([^)]+\)/i);
-  if (token && colourSample(token[0])) return token[0];
+  if (token && realColour(token[0])) return token[0];
   const words = raw.match(/\b[a-z]{3,20}\b/ig) || [];
   for (const name of words) {
     if (/^(solid|dashed|dotted|double|inset|outset|none|hidden|url|repeat|scroll|fixed|local|center|top|bottom|left|right|auto|cover|contain)$/i.test(name)) continue;
-    if (colourSample(name)) return name;
+    if (realColour(name)) return name;
   }
   return "";
 }
@@ -3013,18 +3039,19 @@ function turnMailOver(root) {
   const plan = [];
   const paint = (node, prop, raw) => {
     const sample = colourSample(raw);
-    if (!sample || (prop !== "color" && sample.a === 0)) return;
+    // Never a clear ink: text painted rgba(…, 0) can't be seen at all.
+    if (!sample || sample.a === 0) return;
     plan.push([node, prop, turnedOver(sample)]);
   };
   const visit = node => {
     if (!node || !node.tagName || TURN_SKIP.has(node.tagName) || inMountedSignature(node)) return;
     const text = node.getAttribute("style") || "";
     const specified = prop => (node.style && node.style.getPropertyValue(prop).trim()) || styleDecl(text, prop);
-    const ink = specified("color") || (node.tagName === "FONT" ? (node.getAttribute("color") || "") : "");
-    const inkColour = firstColour(ink);
+    const ink = specified("color");
+    const inkColour = ink ? firstColour(ink) : (node.tagName === "FONT" ? legacyColour(node.getAttribute("color")) : "");
     if (inkColour) paint(node, "color", inkColour);
-    const fill = specified("background-color") || styleDecl(text, "background") || node.getAttribute("bgcolor") || "";
-    const fillColour = firstColour(fill);
+    const fill = specified("background-color") || styleDecl(text, "background");
+    const fillColour = fill ? firstColour(fill) : legacyColour(node.getAttribute("bgcolor"));
     if (fillColour) paint(node, "background-color", fillColour);
     TURN_EDGES.forEach(side => {
       const edge = firstColour(specified("border-" + side + "-color") || styleDecl(text, "border-" + side) || styleDecl(text, "border-color") || styleDecl(text, "border"));
@@ -3058,7 +3085,7 @@ function mailDesigned(root) {
     if (inSignature(el)) continue;
     if (highlightOf(el)) continue;
     const style = el.getAttribute("style") || "";
-    const fill = el.getAttribute("bgcolor") || ((style.match(/background(?:-color)?\s*:\s*([^;]+)/i) || [])[1] || "");
+    const fill = legacyColour(el.getAttribute("bgcolor")) || ((style.match(/background(?:-color)?\s*:\s*([^;]+)/i) || [])[1] || "");
     const bare = fill.replace(/!important/i, "").trim();
     if (!bare || /^(transparent|none|inherit|initial|unset)$/i.test(bare)) continue;
     if (/url\(/i.test(bare)) return true;
@@ -3242,7 +3269,7 @@ function markDarkInks(root) {
       node.style.removeProperty("--mark-bg");
       node.removeAttribute("data-mark-bg");
     }
-    const own = (node.style && node.style.color) || (node.tagName === "FONT" && node.getAttribute("color")) || "";
+    const own = (node.style && node.style.color) || (node.tagName === "FONT" && legacyColour(node.getAttribute("color"))) || "";
     // On a highlight the sender's own colour reads as it is.
     const onMark = !!(node.closest && node.closest("[data-mark-bg]"));
     const ink = own ? (onMark ? own : darkInkFor(own)) : "";
@@ -3576,7 +3603,7 @@ async function popOutMessage(id) {
   if (selected !== id || msg.unread) selectListedMessage(id);
   // A long conversation may not fit in local storage; then just this one.
   if (!(await storeReadPop(id, readPopMessages(msg))) && !(await storeReadPop(id, [msg]))) {
-    toast("Could not open that message in a window");
+    toast("Could not open that message in a window", { error: true });
     return;
   }
   // Read once it has a window of its own, whatever Settings > Mail says about
@@ -3594,14 +3621,14 @@ async function openReadPop(msg) {
       if (!pending || !pending.then) throw new Error("no window");
       await pending;
     } catch (e) {
-      toast("Could not open that message in a window");
+      toast("Could not open that message in a window", { error: true });
       return false;
     }
     return true;
   }
   const base = location.href.split("?")[0];
   if (window.open(base + "?" + query, "mailroom-read", "popup=yes,width=820,height=760")) return true;
-  toast("Could not open that message in a window");
+  toast("Could not open that message in a window", { error: true });
   return false;
 }
 
