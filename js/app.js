@@ -608,7 +608,7 @@ function setAccountProfile(id, next) {
   settleProfileSelection();
   const people = filteredContacts();
   if (!people.some(c => c.id === selectedContact)) selectedContact = (people[0] && people[0].id) || null;
-  toast(acct.name + " is in " + profileLabel(next));
+  toast(acct.name + " is in " + profileLabel(next), { error: false });
   render();
 }
 
@@ -833,7 +833,7 @@ function checkReminders() {
     const body = [when + " · " + fmt(ev.start) + "–" + fmt(ev.end), link ? "" : (ev.where || ""), link ? link.provider + " meeting" : ""].filter(Boolean).join(" · ");
     const call = tauriInvoke("notify_mail", { title: ev.title, body, messageId: "event:" + ev.id });
     if (call && call.catch) call.catch(() => {});
-    if (!document.hidden && document.hasFocus()) toast(ev.title + " · " + when);
+    if (!document.hidden && document.hasFocus()) toast(ev.title + " · " + when, { error: false });
   });
   if (changed) {
     // Keep a fortnight of marks.
@@ -1050,8 +1050,8 @@ async function snoozeMessages(targets) {
   const list = (targets || []).filter(m => !m.pendingSend && !m.draft);
   const first = list[0];
   if (!first) return;
-  if (!serverMessage(first)) return toast("Snooze needs a signed-in account.");
-  if (list.some(m => m.account !== first.account)) return toast("Snooze works on one account at a time.");
+  if (!serverMessage(first)) return toast("Snooze needs a signed-in account.", { error: false });
+  if (list.some(m => m.account !== first.account)) return toast("Snooze works on one account at a time.", { error: false });
   const when = await pickTime("Snooze until", "The mail goes to a Snoozed folder and comes back to the Inbox, unread. Mailroom brings it back while it is open, or as soon as it next opens.", snoozePresets(), "Snooze");
   if (!when) return;
   const acct = accounts[first.account];
@@ -1059,7 +1059,7 @@ async function snoozeMessages(targets) {
   try {
     folderId = await tauriInvoke("ensure_folder", { email: acct.email, name: "Snoozed" });
   } catch (err) {
-    return toast(String(err && err.message || err));
+    return toast(String(err && err.message || err), { error: true });
   }
   acct.liveFolders = acct.liveFolders || [];
   if (!acct.liveFolders.some(f => f.id === folderId)) acct.liveFolders.push({ id: folderId, parentId: "", name: "Snoozed", key: folderId, unread: 0, total: 0, depth: 0 });
@@ -1110,7 +1110,7 @@ async function checkSnoozes() {
     checkingSnoozes = false;
   }
   if (back) {
-    toast(back === 1 ? "A snoozed message is back in the Inbox" : back + " snoozed messages are back in the Inbox");
+    toast(back === 1 ? "A snoozed message is back in the Inbox" : back + " snoozed messages are back in the Inbox", { error: false });
     pollMail();
   }
 }
@@ -1221,7 +1221,7 @@ async function showCategoryMenu(x, y, targets) {
   const list = (targets || []).filter(m => !m.pendingSend);
   if (!list.length) return;
   const accountId = list[0].account;
-  if (list.some(m => m.account !== accountId)) return toast("Categories work on one account at a time.");
+  if (list.some(m => m.account !== accountId)) return toast("Categories work on one account at a time.", { error: false });
   if (!accounts[accountId].categories) await loadCategories(accountId);
   const cats = accounts[accountId].categories || [];
   categoryTargets = list;
@@ -1285,10 +1285,10 @@ async function flushCategoryPicks() {
     list.forEach((m, i) => { m.categories = before[i]; });
     invalidateConversations();
     render();
-    return toast(String(err && err.message || err));
+    return toast(String(err && err.message || err), { error: true });
   }
   const names = [...added, ...removed];
-  toast(names.length !== 1 ? "Categories changed" : (added.size ? "Added " : "Removed ") + names[0]);
+  toast(names.length !== 1 ? "Categories changed" : (added.size ? "Added " : "Removed ") + names[0], { error: false });
 }
 
 // A new Outlook category, put straight on the messages the menu was for.
@@ -1315,11 +1315,11 @@ async function newCategory(list) {
   try {
     made = await tauriInvoke("create_category", { email: acct.email, name: picked.name, color: picked.color });
   } catch (err) {
-    return toast(String(err && err.message || err));
+    return toast(String(err && err.message || err), { error: true });
   }
   acct.categories = (acct.categories || []).concat({ name: made.name, color: made.color });
   if (targets.length) await addCategories(targets, made.name);
-  else toast("Added the category " + made.name);
+  else toast("Added the category " + made.name, { error: false });
 }
 
 function categoryDialog(color) {
@@ -1378,9 +1378,9 @@ async function addCategories(list, name) {
     targets.forEach((m, i) => { m.categories = before[i]; });
     invalidateConversations();
     render();
-    return toast(String(err && err.message || err));
+    return toast(String(err && err.message || err), { error: true });
   }
-  toast("Added " + name);
+  toast("Added " + name, { error: false });
 }
 
 // ---- Keyboard shortcuts, after Outlook on the web ----
@@ -1895,7 +1895,7 @@ document.getElementById("row-menu").onclick = (ev) => {
     else if (meeting && (act === "accepted" || act === "tentative" || act === "declined")) {
       applyEventResponse(meeting, act);
       const word = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" }[act];
-      toast(word + " · " + meeting.title);
+      toast(word + " · " + meeting.title, { error: false });
       render();
     }
     return;
@@ -2071,7 +2071,7 @@ async function saveInBackground(say, work, fail) {
   const kept = [...popRoot.children];
   closePop();
   if (say.closed) say.closed();
-  if (say.busy) toast(say.busy);
+  if (say.busy) toast(say.busy, { error: false });
   try {
     await work();
     return true;
@@ -2083,7 +2083,7 @@ async function saveInBackground(say, work, fail) {
       popRoot.append(...kept);
       fail(text);
     };
-    if (popRoot.children.length) toast(say.failed + ": " + text, { label: "Open", run: reopen });
+    if (popRoot.children.length) toast(say.failed + ": " + text, { error: true, label: "Open", run: reopen });
     else reopen();
     return false;
   }
@@ -2173,7 +2173,7 @@ async function sweep(msg) {
     try {
       await tauriInvoke("save_rule", { email: accounts[msg.account].email, rule });
     } catch (err) {
-      return toast(String(err && err.message || err || "The rule could not be made, so nothing was swept."));
+      return toast(String(err && err.message || err || "The rule could not be made, so nothing was swept."), { error: true });
     }
   }
   if (!doomed.length) return;
@@ -2183,7 +2183,7 @@ async function sweep(msg) {
 
 function toastMove(text) {
   const move = lastMove;
-  toast(text, move ? { label: "Undo", run: () => undoMove(move) } : null);
+  toast(text, move ? { error: false, label: "Undo", run: () => undoMove(move) } : { error: false });
 }
 
 async function undoLastMove() {
@@ -2241,7 +2241,7 @@ async function undoMove(move) {
     if ((await Promise.all(backs)).includes(false)) return;
     if (await applyMailState(states.map(c => Object.assign(c, { m: messageNow(c.m) }))) === false) return;
   }
-  toast("Undone");
+  toast("Undone", { error: false });
 }
 
 function toastPending(message) {
@@ -2296,7 +2296,7 @@ async function applyMailEvent() {
     const message = queueOutgoing(ev, ev.type === "sent" ? 0 : Number(ev.delay));
     if (message && message.pendingSend) toastPending(message);
     else if (message) {
-      toast(ev.meeting ? "Invite sent · " + ev.meeting.title : "Sent from " + accounts[ev.from].name);
+      toast(ev.meeting ? "Invite sent · " + ev.meeting.title : "Sent from " + accounts[ev.from].name, { error: false });
     }
     setView("mail");
     return;

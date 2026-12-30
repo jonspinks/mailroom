@@ -344,7 +344,7 @@ async function translateMessage(m) {
   const language = translateLanguage();
   if (before && (before.state === "busy" || (before.state === "done" && before.language === language))) return;
   const text = translatableText(m);
-  if (!text) { toast("There is no text to translate."); return; }
+  if (!text) { toast("There is no text to translate.", { error: false }); return; }
   const job = { state: "busy", language, provider: aiProvider, text: "", cut: false };
   translations.set(m.id, job);
   renderReading();
@@ -428,7 +428,7 @@ function stopAsk() {
 async function askAboutMail() {
   if (!query.trim()) return;
   if (!inDesktop()) {
-    toast("Ask works in the desktop app.");
+    toast("Ask works in the desktop app.", { error: false });
     return;
   }
   const provider = document.getElementById("ask-provider") ? document.getElementById("ask-provider").value : aiProvider;
@@ -442,7 +442,7 @@ async function askAboutMail() {
     if (serial !== askSerial) return;
     applyAiStatus(status);
     if (!aiKeys[provider]) {
-      toast(provider === "claude" ? "Save a Claude key in Settings." : "Save a Grok key in Settings.");
+      toast(provider === "claude" ? "Save a Claude key in Settings." : "Save a Grok key in Settings.", { error: false });
       return;
     }
     const question = (askQuestion.trim() || query.trim());
@@ -451,7 +451,7 @@ async function askAboutMail() {
       const gathered = await gatherAskMail(serial);
       if (!gathered || serial !== askSerial) return;
       if (!gathered.rows.length) {
-        toast("Nothing matched that search.");
+        toast("Nothing matched that search.", { error: false });
         return;
       }
       pdfs = await readAskPdfs(gathered.rows, serial);
@@ -461,7 +461,7 @@ async function askAboutMail() {
     } else {
       const sources = askSources();
       if (!sources.length) {
-        toast("There is no mail on this computer to ask about.");
+        toast("There is no mail on this computer to ask about.", { error: false });
         return;
       }
       notes = sources.map(mailExcerpt);
@@ -715,7 +715,7 @@ function insertAssistText(text, quiet) {
   if (!clean) return false;
   const form = document.getElementById("compose-form");
   if (!form) {
-    if (!quiet) toast("Open a message to insert this.");
+    if (!quiet) toast("Open a message to insert this.", { error: false });
     return false;
   }
   const body = form.querySelector("#compose-body");
@@ -741,7 +741,7 @@ function insertAssistText(text, quiet) {
   }
   document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean, false, true) : plainToParagraphs(clean));
   body.dispatchEvent(new Event("input", { bubbles: true }));
-  if (!quiet) toast("Inserted into the message.");
+  if (!quiet) toast("Inserted into the message.", { error: false });
   return true;
 }
 
@@ -756,7 +756,7 @@ function requestAssistInsert(text) {
   try {
     localStorage.setItem("mailroom-assist-insert", JSON.stringify({ text: clean, owner: assistOwner(), stamp }));
   } catch (e) {
-    toast("Open a message to insert this.");
+    toast("Open a message to insert this.", { error: false });
     return;
   }
   let settled = false;
@@ -764,7 +764,7 @@ function requestAssistInsert(text) {
     if (settled) return;
     settled = true;
     window.removeEventListener("storage", wait);
-    toast(ok ? "Inserted into the message." : "Open a message to insert this.");
+    toast(ok ? "Inserted into the message." : "Open a message to insert this.", { error: false });
   };
   function wait(ev) {
     if (!ev || ev.key !== "mailroom-assist-insert-result") return;
@@ -792,7 +792,7 @@ async function sendAssistTurn(text) {
   const trimmed = String(text || "").trim();
   if (!trimmed || assistBusy) return;
   if (!inDesktop()) {
-    toast("Help me write works in the desktop app.");
+    toast("Help me write works in the desktop app.", { error: false });
     return;
   }
   const provider = aiProvider === "claude" ? "claude" : "grok";
@@ -805,7 +805,7 @@ async function sendAssistTurn(text) {
     if (serial !== assistSerial) return;
     applyAiStatus(status);
     if (!aiKeys[provider]) {
-      toast(provider === "claude" ? "Save a Claude key in Settings." : "Save a Grok key in Settings.");
+      toast(provider === "claude" ? "Save a Claude key in Settings." : "Save a Grok key in Settings.", { error: false });
       return;
     }
     assistTurns.push({ role: "user", text: trimmed });
@@ -1018,7 +1018,7 @@ function bindAssistantKey(provider, label) {
     if (!inDesktop()) {
       input.value = "";
       if (button) button.disabled = true;
-      toast("API keys are saved in the desktop app.");
+      toast("API keys are saved in the desktop app.", { error: false });
       return;
     }
     if (button) button.disabled = true;
@@ -1028,7 +1028,7 @@ function bindAssistantKey(provider, label) {
       applyAiStatus(status);
       if (note) note.hidden = true;
       paintAssistantState();
-      toast(label + " key saved");
+      toast(label + " key saved", { error: false });
     } catch (err) {
       if (note) {
         note.hidden = false;
@@ -1044,7 +1044,7 @@ function bindAssistantKey(provider, label) {
       const status = await tauriInvoke("clear_ai_key", { provider });
       applyAiStatus(status);
       paintAssistantState();
-      toast(label + " key removed");
+      toast(label + " key removed", { error: false });
     } catch (err) {
       toast(String(err && (err.message || err) || "That key could not be removed."), { error: true });
     }

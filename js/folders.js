@@ -210,7 +210,7 @@ function addFavorite(acct, folder) {
   if (!accounts[acct] || !knownFolder(acct, folder) || isFavorite(acct, folder)) return;
   favorites.push({ account: acct, box: folder, name: boxLabel(folder, acct) });
   rememberFavorites();
-  toast("Added to favorites");
+  toast("Added to favorites", { error: false });
   render();
 }
 
@@ -220,7 +220,7 @@ function removeFavorite(acct, folder) {
   favorites.splice(index, 1);
   if (folderPick === "fav" && account === acct && box === folder) folderPick = "folder";
   rememberFavorites();
-  toast("Removed from favorites");
+  toast("Removed from favorites", { error: false });
   render();
 }
 
@@ -516,6 +516,7 @@ function sortSubfolders(acct, key) {
   rememberFolderOrder();
   render();
   toast("Sorted the folders in " + boxLabel(key, acct) + " A to Z", {
+    error: false,
     label: "Undo",
     run: () => {
       if (!folderOrder[acct]) folderOrder[acct] = {};

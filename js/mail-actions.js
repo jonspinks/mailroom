@@ -26,7 +26,7 @@ function rememberActionQueue() {
     else localStorage.removeItem(ACTION_QUEUE_KEY);
     return true;
   } catch (e) {
-    toast("A change made offline could not be saved on this computer.");
+    toast("A change made offline could not be saved on this computer.", { error: true });
     return false;
   }
 }
@@ -181,8 +181,8 @@ async function replayQueuedActions() {
   }
   if (sent || dropped) {
     applyQueuedActions();
-    if (dropped) toast(dropped === 1 ? "A change made offline could not be made on the server" : dropped + " changes made offline could not be made on the server");
-    else toast(sent === 1 ? "A change made offline reached the server" : sent + " changes made offline reached the server");
+    if (dropped) toast(dropped === 1 ? "A change made offline could not be made on the server" : dropped + " changes made offline could not be made on the server", { error: true });
+    else toast(sent === 1 ? "A change made offline reached the server" : sent + " changes made offline reached the server", { error: false });
     if (dropped) pollMail();
     render();
   }
@@ -232,7 +232,7 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
         waiting.forEach(batch => queueMailAction(kind, batch, destination, (snapshot || []).filter(item => batch.messageIds.includes(item.id))));
         applyMailShifts((snapshot || []).filter(item => !ids.has(item.id)), kind, destination ? destination.key : "");
         noteUnreachable(err);
-        toast("Offline · " + (ids.size === 1 ? "this change goes" : "these changes go") + " to the server when Mailroom can reach it");
+        toast("Offline · " + (ids.size === 1 ? "this change goes" : "these changes go") + " to the server when Mailroom can reach it", { error: false });
         render();
         return;
       }
@@ -246,7 +246,7 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     // (2026-10-26, "New Submission" under the Unread filter).
     if (mailItemGone(text)) {
       if (live.length === 1) dropGoneMessage(live[0]);
-      toast(live.length === 1 ? "That message was moved or deleted elsewhere" : "Some of those messages were moved or deleted elsewhere");
+      toast(live.length === 1 ? "That message was moved or deleted elsewhere" : "Some of those messages were moved or deleted elsewhere", { error: false });
       render();
       pollMail();
       return false;
@@ -257,20 +257,20 @@ async function pushMailAction(targets, kind, revert, prior, destination) {
     // in one call can be part done too, and the error says nothing of which.
     if (sentSome || live.length > 1) rereadAfterRefusal(snapshot, destination ? destination.key : "");
     if (mailServerBusy(text)) {
-      toast("The mail server is busy · try again in a moment");
+      toast("The mail server is busy · try again in a moment", { error: true });
       render();
       return false;
     }
     // A refused flag says what the server said. Other changes keep the
     // general line, and a sign-in problem still raises the banner.
     if (kind === "setflag" || kind === "flag" || kind === "unflag") {
-      toast(text);
+      toast(text, { error: true });
       render();
       return false;
     }
     authProblem = text;
     refreshAuthBanner();
-    toast("Could not update the server");
+    toast("Could not update the server", { error: true });
     render();
     return false;
   }
@@ -331,7 +331,7 @@ function setUnread(targets, unread, announce) {
   if (!unread && mailFilter === "unread") changed.forEach(message => keptReadIds().add(message.id));
   changed.forEach(message => { message.unread = unread; });
   noteUnread();
-  if (announce) toast(unread ? "Marked as unread" : "Marked as read");
+  if (announce) toast(unread ? "Marked as unread" : "Marked as read", { error: false });
   render();
   pushMailAction(changed, unread ? "unread" : "read", () => {
     invalidateConversations();
@@ -408,7 +408,7 @@ function openLaunchRequest(request) {
     return;
   }
   if (request.kind === "badlink") {
-    toast(LINK_BAD);
+    toast(LINK_BAD, { error: true });
     return;
   }
   if (request.kind === "ics") {
@@ -416,7 +416,7 @@ function openLaunchRequest(request) {
     return;
   }
   if (request.kind === "badics") {
-    toast((request.file ? request.file + ": " : "") + "Mailroom found no events in that calendar file.");
+    toast((request.file ? request.file + ": " : "") + "Mailroom found no events in that calendar file.", { error: true });
     return;
   }
   if (request.kind === "eml") {
@@ -424,7 +424,7 @@ function openLaunchRequest(request) {
     return;
   }
   if (request.kind === "bademl") {
-    toast((request.file ? request.file + ": " : "") + "Mailroom could not read that saved message.");
+    toast((request.file ? request.file + ": " : "") + "Mailroom could not read that saved message.", { error: true });
     return;
   }
   if (request.kind !== "compose") return;
@@ -464,11 +464,11 @@ function mailFileMessage(request) {
 async function openMailFile(request) {
   const msg = mailFileMessage(request);
   if (!msg) {
-    toast("Mailroom could not read that saved message.");
+    toast("Mailroom could not read that saved message.", { error: true });
     return;
   }
   if (!(await storeReadPop(msg.id, [msg]))) {
-    toast("That message is too large to open in a window.");
+    toast("That message is too large to open in a window.", { error: true });
     return;
   }
   await openReadPop(msg);
@@ -476,7 +476,7 @@ async function openMailFile(request) {
 
 function openMailFileAttachment(file) {
   const pending = tauriInvoke("open_mail_file", { fileId: file.id, file_id: file.id });
-  if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened.")));
+  if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened."), { error: true }));
 }
 
 // ---- Opening a .ics file: add its events to a calendar you pick ----
@@ -548,12 +548,12 @@ function fileEventWhen(local) {
 function showCalendarFile(request) {
   const events = (Array.isArray(request.events) ? request.events : []).slice(0, 50).map(ev => Object.assign({}, ev, { local: fileEventLocal(ev) }))
     .filter(ev => ev.local.start && ev.local.end);
-  if (!events.length) return toast("Mailroom found no events it could read in that calendar file.");
+  if (!events.length) return toast("Mailroom found no events it could read in that calendar file.", { error: true });
   const calendars = [];
   Object.keys(accounts).forEach(id => (accounts[id].calendars || []).forEach(cal => {
     if (cal.canEdit !== false && serverCalendar(cal.id)) calendars.push({ id: cal.id, name: cal.name, account: id });
   }));
-  if (!calendars.length) return toast("Sign in to an account with a calendar to add these events.");
+  if (!calendars.length) return toast("Sign in to an account with a calendar to add these events.", { error: false });
   const chosen = calendars.some(c => c.id === defaultCalendarId) ? defaultCalendarId : calendars[0].id;
   const groups = Object.keys(accounts).filter(id => calendars.some(c => c.account === id)).map(id => `<optgroup label="${esc(accounts[id].name)}">${calendars.filter(c => c.account === id).map(c => `<option value="${esc(c.id)}"${c.id === chosen ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>`).join("");
   const many = events.length > 1;
@@ -609,7 +609,7 @@ function showCalendarFile(request) {
       if (!added) throw problem;
     }, (text) => { error.hidden = false; error.textContent = text; });
     if (!done) return;
-    toast((added === 1 ? "Added to " : "Added " + added + " events to ") + (cal ? cal.name : "the calendar") + (problem ? ". " + problem : ""));
+    toast((added === 1 ? "Added to " : "Added " + added + " events to ") + (cal ? cal.name : "the calendar") + (problem ? ". " + problem : ""), { error: !!problem });
     refreshLiveCalendar();
   };
   const first = form.querySelector("#ics-add");
@@ -659,9 +659,9 @@ async function openFromLink(address, id) {
   const serial = ++linkSerial;
   const email = typeof address === "string" ? address.trim() : "";
   const messageId = typeof id === "string" ? id : "";
-  if (!email || !LINK_ID.test(messageId)) return toast(LINK_BAD);
+  if (!email || !LINK_ID.test(messageId)) return toast(LINK_BAD, { error: true });
   const match = accountByEmail(email);
-  if (!match) return toast(LINK_NO_ACCOUNT);
+  if (!match) return toast(LINK_NO_ACCOUNT, { error: true });
   const [accountId, acct] = match;
   let msg = messageWhere(messageId, accountId, m => !m.pendingSend);
   let notice = LINK_NOT_FOUND;
@@ -679,7 +679,7 @@ async function openFromLink(address, id) {
   }
   if (!msg) {
     showLinkedInbox(accountId);
-    toast(notice);
+    toast(notice, { error: true });
     return;
   }
   showLinkedMessage(msg);
@@ -753,7 +753,7 @@ async function markFolderRead(acct, folder) {
     try {
       await tauriInvoke("mark_folder_read", { email: accounts[acct].email, folderId: liveFolderId(acct, folder) });
     } catch (err) {
-      return toast(String(err && err.message || err));
+      return toast(String(err && err.message || err), { error: true });
     }
     const live = (accounts[acct].liveFolders || []).find(item => item.key === folder);
     if (live) live.unread = 0;
@@ -761,7 +761,7 @@ async function markFolderRead(acct, folder) {
   local.forEach(m => { m.unread = false; });
   noteUnread();
   render();
-  toast("Marked all as read · " + boxLabel(folder, acct));
+  toast("Marked all as read · " + boxLabel(folder, acct), { error: false });
 }
 
 async function emptyFolder(acct, folder) {
@@ -772,7 +772,7 @@ async function emptyFolder(acct, folder) {
     try {
       await tauriInvoke("empty_folder", { email: accounts[acct].email, folderId: liveFolderId(acct, folder) });
     } catch (err) {
-      return toast(String(err && err.message || err));
+      return toast(String(err && err.message || err), { error: true });
     }
     const live = (accounts[acct].liveFolders || []).find(item => item.key === folder);
     if (live) { live.unread = 0; live.total = 0; }
@@ -782,7 +782,7 @@ async function emptyFolder(acct, folder) {
   }
   selected = null;
   render();
-  toast(label + " is empty");
+  toast(label + " is empty", { error: false });
 }
 
 // ---- Create, rename and delete folders (#59) ----
@@ -825,7 +825,7 @@ async function newFolder(acct, parentKey) {
   try {
     id = await tauriInvoke("create_folder", { email: owner.email, name, parentId: parent ? parent.id : null, parent_id: parent ? parent.id : null });
   } catch (err) {
-    return toast(String(err && err.message || err || "The folder could not be made."));
+    return toast(String(err && err.message || err || "The folder could not be made."), { error: true });
   }
   if (!id) return;
   const list = owner.liveFolders || (owner.liveFolders = []);
@@ -835,7 +835,7 @@ async function newFolder(acct, parentKey) {
     list.splice(list.indexOf(branch[branch.length - 1]) + 1, 0, made);
   } else list.push(made);
   render();
-  toast("Made the folder " + name);
+  toast("Made the folder " + name, { error: false });
 }
 
 async function renameFolder(acct, key) {
@@ -847,13 +847,13 @@ async function renameFolder(acct, key) {
   try {
     await tauriInvoke("rename_folder", { email: owner.email, folderId: folder.id, folder_id: folder.id, name });
   } catch (err) {
-    return toast(String(err && err.message || err || "The folder could not be renamed."));
+    return toast(String(err && err.message || err || "The folder could not be renamed."), { error: true });
   }
   folder.name = name;
   favorites.forEach(item => { if (item.account === acct && item.box === key) item.name = name; });
   rememberFavorites();
   render();
-  toast("Renamed to " + name);
+  toast("Renamed to " + name, { error: false });
 }
 
 async function deleteFolder(acct, key) {
@@ -870,7 +870,7 @@ async function deleteFolder(acct, key) {
   try {
     await tauriInvoke("delete_folder", { email: owner.email, folderId: folder.id, folder_id: folder.id });
   } catch (err) {
-    return toast(String(err && err.message || err || "The folder could not be deleted."));
+    return toast(String(err && err.message || err || "The folder could not be deleted."), { error: true });
   }
   const gone = new Set(branch.map(f => f.key));
   owner.liveFolders = owner.liveFolders.filter(f => !gone.has(f.key));
@@ -881,7 +881,7 @@ async function deleteFolder(acct, key) {
   rememberFavorites();
   if (account === acct && gone.has(box)) openFolder(acct, "inbox", folderIdFor(acct, "inbox"), "folder");
   else render();
-  toast("Deleted the folder " + folder.name);
+  toast("Deleted the folder " + folder.name, { error: false });
 }
 
 function showFolderMenu(x, y, acct, folder) {

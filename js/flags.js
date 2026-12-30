@@ -169,10 +169,10 @@ async function setFlag(targets, choice) {
   }
   if (failed || actionQueue.length !== queuedBefore) return !failed;
   const n = list.length === 1 ? "" : " " + list.length + " messages";
-  if (choice.status === "complete") toast("Marked" + n + " complete");
-  else if (choice.status === "notFlagged") toast("Flag cleared" + (n ? " on" + n : ""));
-  else if (choice.note !== undefined && choice.due === undefined) toast(choice.note ? "Note saved" : "Note removed");
-  else toast(list[0].due ? "Flagged" + n + ", due " + dueLabel(list[0].due) : "Flagged" + n);
+  if (choice.status === "complete") toast("Marked" + n + " complete", { error: false });
+  else if (choice.status === "notFlagged") toast("Flag cleared" + (n ? " on" + n : ""), { error: false });
+  else if (choice.note !== undefined && choice.due === undefined) toast(choice.note ? "Note saved" : "Note removed", { error: false });
+  else toast(list[0].due ? "Flagged" + n + ", due " + dueLabel(list[0].due) : "Flagged" + n, { error: false });
   return true;
 }
 
@@ -260,7 +260,7 @@ function toggleFlag(id) {
   msg.due = "";
   msg.flagDone = false;
   if (isGoogleAccount(msg.account)) keepFlagLocal([msg], null);
-  toast(msg.flagged ? "Flagged" : "Flag removed");
+  toast(msg.flagged ? "Flagged" : "Flag removed", { error: false });
   render();
   pushMailAction([msg], msg.flagged ? "flag" : "unflag", () => {
     msg.flagged = prior[0].flagged;
@@ -805,7 +805,7 @@ function discardInlineReply() {
   }
   render();
   if (shown) revealThread(shown);
-  toast("Draft discarded");
+  toast("Draft discarded", { error: false });
 }
 
 // The thread to open after these leave the list: the row below the last one

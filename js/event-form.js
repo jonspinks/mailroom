@@ -457,7 +457,7 @@ function openEventForm(seed) {
     const shown = dateFromDay(dayNum);
     calFocus = calView === "month" ? new Date(shown.getFullYear(), shown.getMonth(), 1) : shown;
     setView("calendar");
-    toast(editing ? "Event updated" : "Event added");
+    toast(editing ? "Event updated" : "Event added", { error: false });
   };
 }
 

@@ -114,7 +114,7 @@ function showToolbarChoice() {
     try { localStorage.setItem(TOOLBAR_KEY, JSON.stringify(ids)); } catch (e) {}
     closePop();
     render();
-    toast("Toolbar saved");
+    toast("Toolbar saved", { error: false });
   };
   const first = form.querySelector("[name=tool]");
   if (first) first.focus();
@@ -269,14 +269,14 @@ async function runMediaAction(act) {
     return;
   }
   if (act === "copy-link") {
-    try { await navigator.clipboard.writeText(t.href); toast("Link copied."); } catch (e) { toast("The link could not be copied.", { error: true }); }
+    try { await navigator.clipboard.writeText(t.href); toast("Link copied.", { error: false }); } catch (e) { toast("The link could not be copied.", { error: true }); }
     return;
   }
-  if (!inDesktop()) { toast("Pictures are saved from the desktop app."); return; }
+  if (!inDesktop()) { toast("Pictures are saved from the desktop app.", { error: false }); return; }
   const data = await pictureData(t.img, t.src);
   if (!data) { toast("That picture could not be read. Show blocked content first if it is from the web.", { error: true }); return; }
   if (act === "copy-picture") {
-    try { await tauriInvoke("copy_picture", bytesFromBase64(data.base64)); toast("Picture copied."); }
+    try { await tauriInvoke("copy_picture", bytesFromBase64(data.base64)); toast("Picture copied.", { error: false }); }
     catch (err) { toast(String(err && err.message || err || "The picture could not be copied."), { error: true }); }
     return;
   }
@@ -288,7 +288,7 @@ async function runMediaAction(act) {
     const path = await tauriInvoke("save_picture", bytesFromBase64(data.base64), {
       headers: { directory: encodeURIComponent(directory), name: encodeURIComponent(pictureName(t)) }
     });
-    toast("Saved " + String(path).split("/").pop() + ".");
+    toast("Saved " + String(path).split("/").pop() + ".", { error: false });
   } catch (err) {
     toast(String(err && err.message || err || "That picture could not be saved."), { error: true });
   }
@@ -621,7 +621,7 @@ function showPartyCard(msg, anchor) {
       const email = btn.dataset.copy || "";
       if (!email) return;
       const ok = await copyText(email);
-      toast(ok ? "Copied" : "Could not copy", { error: true });
+      toast(ok ? "Copied" : "Could not copy", { error: !ok });
     };
   });
   card.querySelectorAll(".party-mail").forEach(mail => {
@@ -1254,7 +1254,7 @@ function renderReading() {
       const ev = events.find(e => e.id === "pipeline" && sampleEventIds.has(e.id));
       if (!ev) return;
       applyEventResponse(ev, btn.dataset.rsvp);
-      toast(label(btn.dataset.rsvp) + " · Pipeline review");
+      toast(label(btn.dataset.rsvp) + " · Pipeline review", { error: false });
       render();
     };
   });
@@ -1343,7 +1343,7 @@ function openDownloadPicker(msg) {
       .filter(Boolean);
     closePop();
     if (!chosen.length) {
-      toast("Select an attachment.");
+      toast("Select an attachment.", { error: false });
       return;
     }
     saveChosenAttachments(msg, chosen);
@@ -1381,7 +1381,7 @@ async function saveChosenAttachments(msg, files) {
       ? await tauriInvoke("save_mail_files", { directory, files: named })
       : await tauriInvoke("save_attachments", { email, messageId: msg.id, message_id: msg.id, directory, files: named });
     const n = Number(count) || files.length;
-    toast(n === 1 ? "Downloaded 1 attachment." : "Downloaded " + n + " attachments.");
+    toast(n === 1 ? "Downloaded 1 attachment." : "Downloaded " + n + " attachments.", { error: false });
   } catch (err) {
     toast(String(err && err.message || err || "That attachment could not be downloaded."), { error: true });
   }
@@ -1973,7 +1973,7 @@ async function unsubscribeFrom(m) {
     const done = await tauriInvoke("unsubscribe", { email: acct.email, messageId: m.id });
     if (done && done.how === "open" && done.url) {
       openNoteLink(done.url);
-      toast("Finish unsubscribing on the sender's page.");
+      toast("Finish unsubscribing on the sender's page.", { error: false });
     } else {
       toast("Unsubscribed from " + m.from + ".", { error: false });
       unsubscribeFor.set(m.id, null);
@@ -2019,8 +2019,8 @@ async function answerInviteMessage(msg, answer) {
   }
   const invite = msg.liveInvite;
   if (!invite) { toast("That invite can't be answered from here. Open it to see why.", { error: true }); return false; }
-  if (invite.cancelled) { toast("This meeting was cancelled."); return false; }
-  if (invite.organizer) { toast("You organise this meeting."); return false; }
+  if (invite.cancelled) { toast("This meeting was cancelled.", { error: false }); return false; }
+  if (invite.organizer) { toast("You organise this meeting.", { error: false }); return false; }
   const title = invite.subject || msg.subject;
   const done = await answerLiveMeeting(msg.account, invite.eventId, answer, title);
   if (!done || !tidyInvites || messageBox(msg) === "trash") return done;

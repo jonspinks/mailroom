@@ -512,7 +512,7 @@ function openAddCalendar() {
       if (save.disabled || saving) return;
       const note = form.querySelector("#add-cal-error");
       const fail = (text) => {
-        if (!form.isConnected) return toast(text);
+        if (!form.isConnected) return toast(text, { error: true });
         note.hidden = false; note.textContent = text;
       };
       const trimmed = name.trim();
@@ -539,7 +539,7 @@ function openAddCalendar() {
           return fail(String(err && (err.message || err) || "The calendar could not be made."));
         }
         saving = false;
-        toast("Calendar added");
+        toast("Calendar added", { error: false });
         // The form may have been repainted by a tab switch; the dialog is
         // still this one while it is open.
         if (popRoot.querySelector(".add-cal-dialog")) closeAddCalendar();
@@ -550,7 +550,7 @@ function openAddCalendar() {
       acct.calendars.push({ id, name: trimmed, cls, colourChosen: true });
       hiddenCal.delete(id);
       closeAddCalendar();
-      toast("Calendar added");
+      toast("Calendar added", { error: false });
       render();
     };
     nameInput.focus();

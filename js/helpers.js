@@ -634,24 +634,10 @@ function toastHost() {
   return host;
 }
 
-// Whether a notice is an error is the caller's to say: { error: true }, or
-// { error: false } for one that only reads like it. It used to be
-// guessed from the words, and a meeting called "Why the launch failed"
-// stayed on screen as an alert. The guess is still made for a caller that
-// says nothing, since most of them pass on what the server refused with, but
-// only over the app's own words: not a title in quotes, not what follows
-// " · " or " — ", and not a line that opens by saying what was done.
-const TOAST_DONE = /^(Made|Renamed|Added|Deleted|Saved|Moved|Pasted|Copied|Cut|Inserted|Unsubscribed|Marked|Flagged|Sorted|Turned|Sent|Scheduled|Forwarded|Declined|Accepted|Tentative|Downloaded|Mail from|Invite sent|Meeting cancelled|Offline)\b/;
-function toastIsError(text, action) {
-  if (action && typeof action.error === "boolean") return action.error;
-  if (action && action.label) return false;
-  const whole = String(text || "");
-  // A reminder is the meeting's title, then when: "Title · In 5 min".
-  if (/ · (In \d+ min|Now)$/.test(whole)) return false;
-  const own = whole.replace(/“[^”]*”|"[^"]*"|(^|\s)'[^']*'(?=\s|[.,:;!?]|$)/g, " ").split(/ · | — /)[0];
-  if (TOAST_DONE.test(own)) return false;
-  return /\b(could not|couldn't|cannot|can't|wasn't|was not|did not|didn't|failed|unable|no network)\b|already (a|been)|isn't (one|in)\b/i.test(own);
-}
+// Whether a notice is an error is the caller's to say: { error: true }. It
+// used to be guessed from the words, and a meeting called "Why the launch
+// failed" stayed on screen as an alert. A caller that says nothing has
+// not reported an error, whatever its text reads like (#392).
 
 // Errors stay until dismissed, so they are kept few: the same one again is
 // counted on the one notice, and past TOAST_ERRORS_KEPT the oldest goes.
@@ -677,7 +663,7 @@ function holdToast(el, ms) {
 
 function toast(text, action) {
   const host = toastHost();
-  const error = toastIsError(text, action);
+  const error = !!(action && action.error === true);
   parkToast(document.getElementById("toast"));
   const el = document.createElement("div");
   el.id = "toast";

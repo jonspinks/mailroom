@@ -81,12 +81,12 @@ function removeSignature(id) {
   const nextList = signatures.filter(item => item.id !== id);
   const problem = writeSignatures(nextList);
   if (problem) {
-    toast(problem);
+    toast(problem, { error: true });
     return;
   }
   signatures = nextList;
   document.querySelectorAll("#compose-form").forEach(form => paintComposeSignature(form, true));
-  toast("Signature removed");
+  toast("Signature removed", { error: false });
   settingsPage = "signatures";
   render();
 }
@@ -191,13 +191,13 @@ function renderCalendarSettings(body) {
       localStorage.setItem("mailroom-work-start", String(start));
       localStorage.setItem("mailroom-work-end", String(end));
     } catch (err) {}
-    toast("Working hours " + clockLabel(start) + " to " + clockLabel(end));
+    toast("Working hours " + clockLabel(start) + " to " + clockLabel(end), { error: false });
   };
   workStart.onchange = saveWork;
   workEnd.onchange = saveWork;
   body.querySelector("#meeting-length").onchange = (e) => {
     try { localStorage.setItem("mailroom-meeting-length", e.target.value); } catch (err) {}
-    toast("New meetings are " + lengthLabel(Number(e.target.value)) + " long");
+    toast("New meetings are " + lengthLabel(Number(e.target.value)) + " long", { error: false });
   };
   rows.forEach(([id, acct]) => {
     const card = body.querySelector(`[data-zone-account="${CSS.escape(id)}"]`);
@@ -220,7 +220,7 @@ function renderCalendarSettings(body) {
       try {
         await tauriInvoke("set_mailbox_zone", { email: acct.email, zone: pick.value });
         paint(pick.value);
-        toast("Mailbox time zone updated");
+        toast("Mailbox time zone updated", { error: false });
       } catch (err) {
         paint(previous);
         toast(String(err && err.message || err || "The time zone could not be saved."), { error: true });
@@ -333,7 +333,7 @@ function renderSignatureForm(body) {
       note.textContent = error;
       return;
     }
-    toast("Signature saved");
+    toast("Signature saved", { error: false });
     settingsSigId = "";
     settingsPage = "signatures";
     render();
@@ -363,7 +363,7 @@ async function checkForUpdate(quiet) {
       let told = "";
       try { told = localStorage.getItem("mailroom-update-refused") || ""; } catch (e) {}
       if (told !== why) {
-        toast(why, { label: "Open", run: () => showSettings("software") });
+        toast(why, { error: true, label: "Open", run: () => showSettings("software") });
         try { localStorage.setItem("mailroom-update-refused", why); } catch (e) {}
       }
     }
@@ -377,7 +377,7 @@ async function checkForUpdate(quiet) {
     let told = "";
     try { told = localStorage.getItem("mailroom-update-told") || ""; } catch (e) {}
     if (told !== mark) {
-      toast(status.unfinished ? "The update to Mailroom " + status.latest + " didn't finish · Settings → Software" : "Mailroom " + status.latest + " is available · Settings → Software", { label: "Open", run: () => showSettings("software") });
+      toast(status.unfinished ? "The update to Mailroom " + status.latest + " didn't finish · Settings → Software" : "Mailroom " + status.latest + " is available · Settings → Software", { error: false, label: "Open", run: () => showSettings("software") });
       try { localStorage.setItem("mailroom-update-told", mark); } catch (e) {}
     }
   }
@@ -419,7 +419,7 @@ function paintWhatsNew(body) {
       btn.onclick = () => {
         const url = MAILROOM_PULLS + Number(btn.dataset.newsPr);
         const pending = tauriInvoke("open_link", { url });
-        if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err)));
+        if (pending && pending.catch) pending.catch(err => toast(String(err && err.message || err), { error: true }));
       };
     });
   }).catch(() => {});
@@ -487,7 +487,7 @@ function renderSoftware(body) {
   body.querySelector("#software-check").onclick = () => run(false);
   body.querySelector("#software-restart").onclick = async () => {
     const sure = await chooseDialog("Restart Mailroom?", "Anything still in Outbox goes out after the restart.", [{ value: "yes", label: "Restart", primary: true }]);
-    if (sure === "yes") tauriInvoke("restart_app").catch(err => toast(String(err && err.message || err)));
+    if (sure === "yes") tauriInvoke("restart_app").catch(err => toast(String(err && err.message || err), { error: true }));
   };
   const showLog = (log, open) => {
     const box = body.querySelector("#software-log");
@@ -553,7 +553,7 @@ function renderSoftware(body) {
     try {
       if (!(await tauriInvoke("run_update"))) return;
     } catch (err) {
-      return toast(String(err && err.message || err));
+      return toast(String(err && err.message || err), { error: true });
     }
     updateRunning = true;
     body.querySelector("#software-log").hidden = true;
@@ -693,19 +693,20 @@ function renderRules(body) {
         picked.delete(rule.id);
       }, "Deleting");
       paintList();
-      return toast("Deleted " + rulesWord(done.length) + failNote(failed));
+      return toast("Deleted " + rulesWord(done.length) + failNote(failed), { error: failed.length > 0 });
     }
     const on = kind === "on";
     const { done, failed, skipped } = await setEnabled(rules, on);
-    if (!done.length && !failed.length) return toast((skipped === 1 ? "That rule is" : "Those rules are") + " already " + (on ? "on." : "off."));
+    if (!done.length && !failed.length) return toast((skipped === 1 ? "That rule is" : "Those rules are") + " already " + (on ? "on." : "off."), { error: false });
     const ids = done.map(r => r.id);
     toast("Turned " + (on ? "on " : "off ") + rulesWord(done.length) + failNote(failed), done.length ? {
+      error: failed.length > 0,
       label: "Undo",
       run: async () => {
         const back = await setEnabled(current.filter(r => ids.includes(r.id)), !on);
-        toast(back.failed.length ? "Could not undo " + rulesWord(back.failed.length) : "Undone");
+        toast(back.failed.length ? "Could not undo " + rulesWord(back.failed.length) : "Undone", { error: back.failed.length > 0 });
       }
-    } : null);
+    } : { error: true });
   };
   bulkBar.querySelectorAll("[data-rule-bulk]").forEach(btn => { btn.onclick = () => bulk(btn.dataset.ruleBulk); });
   allBox.onchange = () => {
@@ -744,7 +745,7 @@ function renderRules(body) {
       box.onchange = async () => {
         const rule = Object.assign({}, current[Number(box.dataset.ruleOn)], { enabled: box.checked });
         word.textContent = box.checked ? "On" : "Off";
-        try { current[Number(box.dataset.ruleOn)] = Object.assign({}, rule, await tauriInvoke("save_rule", { email: email(), rule })); noteForwardRules(accountSelect.value, current); toast(rule.enabled ? "Rule on" : "Rule off"); }
+        try { current[Number(box.dataset.ruleOn)] = Object.assign({}, rule, await tauriInvoke("save_rule", { email: email(), rule })); noteForwardRules(accountSelect.value, current); toast(rule.enabled ? "Rule on" : "Rule off", { error: false }); }
         catch (err) { box.checked = !box.checked; word.textContent = box.checked ? "On" : "Off"; toast(String(err && err.message || err), { error: true }); }
       };
     });
@@ -753,7 +754,7 @@ function renderRules(body) {
         const rule = current[Number(btn.dataset.ruleDelete)];
         const sure = await chooseDialog("Delete the rule " + rule.name + "?", "", [{ value: "yes", label: "Delete", danger: true }]);
         if (sure !== "yes") return;
-        try { await tauriInvoke("delete_rule", { email: email(), id: rule.id }); current = current.filter(r => r !== rule); noteForwardRules(accountSelect.value, current); paintList(); toast("Rule deleted"); }
+        try { await tauriInvoke("delete_rule", { email: email(), id: rule.id }); current = current.filter(r => r !== rule); noteForwardRules(accountSelect.value, current); paintList(); toast("Rule deleted", { error: false }); }
         catch (err) { toast(String(err && err.message || err), { error: true }); }
       };
     });
@@ -792,7 +793,7 @@ function renderRules(body) {
     note.hidden = true;
     form.reset();
     paintList();
-    toast("Rule saved");
+    toast("Rule saved", { error: false });
   };
   load();
 }
@@ -907,10 +908,10 @@ function paintAutoReplyBanner() {
       try {
         await tauriInvoke("set_auto_reply", { email: accounts[id].email, reply: Object.assign({}, reply, { status: "disabled" }) });
         autoRepliesOn.delete(id);
-      } catch (err) { toast(String(err && err.message || err)); }
+      } catch (err) { toast(String(err && err.message || err), { error: true }); }
     }
     paintAutoReplyBanner();
-    if (!autoRepliesOn.size) toast("Automatic replies are off");
+    if (!autoRepliesOn.size) toast("Automatic replies are off", { error: false });
   };
 }
 
@@ -999,7 +1000,7 @@ function renderAutoReplies(body) {
     save.disabled = false;
     if (replyActive(reply)) autoRepliesOn.set(id, reply); else autoRepliesOn.delete(id);
     paintAutoReplyBanner();
-    toast(reply.status === "disabled" ? "Automatic replies are off" : "Automatic replies saved");
+    toast(reply.status === "disabled" ? "Automatic replies are off" : "Automatic replies saved", { error: false });
   };
   paint();
   fill();
@@ -1242,7 +1243,7 @@ function applyOmarchyLook(look) {
     try { localStorage.setItem("mailroom-omarchy-adopted", "1"); } catch (e) {}
     if (savedTheme() !== "omarchy") {
       try { localStorage.setItem("mailroom-theme", "omarchy"); } catch (e) {}
-      toast("Following your Omarchy theme · change it in Settings > Appearance");
+      toast("Following your Omarchy theme · change it in Settings > Appearance", { error: false });
     }
   }
   if (savedTheme() === "omarchy") paintOmarchyColours();
@@ -1345,10 +1346,10 @@ function renderOmarchySettings(body) {
       try {
         const status = await tauriInvoke(command);
         paint(status);
-        toast(done);
+        toast(done, { error: false });
         if (command === "add_bar_widget") reportUnread(true);
       } catch (err) {
-        toast(String(err && err.message || err));
+        toast(String(err && err.message || err), { error: true });
       } finally {
         btn.disabled = false;
       }
@@ -1384,7 +1385,7 @@ function setZoom(percent) {
   try { localStorage.setItem("mailroom-zoom", String(percent)); } catch (e) {}
   tauriInvoke("set_zoom", { percent }).catch(() => {});
   paintZoomChoice();
-  toast("Zoom " + percent + "%", percent === 100 ? null : { label: "Reset", run: () => setZoom(100) });
+  toast("Zoom " + percent + "%", percent === 100 ? { error: false } : { error: false, label: "Reset", run: () => setZoom(100) });
 }
 
 function stepZoom(dir) {
@@ -1571,28 +1572,28 @@ function renderAppearanceSettings(body) {
   folderListSelect.onchange = () => {
     folderList = folderListSelect.value === "full" ? "full" : "short";
     try { localStorage.setItem("mailroom-folder-list", folderList); } catch (e) {}
-    toast(folderList === "full" ? "Full folder list" : "Short folder list");
+    toast(folderList === "full" ? "Full folder list" : "Short folder list", { error: false });
   };
   const densitySelect = body.querySelector("#list-density");
   densitySelect.onchange = () => {
     listDensity = LIST_DENSITIES.includes(densitySelect.value) ? densitySelect.value : "comfortable";
     document.body.dataset.listDensity = listDensity;
     try { localStorage.setItem("mailroom-list-density", listDensity); } catch (e) {}
-    toast(listDensity === "compact" ? "Compact message list" : listDensity === "roomy" ? "Roomy message list" : "Comfortable message list");
+    toast(listDensity === "compact" ? "Compact message list" : listDensity === "roomy" ? "Roomy message list" : "Comfortable message list", { error: false });
   };
   const previewSelect = body.querySelector("#list-preview");
   previewSelect.onchange = () => {
     listPreview = previewSelect.value === "none" || previewSelect.value === "2" ? previewSelect.value : "1";
     document.body.dataset.listPreview = listPreview;
     try { localStorage.setItem("mailroom-list-preview", listPreview); } catch (e) {}
-    toast(listPreview === "none" ? "No preview text" : listPreview === "2" ? "Two lines of preview text" : "One line of preview text");
+    toast(listPreview === "none" ? "No preview text" : listPreview === "2" ? "Two lines of preview text" : "One line of preview text", { error: false });
   };
   const readSelect = body.querySelector("#read-size");
   readSelect.onchange = () => {
     readSize = readSelect.value === "compact" ? "compact" : "comfortable";
     document.body.dataset.readSize = readSize;
     try { localStorage.setItem("mailroom-read-size", readSize); } catch (e) {}
-    toast(readSize === "compact" ? "Compact reading text" : "Comfortable reading text");
+    toast(readSize === "compact" ? "Compact reading text" : "Comfortable reading text", { error: false });
   };
 }
 
@@ -1720,7 +1721,7 @@ function renderMailSettings(body) {
     pollMinutes = Number(pollSelect.value);
     try { localStorage.setItem("mailroom-poll-minutes", String(pollMinutes)); } catch (e) {}
     if (inDesktop() && !sideWindow) armMailPolling();
-    toast(pollLabel(pollMinutes));
+    toast(pollLabel(pollMinutes), { error: false });
   };
   bindAlertSetting(body);
   bindQuietSetting(body);
@@ -1728,7 +1729,7 @@ function renderMailSettings(body) {
   notifyBox.onchange = () => {
     notifyNewMail = notifyBox.checked;
     try { localStorage.setItem("mailroom-notify", notifyNewMail ? "on" : "off"); } catch (e) {}
-    toast(notifyNewMail ? "Notifications on" : "Notifications off");
+    toast(notifyNewMail ? "Notifications on" : "Notifications off", { error: false });
   };
   const input = body.querySelector("#send-delay");
   const button = body.querySelector("#save-send-delay");
@@ -1757,7 +1758,7 @@ function renderMailSettings(body) {
     input.value = String(sendDelay);
     note.hidden = true;
     paint();
-    toast("Send delay saved");
+    toast("Send delay saved", { error: false });
   };
   const mailDays = body.querySelector("#mail-sync-days");
   const backDays = body.querySelector("#cal-sync-back");
@@ -1795,7 +1796,7 @@ function renderMailSettings(body) {
     aheadDays.value = String(calSyncAhead);
     windowNote.hidden = true;
     paintWindow();
-    toast("Sync window saved");
+    toast("Sync window saved", { error: false });
   };
 }
 
