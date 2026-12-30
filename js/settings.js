@@ -121,7 +121,7 @@ function renderSettings() {
   const body = document.getElementById("settings-body");
   const title = document.getElementById("settings-title");
   const accountTitle = accounts[settingsAccountId] ? accounts[settingsAccountId].name : "Account";
-  const titles = { accounts: "Accounts", "add-account": "Add an account", account: accountTitle, mail: "Mail", calendar: "Calendar", assistants: "Assistants", signatures: "Signatures", signature: settingsSigId ? "Edit signature" : "New signature", "safe-senders": "Safe senders", "auto-reply": "Automatic replies", rules: "Rules", software: "Software", templates: "Templates and Quick Parts", "quick-steps": "Quick Steps", omarchy: "Omarchy" };
+  const titles = { accounts: "Accounts", appearance: "Appearance", "add-account": "Add an account", account: accountTitle, mail: "Mail", calendar: "Calendar", assistants: "Assistants", signatures: "Signatures", signature: settingsSigId ? "Edit signature" : "New signature", "safe-senders": "Safe senders", "auto-reply": "Automatic replies", rules: "Rules", software: "Software", templates: "Templates and Quick Parts", "quick-steps": "Quick Steps", omarchy: "Omarchy" };
   if (title) title.textContent = titles[settingsPage] || "Accounts";
   if (settingsPage === "add-account") renderAddAccount(body);
   else if (settingsPage === "account") renderAccountSettings(body);

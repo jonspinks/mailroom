@@ -102,9 +102,11 @@ function holdFocus(root, { onEscape, first }) {
 // place instead of remembering a row that is about to be replaced.
 let menuKeys = null;
 let menuBack = null;
+let menuOpen = null;
 
 function armMenu(menu) {
   if (menuKeys) menuKeys();
+  menuOpen = menu;
   const current = document.activeElement;
   if (!menuBack || !menuBack.isConnected || menu.contains(menuBack)) {
     if (current && current.isConnected && !menu.contains(current)) menuBack = current;
@@ -141,11 +143,17 @@ function armMenu(menu) {
   menuKeys = drop;
 }
 
+// Escape or a choice puts the focus back where it was. A click somewhere
+// else has already put it where the person wants it, and it stays there.
 function disarmMenu() {
   if (menuKeys) menuKeys();
   const back = menuBack;
+  const menu = menuOpen;
   menuBack = null;
-  if (back && back.isConnected && typeof back.focus === "function") back.focus();
+  menuOpen = null;
+  const at = document.activeElement;
+  const elsewhere = at && at !== document.body && at.isConnected && !(menu && menu.contains(at)) && at !== back;
+  if (!elsewhere && back && back.isConnected && typeof back.focus === "function") back.focus();
 }
 
 function label(key) {
@@ -222,7 +230,9 @@ function chooseDialog(title, note, choices) {
     };
     const release = holdFocus(layer.querySelector(".dialog"), {
       onEscape: () => done(null),
-      first: layer.querySelector("[data-choose-dismiss]")
+      // Cancel inside the dialog. The backdrop carries the same mark and
+      // comes first in the layer, so naming it left the focus on Delete.
+      first: layer.querySelector(".dialog [data-choose-dismiss]")
     });
     layer.addEventListener("click", ev => {
       const pick = ev.target.closest("[data-choose]");
@@ -326,7 +336,9 @@ function pickTime(title, note, presets, verb) {
     const done = value => { release(); layer.remove(); resolve(value); };
     const release = holdFocus(layer.querySelector(".dialog"), {
       onEscape: () => done(null),
-      first: layer.querySelector("[data-choose-dismiss]")
+      // Cancel inside the dialog. The backdrop carries the same mark and
+      // comes first in the layer, so naming it left the focus on Delete.
+      first: layer.querySelector(".dialog [data-choose-dismiss]")
     });
     layer.addEventListener("click", ev => {
       const preset = ev.target.closest("[data-preset]");

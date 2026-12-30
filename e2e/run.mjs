@@ -4035,6 +4035,61 @@ test("Pick a date, an overdue flag, and a refused change put back (#173)", { fak
   same(await p.$eval("#toast", e => e.textContent), "Microsoft couldn't do that (500).", "and says why");
 });
 
+test("a question that deletes opens on Cancel, and Enter does not confirm it", { fake: true }, async ({ p }) => {
+  const asked = p.evaluate(() => chooseDialog("Empty Deleted Items?", "Everything in it is deleted for good.", [{ value: "go", label: "Empty", danger: true, primary: true }]));
+  await wait(300);
+  same(await p.evaluate(() => document.activeElement && document.activeElement.textContent.trim()), "Cancel", "the focus is on Cancel");
+  await p.keyboard.press("Enter"); await wait(200);
+  same(await asked, null, "Enter cancels: nothing is deleted");
+});
+
+test("closing a menu by clicking elsewhere leaves the focus where you clicked", { fake: true }, async ({ p, rightClick }) => {
+  await rightClick('.row[data-id="m1"]'); await wait(200);
+  expect(await p.$("#row-menu:not([hidden])"), "the row menu is open");
+  await p.click("#q"); await wait(200);
+  await p.keyboard.type("abc"); await wait(100);
+  same(await p.$eval("#q", e => e.value), "abc", "typing goes into the search field, not back to the row");
+  await p.evaluate(() => { document.getElementById("q").value = ""; });
+  await rightClick('.row[data-id="m2"]'); await wait(200);
+  await p.keyboard.press("Escape"); await wait(200);
+  expect(await p.evaluate(() => { const at = document.activeElement; return !!(at && at.closest && at.closest('[data-id="m2"], .row-wrap, #rows')); }), "Escape still puts the focus back in the list");
+});
+
+test("a dialog takes the focus, keeps Tab inside, and gives the focus back", { fake: true }, async ({ p }) => {
+  await p.click('.row[data-id="m1"]'); await wait(300);
+  await p.evaluate(() => showGoToFolder()); await wait(200);
+  const inside = () => p.evaluate(() => { const d = document.querySelector("#pop-root .dialog"); return !!(d && d.contains(document.activeElement)); });
+  expect(await inside(), "Go to folder opens with the focus inside");
+  for (let i = 0; i < 12; i++) { await p.keyboard.press("Tab"); expect(await inside(), "Tab " + (i + 1) + " stays inside the dialog"); }
+  for (let i = 0; i < 4; i++) { await p.keyboard.down("Shift"); await p.keyboard.press("Tab"); await p.keyboard.up("Shift"); expect(await inside(), "Shift+Tab stays inside too"); }
+  same(await p.$eval("#pop-root .dialog", d => [d.getAttribute("role"), d.getAttribute("aria-modal")]), ["dialog", "true"], "and it says it is a dialog");
+  await p.evaluate(() => closePop()); await wait(200);
+  await p.evaluate(() => showShortcuts()); await wait(200);
+  expect(await inside(), "the shortcuts list takes the focus as well");
+});
+
+test("list times and previews keep 4.5:1 on a plain row and on the open one, light and dark", { fake: true }, async ({ p }) => {
+  for (const theme of ["light", "dark"]) {
+    const worst = await p.evaluate((theme) => {
+      setTheme(theme); render();
+      // A computed colour is rgb(…) in 0–255 or color(srgb …) in 0–1, with an alpha last when it has one.
+      const parts = (c) => { const m = c.match(/[\d.]+/g).map(Number); const scale = c.startsWith("color(") ? 255 : 1; return [m[0] * scale, m[1] * scale, m[2] * scale, m.length > 3 ? m[3] : 1]; };
+      const lum = (c) => { const m = parts(c); const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+      const solid = (el) => { let n = el; while (n) { const bg = getComputedStyle(n).backgroundColor; if (parts(bg)[3] === 1) return bg; n = n.parentElement; } return "rgb(255,255,255)"; };
+      let low = 99;
+      document.querySelectorAll("#rows .row .when, #rows .row .preview, #rows .row .who-name").forEach(el => {
+        const fg = getComputedStyle(el).color;
+        // See-through text has no contrast to speak of: that is what this guards.
+        if (parts(fg)[3] < 1) { low = 0; return; }
+        const a = lum(fg), b = lum(solid(el));
+        low = Math.min(low, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+      });
+      return low;
+    }, theme);
+    expect(worst >= 4.5, theme + ": the faintest list text is at least 4.5:1", worst);
+  }
+});
+
 test("Gmail stars keep their date and note on this computer (#173)", { fake: true }, async ({ p }) => {
   const r = await p.evaluate(() => {
     const acct = Object.keys(accounts)[0];

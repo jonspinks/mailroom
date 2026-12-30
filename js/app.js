@@ -1962,6 +1962,64 @@ function nextMeetingToday() {
 
 function closePop() { closeFloatPicker(); popRoot.innerHTML = ""; }
 
+// Every dialog in the pop layer behaves as one: it takes the focus when it
+// opens, Tab stays inside it, and closing it puts the focus back where it
+// was. The questions built by chooseDialog hold their own focus (holdFocus);
+// this covers the rest (Move to, Go to folder, shortcuts, the event window).
+let popFocusBack = null;
+
+function popDialog() {
+  return popRoot.querySelector('.dialog, [role="dialog"]');
+}
+
+new MutationObserver(() => {
+  const dialog = popDialog();
+  if (!dialog) {
+    const back = popFocusBack;
+    popFocusBack = null;
+    const at = document.activeElement;
+    if (back && back.isConnected && (!at || at === document.body) && typeof back.focus === "function") back.focus();
+    return;
+  }
+  if (dialog._popHeld) return;
+  dialog._popHeld = true;
+  if (!popFocusBack && document.activeElement && document.activeElement !== document.body && !popRoot.contains(document.activeElement)) popFocusBack = document.activeElement;
+  if (!dialog.hasAttribute("role")) dialog.setAttribute("role", "dialog");
+  if (!dialog.hasAttribute("aria-modal")) dialog.setAttribute("aria-modal", "true");
+  // After the opener has run: most put the focus on their own first field.
+  setTimeout(() => {
+    if (!dialog.isConnected || popRoot.contains(document.activeElement)) return;
+    const first = focusables(dialog)[0];
+    if (first) return first.focus({ preventScroll: true });
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
+  }, 0);
+}).observe(popRoot, { childList: true, subtree: true });
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Tab" || ev.defaultPrevented) return;
+  const dialog = popDialog();
+  if (!dialog) return;
+  // A question on top of this dialog holds the focus itself.
+  if ([...document.querySelectorAll(".dialog")].some(other => !popRoot.contains(other))) return;
+  const at = document.activeElement;
+  // A date picker or a suggestion list the dialog opened is part of it.
+  if (at && at !== document.body && !dialog.contains(at) && !document.querySelector(".shell").contains(at) && !document.querySelector("header.top").contains(at)) return;
+  // The message being written is a stop too, though it is not a field.
+  const list = [...dialog.querySelectorAll('button, a[href], input, select, textarea, [contenteditable="true"], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && !el.closest("[hidden]") && el.offsetParent !== null);
+  if (!list.length) { ev.preventDefault(); return; }
+  const index = list.indexOf(at);
+  if (index < 0) {
+    if (dialog.contains(at)) return;
+    ev.preventDefault();
+    list[ev.shiftKey ? list.length - 1 : 0].focus();
+    return;
+  }
+  if (!ev.shiftKey && index === list.length - 1) { ev.preventDefault(); list[0].focus(); }
+  else if (ev.shiftKey && index === 0) { ev.preventDefault(); list[list.length - 1].focus(); }
+}, true);
+
 // Close a dialog now and let its save finish in the background (2026-12-08):
 // Microsoft or Google can take seconds, and a dialog waiting on them looks
 // as if Save did nothing. The dialog's own nodes are kept, not rebuilt, so a

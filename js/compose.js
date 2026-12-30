@@ -4092,7 +4092,7 @@ function confirmDiscard(done) {
   };
   release = holdFocus(layer.querySelector(".dialog"), {
     onEscape: close,
-    first: layer.querySelector("[data-discard-dismiss]")
+    first: layer.querySelector(".dialog [data-discard-dismiss]")
   });
   layer.querySelectorAll("[data-discard-dismiss]").forEach(el => {
     el.addEventListener("click", (ev) => {
