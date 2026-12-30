@@ -1999,22 +1999,25 @@ BEGIN:VEVENT\r\nDTSTART:20261126T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn a_google_list_leaves_the_description_out_and_an_opened_event_has_all_of_it() {
-        // Both reads that fill the grid name their fields, and the letter is
-        // not one of them (3.5.0).
+        // Both reads that fill the grid name their fields (3.5.0). Since
+        // 3.10.26 the description is one of them, read for a link to join
+        // by and then dropped: the page is not sent it.
         let first = events_list_url("me@x.example", "2026-10-19T00:00:00Z", "2026-10-26T00:00:00Z");
         let next = events_sync_url("me@x.example", "token/1").unwrap();
         for url in [first, next] {
             let fields = url.split("fields=").nth(1).unwrap_or("").split('&').next().unwrap_or("").to_string();
             assert!(fields.starts_with("items"), "{url}");
             assert!(fields.contains("summary") && fields.contains("nextSyncToken"), "{fields}");
-            assert!(!fields.to_lowercase().contains("description"), "{fields}");
         }
-        // A row as the list returns it has no notes to show.
         let row = json!({
             "id": "abc", "status": "confirmed", "summary": "Kiln review",
             "start": { "dateTime": "2026-10-24T09:00:00-04:00" }, "end": { "dateTime": "2026-10-24T09:30:00-04:00" }
         });
-        assert_eq!(event_from(&row, "jon@gmail.com", 10).unwrap().notes, "");
+        // A row as the list sends it on has no notes, whatever was read.
+        let mut read = row.clone();
+        read["description"] = json!("Agenda for Thursday. Bring the drawings.");
+        assert_eq!(listed_event(&read, "jon@gmail.com", 10).unwrap().notes, "");
+        assert_eq!(listed_event(&row, "jon@gmail.com", 10).unwrap().notes, "");
         // Read with its description, the same event has the whole text.
         let middle = "Then the kiln schedule, week by week. ".repeat(12);
         let mut whole = row.clone();

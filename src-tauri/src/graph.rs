@@ -6166,7 +6166,9 @@ mod tests {
 
     #[test]
     fn a_calendar_list_carries_the_preview_and_the_notes_are_the_whole_text() {
-        // What each list asks Microsoft for, name by name (3.5.0).
+        // What each list asks Microsoft for, name by name (3.5.0). Since
+        // 3.10.26 the grid's list reads the body too, as text, and only to
+        // find a link to join by: the page is still sent the preview.
         let asked = |url: String| -> Vec<String> {
             let select = url.split("$select=").nth(1).unwrap_or("");
             select.split('&').next().unwrap_or("").split(',').map(str::to_string).collect()
@@ -6177,8 +6179,9 @@ mod tests {
         ] {
             let names = asked(url);
             assert!(names.iter().any(|name| name == "bodyPreview"), "{names:?}");
-            assert!(!names.iter().any(|name| name == "body"), "a list asked for the body: {names:?}");
         }
+        let search = asked(search_events_url("cal", "review", search_limit(false)).unwrap());
+        assert!(!search.iter().any(|name| name == "body"), "a search asked for the body: {search:?}");
 
         // The event's own text, longer than a preview is.
         let middle = "Then the kiln schedule, week by week. ".repeat(12);
@@ -6198,6 +6201,22 @@ mod tests {
         .unwrap();
         assert_eq!(listed.notes, preview.trim());
         assert!(!listed.notes.contains("Bring the drawings."));
+        // The same row with the body the list now reads: the link in it is
+        // found, and the notes sent on are still the preview and no more.
+        let with_body = listed_event(
+            &serde_json::json!({
+                "id": "evt",
+                "subject": "Board",
+                "bodyPreview": preview,
+                "body": { "contentType": "text", "content": format!("{text}\nJoin: https://us02web.zoom.us/j/99123") },
+                "start": { "dateTime": "2026-10-20T17:00:00.0000000", "timeZone": "UTC" },
+                "end": { "dateTime": "2026-10-20T18:00:00.0000000", "timeZone": "UTC" }
+            }),
+            "cal-1",
+        )
+        .unwrap();
+        assert_eq!(with_body.notes, preview.trim());
+        assert!(!with_body.notes.contains("zoom.us"), "{}", with_body.notes);
         // Opened, it is read with its body, and the notes are all of it.
         let opened = serde_json::json!({
             "body": { "contentType": "html", "content": format!("<html><body><p>Agenda for Thursday. {middle}</p><p>Bring the drawings.</p></body></html>") },
