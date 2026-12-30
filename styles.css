@@ -114,6 +114,8 @@
     --hover: #3b3a39;
     --selected: #1a3a52;
     --blue: #4fa3e3;
+    /* The dark look's accent is light, so what sits on it is dark: white was 2.7:1. */
+    --on-accent: #0b1a26;
     --blue-ink: #9cccf5;
     --work: #4fa3e3;
     --work-soft: #14324d;
@@ -187,6 +189,7 @@
       --hover: #3b3a39;
       --selected: #1a3a52;
       --blue: #4fa3e3;
+      --on-accent: #0b1a26;
       --blue-ink: #9cccf5;
       --work: #4fa3e3;
       --work-soft: #14324d;
@@ -1132,8 +1135,6 @@
     grid-template-columns: 22px minmax(0, 1fr);
     align-items: stretch;
   }
-  .conv-line:hover { background: transparent; }
-  .conv-line:has(.row[aria-current="true"]) { background: transparent; }
   /* Rows off screen are not laid out (#80). A row keeps its element when it
      is selected or read (morphListNode), so double-click still finds it.
      92px is one quiet card plus the gap under it. */
@@ -1220,6 +1221,8 @@
   body[data-list-density="compact"] .conv:not(.open) .row { padding: 6px 12px 7px; }
   body[data-list-density="roomy"] .conv:not(.open) .row-wrap { margin: 8px 8px 8px 2px; }
   body[data-list-density="roomy"] .conv:not(.open) .row { padding: 18px 16px 20px; }
+  /* The attachment chip sits in the row's bottom padding; roomy keeps room for it. */
+  body[data-list-density="roomy"] .conv:not(.open) .row-wrap.has-files .row { padding-bottom: 54px; }
   /* A person has their initials where a message has its unread dot. */
   .row[data-contact] { grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center; }
   .row-clip { display: none; color: var(--muted); margin-left: 4px; }
@@ -1234,6 +1237,8 @@
   body[data-list-density="compact"] .row-files { display: none; }
   body[data-list-density="compact"] .row-clip { display: inline-flex; align-items: center; }
   .row[aria-current="true"] { background: color-mix(in srgb, var(--blue) 14%, var(--panel)); }
+  /* On the open row's wash the faint text steps up to stay readable. */
+  .row[aria-current="true"] .when, .row[aria-current="true"] .preview { color: var(--muted); }
   .row-wrap { position: relative; min-width: 0; }
   .mail-ghost { position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none; opacity: 0.9; border-radius: min(var(--r), var(--r-max)); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 18px rgba(0, 0, 0, 0.18); }
   /* The ghost is the row, taken out of the list, so it has to carry the
@@ -1367,7 +1372,7 @@
   .row[data-thread] .who-line { align-items: center; }
   .row[data-thread] .who-line .when { margin-left: 0; }
   .row > span:last-child { min-width: 0; }
-  .who { font-size: 13.5px; font-weight: var(--weight-medium); color: color-mix(in srgb, var(--ink) 62%, transparent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { font-size: 13.5px; font-weight: var(--weight-medium); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row[data-thread] .who {
     display: flex;
     flex: 1 1 auto;
@@ -1376,13 +1381,15 @@
     white-space: nowrap;
   }
   .who-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { margin-left: auto; color: color-mix(in srgb, var(--ink) 42%, transparent); font-size: var(--text-label); white-space: nowrap; flex: none; }
+  /* Times and previews take the small-text tokens, which are held to 4.5:1 in
+     every look (readableFaint for an Omarchy theme). A share of the ink was not. */
+  .when { margin-left: auto; color: var(--faint); font-size: var(--text-label); white-space: nowrap; flex: none; }
   .pill { flex: none; }
   /* The subject is what a scan lands on. A read one is a step quieter; an
      unread one is the full ink. The accent stays on the unread dot. */
   .subject { font-size: 14.5px; font-weight: var(--weight-semibold); line-height: 20px; color: color-mix(in srgb, var(--ink) 70%, transparent); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub-line:has(.clip) { align-items: center; }
-  .preview { display: block; max-width: 100%; color: color-mix(in srgb, var(--ink) 48%, transparent); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preview { display: block; max-width: 100%; color: var(--faint); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .alpha { padding: 12px 14px 2px; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); }
   .thread-n { margin-left: 6px; color: var(--muted); font-size: var(--text-label); font-weight: var(--weight-semibold); flex: none; }
   .thread-meta { margin: 2px 0 0; font-size: var(--text-label); font-weight: var(--weight-regular); line-height: 16px; color: var(--muted); }
@@ -2488,14 +2495,8 @@
   .forward-meeting-dialog .field-hint.error { color: var(--danger); }
   .goto-dialog .move-choice[aria-selected="true"] { background: var(--hover); }
   .goto-dialog .move-choice .meta { margin-left: auto; font-size: var(--text-label); color: var(--muted); }
-  /* The command bar: near the top of the window, where the eye already is. */
-  .command-bar { width: min(560px, calc(100vw - 32px)); padding: 8px; }
-  .command-bar #command-input { width: 100%; height: 40px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); outline: none; }
-  .command-list { max-height: min(56vh, 460px); padding-top: 4px; }
-  .command-list .move-choice[aria-selected="true"] { background: var(--selected); }
-  .command-list .move-choice .folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .command-list .move-choice .meta { margin-left: auto; padding-left: 12px; font-size: var(--text-label); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
-  .command-list kbd.meta, .search-kbd { font: inherit; font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line-strong); border-radius: min(var(--r-sm), var(--r-max)); padding: 2px 8px; line-height: 20px; }
+  /* The Ctrl K hint in the search field. */
+  .search-kbd { font: inherit; font-size: var(--text-label); color: var(--muted); border: 1px solid var(--line-strong); border-radius: min(var(--r-sm), var(--r-max)); padding: 2px 8px; line-height: 20px; }
   .search-kbd { flex: none; background: transparent; cursor: pointer; }
   .search-kbd:hover { color: var(--ink); }
   .suggest-none { margin: 0; padding: 10px; color: var(--muted); font-size: var(--text-ui); }
@@ -2825,7 +2826,7 @@
   .event-notes-view .note-link { color: var(--blue); cursor: pointer; }
   .month {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     grid-template-rows: auto repeat(var(--month-weeks, 5), minmax(92px, 1fr));
     flex: 1 0 auto;
     width: 100%;
@@ -3185,6 +3186,8 @@
     line-height: 16px;
   }
   .assist-insert:hover { text-decoration: underline; }
+  /* Copy and Insert sit side by side: apart, not "CopyInsert". */
+  .assist-insert + .assist-insert { margin-left: 14px; }
   .assist-compose {
     flex: none;
     display: flex;
@@ -4076,6 +4079,8 @@
     background: transparent;
   }
   .toast-dismiss::before { content: "×"; }
+  /* How many times the same error came (see toast). */
+  .toast-count { opacity: 0.75; font-variant-numeric: tabular-nums; }
   .toast button {
     border: 0;
     background: transparent;
@@ -4496,3 +4501,5 @@ html body[data-read="window"] .read-subject { padding-top: 4px; }
 .contact-list-form .suggest-wrap { position: relative; display: block; }
 .contact-list-form .suggest-wrap .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; }
 .danger { color: var(--red-ink, #a51d2d); }
+/* On a filled button the word takes the button's own text colour, not red on red. */
+.primary.danger { color: var(--on-accent); }

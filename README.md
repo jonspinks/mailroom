@@ -17,114 +17,48 @@ meetings and the rest, not a lowest-common-denominator IMAP view.
 
 **A restomod, not a replica.** The layout, the shortcuts and the Join
 button you know from Outlook, rebuilt as a native Linux app that wears your
-Omarchy theme. Mail, Calendar and People are tabs. Flagged and Snoozed sit
-in Favorites and reach across every folder and account. Join appears on a
-meeting ten minutes before it starts. Settings > Appearance holds the theme,
-zoom, density, preview lines and folder list.
+Omarchy theme. Mail, Calendar and People are tabs at the top of the folder
+pane. The main actions on a message carry a word, the rest sit under More,
+and you choose which go where. Ctrl+K is one search for mail, people,
+events, folders and commands.
 
 **All your accounts, one window.** Sign in to as many Microsoft 365,
 Outlook.com and Gmail accounts as you have. Group them into Work and
 Personal, flip between the two, see every inbox at once with All, or put
-both calendars side by side.
+both calendars side by side. Flagged and Snoozed sit in Favorites and reach
+across every folder and account. The folder list shows what has something
+in it and keeps the rest one click away.
 
-**Mail that reads properly.** Conversations, newest first, with your own
-replies in place. After you delete, archive or move, the next conversation
-opens. Quoted history and legal footers fold away. Designed
-newsletters turn dark from the colours they declare, and a sun
-button shows the original. PDFs open in a built-in viewer. Remote pictures
-stay blocked unless the sender is on your safe list, and the HTML is
-sanitised before it is ever shown. Dates follow this computer.
+**Mail that reads properly.** Each conversation is a card you scan by its
+subject, newest first, with your own replies in place and an unread dot
+where the eye starts. After you delete, archive or move, the next
+conversation opens. Quoted history and legal footers fold away. Designed
+newsletters turn dark from the colours they declare, and a sun button shows
+the original. PDFs, saved messages (.eml) and attached emails open in
+Mailroom. Remote pictures stay blocked unless the sender is on your safe
+list, and the HTML is sanitised before it is ever shown. Copy as Markdown
+puts a letter on the clipboard the way a chat app renders it. Zoom the
+whole window, or just the text, and pick compact, comfortable or roomy
+rows.
 
-**A calendar you can live in.** Work week, week and month, every calendar in
-its own colour. Answer invites, drag a meeting to move it (Escape puts it
-back), and edit one occurrence or the whole series, which asks only when you
-save or delete. A full day shows how many more. See who's free and when
-(Microsoft), join Teams, Zoom, Google Meet or Webex from the reminder or the
-event itself, and search the server as well as this computer, so an event
-next spring is found. A Microsoft account can add a calendar, and Save
-makes just one.
+**Fast with a full mailbox.** A long list keeps only the rows near where
+you are, builds a row again only when it changed, and finds a message by
+its id, so thousands of conversations scroll and open without a pause.
+Sync asks each server only for what changed, for mail and for the
+calendar. What you archive, flag or delete while offline waits and reaches
+the server when it can.
+
+**A calendar you can live in.** Day, work week, week and month, every
+calendar in its own colour. Answer an invite or propose another time, with
+your day shown beside it. Drag a meeting to move it (Escape puts it back),
+duplicate, copy and paste events, and edit one occurrence or the whole
+series, which asks only when you save or delete. See who's free and when
+(Microsoft), join Teams, Zoom, Google Meet or Webex from the reminder or
+from the event ten minutes before it starts, and search the server as well
+as this computer, so an event next spring is found. Arrow keys move
+through the grid. A Microsoft account can add a calendar.
 
 ![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/2-calendar.png)
-
-**New in 2.9.** Act on every conversation you selected. Undo is a stack, so a
-later notice does not eat it, and an error stays until you dismiss it.
-Delete, archive or move opens the next conversation. The search field and
-Ctrl+K are the same search. Dates follow this computer. Escape cancels a
-calendar drag, a series asks only when you save or delete, and a full day
-shows how many more. A Gmail message set to send later still goes if
-Mailroom was quit, the next time you open it.
-
-**New in 3.0.** The list is scanned by subject, and the type is large enough for a day of reading. A subject is 15px, the letter is 16px, and an unread subject is the full colour of the text. The open row is a quiet wash of the accent. The message, the reply and the address chips have more room. Compact and roomy stay a choice.
-
-**New in 3.1.** A folder catches up through one mail provider. When the server has forgotten the sync link, Mailroom clears it and fills the folder again.
-
-**New in 3.2.** The folder list, signatures and account calendars are their own scripts. The window still calls the app in one place.
-
-**New in 3.2.1.** The tray and the single-instance check keep reading the bus when a message has a header they do not recognise.
-
-**New in 3.2.2.** The Outbox, a meeting guessed from a thread, flags, offline actions and the event form are their own scripts too.
-
-**New in 3.3.** A popped-out message, a compose window and the assistant cannot sign out or install an update. Only the main window can.
-
-**New in 3.4.** A saved mailbox that will not open is set aside, and Mailroom fills a fresh one from the server. The old second copy of the inbox is no longer written.
-
-**New in 3.4.1.** Each conversation is a quiet card. The subject is larger, the preview is quieter, and the open row carries a bar in the accent colour. The letter, the reply, and calendar titles have more room.
-
-**New in 3.5.** The calendar asks for the short preview, not the whole event, and loads the notes when you open it. Arrow keys move the cursor without redrawing the grid.
-
-**New in 3.5.1.** Mailroom's own theme is rounder: cards at 12px, controls at 8px. Following Omarchy still stops at the window's own corners.
-
-**New in 3.6.** A question focuses Cancel, not the button that deletes. Tab stays inside the question, and Escape closes it and puts the focus back. A menu moves with the arrow keys the same way.
-
-**New in 3.7.** An assistant answer appears as it is written. Stop keeps what has arrived. A failure stays in the chat with Try again.
-
-**New in 3.8.** Opening a message groups the list once, not once for the row, again for the letter, and again for the paint.
-
-**New in 3.8.1.** Copy as Markdown puts a letter on the clipboard the way Slack renders it. An assistant answer is drawn the same way. The list subject is 14.5px again, so more of it fits.
-
-**New in 3.9.** A paint that does not change the folders leaves them in place, so opening a message no longer drops the keyboard focus there.
-
-**New in 3.10.** A long list keeps the rows near where you are, and lets go of the ones that have scrolled past.
-
-**New in 3.10.1.** Choosing a message no longer recounts the inbox for the bar, and the list header is measured only when it changes.
-
-**New in 3.10.2.** A mail check that finds nothing leaves the list and the folders as they are.
-
-**New in 3.10.3.** Choosing a message no longer groups the whole list again. A folder change or a mark-as-read still does, once.
-
-**New in 3.10.4.** Marking several conversations read looks each one up once.
-
-**New in 3.10.5.** A calendar paint puts every event on its day in one pass.
-
-**New in 3.10.6.** A message is found by its id. Opening, flagging and replying no longer walk the whole list to find it.
-
-**New in 3.10.7.** A calendar paint no longer binds a click on every event. The calendar listens once.
-
-**New in 3.10.8.** A list paint no longer binds a click on every row. The list listens once.
-
-**New in 3.10.9.** Dragging an event listens once. A calendar paint does not bind it again.
-
-**New in 3.10.10.** A list paint builds a row again only when that row changed.
-
-**New in 3.10.11.** A few opened letters stay. An older one is read again from the cache.
-
-**New in 3.10.12.** The calendar list is kept for an hour. A refresh asks only for what changed.
-
-**New in 3.10.20.** Mail, Calendar and People are named together, or not at all. Opening Calendar no longer widens the folder pane.
-
-**New in 3.10.19.** The search field is taller, and the folder header has more room between the views, the account switch and New mail. A collapsed folder pane keeps the same icon size.
-
-**New in 3.10.18.** Send is the same size in new mail, an inline reply and a popped-out reply. It was a 24px button beside 32px icons.
-
-**New in 3.10.17.** A United States holiday stays in the all-day row. It was drawing as a timed block from 19:00 to midnight on Plan2 and Engrained.
-
-**New in 3.10.16.** A folder row has more room, and the open one carries the same accent wash and bar as the open message.
-
-**New in 3.10.15.** Collapsing the folder pane stays collapsed in Mail, Calendar, People and Settings.
-
-**New in 3.10.14.** Saved sign-ins and assistant keys use keyring 4. The unused zbus 4.4 line is gone.
-
-**New in 3.10.13.** A calendar note is cut to the last whole line from the hour height, not by measuring the row. A note with a rule is measured once.
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
@@ -141,37 +75,45 @@ in Settings > Assistants and Mailroom gains three helpers:
 - **Translate.** Puts an open message into your language, above the
   original. It's under More.
 
-Your key, your provider. Keys are kept in the system keyring. Requests go
-straight from your machine to Anthropic or xAI, carrying only the
-conversation you're working on, the results you asked about or the message
-you're translating. The
-assistant has no tools, so it can't send, move or delete anything, and its
-answers are shown as plain text, never run as markup.
+An answer appears as it is written, Stop keeps what has arrived, and a
+failure stays in the chat with Try again. Your key, your provider. Keys are
+kept in the system keyring. Requests go straight from your machine to
+Anthropic or xAI, carrying only the conversation you're working on, the
+results you asked about or the message you're translating. The assistant
+has no tools, so it can't send, move or delete anything.
 
 ![Help me write with Claude: a request, a draft, "Shorter", and a shorter draft beside the reply, each ready to insert](screenshots/7-write.png)
 
 ![An answer drawn from the conversation and its attachment](screenshots/3-ask.png)
 
 **Writing that behaves.** Undo send, send later, server drafts saved as you
-type, templates, per-account signatures (pasted Outlook signatures keep
-their look), pictures inline at the size you pick, files dragged in from a
-file manager, pasted text in the message's own font or as it was
-copied, Markdown turned into formatting, spelling checked before it goes.
-Reply-all builds To and Cc the way Outlook does. Enter never sends.
-Contact lists from Outlook work in To.
+type, templates, Quick Parts, per-account signatures (pasted Outlook
+signatures keep their look), pictures inline at the size you pick, files
+dragged in from a file manager, pasted text in the message's own font or as
+it was copied, Markdown turned into formatting, symbols, @mentions that add
+the person to To, and spelling checked before it goes. MailTips warn above
+To about an automatic reply or a full mailbox (Microsoft). Reply-all builds
+To and Cc the way Outlook does. Send stays off until there is someone to
+send to, and Enter never sends. Contact lists from Outlook work in To.
 
 ![Replying inline to everyone, with the original under it](screenshots/4-reply.png)
 
 **Organised your way.** Archive, move, pin, snooze, or flag with a due date,
 a note, Mark complete, and "remind me if nobody answers". A late flag turns
-red. Select several conversations and act on all of them. Quick Steps do
-several of those at once, and one Undo puts them back (Ctrl+Shift+1 to 9).
+red. Select several conversations and act on all of them. Undo is a stack,
+so a later notice does not eat it, and an error stays until you dismiss it.
+Quick Steps do several things at once, and one Undo puts them back
+(Ctrl+Shift+1 to 9). Sweep clears a sender's mail from a folder.
 Categories, rules, automatic replies and search folders on Microsoft
-accounts. @mentions, Quick Parts and quiet hours. Chosen senders and subject
-words can always alert you, with a sound. Report phishing on a Microsoft
-account. An expired sign-in asks you to sign in again. One search box for
-mail, people and calendar, also opened with Ctrl+K, that understands
-"3 march".
+accounts. Quiet hours keep the night silent, while chosen senders and
+subject words can always alert you, with a sound. Report phishing on a
+Microsoft account. An expired sign-in asks you to sign in again. Search
+understands "3 march".
+
+**Keyboard first.** Outlook's shortcuts, with a list under `?`.
+A question focuses Cancel, not the button that deletes. Tab stays inside a
+dialog, Escape closes it and puts the focus back where it was, and a menu
+moves with the arrow keys.
 
 **Built for Omarchy.** Mailroom follows your Omarchy theme, font and window
 corners, live. One click makes it the mail app: email links open here,
@@ -186,12 +128,21 @@ Omarchy.
 **Private by design.** Mailroom talks straight from your machine to
 Microsoft, Google and (only if you add a key) your AI provider. There is no
 Mailroom server. Sign-in tokens live in the system keyring, and the mail
-cache is a private SQLite file in your home folder.
+cache is a private SQLite file in your home folder; one that will not open
+is set aside and filled again from the server. A popped-out message, a
+compose window and the assistant can only do their own jobs: signing out
+and installing an update belong to the main window. An update installs only
+a release signed with Mailroom's key. [SECURITY.md](SECURITY.md) has the
+threat model and how to report a problem.
 
 **Keeps up with Outlook.** [FEATURES.md](FEATURES.md) lays Mailroom next to
 the new Outlook, feature by feature. Every week a job reads Microsoft's
 "What's new" pages and roadmap and opens an issue for anything Outlook has
 that Mailroom doesn't.
+
+**What changed lately.** Settings > Software lists each release in plain
+words, newest first. The same list is the
+[commit history](https://github.com/jonspinks/mailroom/commits/main).
 
 ## Checked every week
 
@@ -215,8 +166,8 @@ that Mailroom doesn't.
 ## Works with
 
 Microsoft 365 work or school accounts, Outlook.com / Hotmail / Live, and
-Gmail or Google Workspace. Categories, rules, automatic replies, send later,
-contacts and who's free are Microsoft-only for now. You register your own
+Gmail or Google Workspace. Categories, rules, automatic replies, contacts
+and who's free are Microsoft-only for now. You register your own
 free Microsoft and Google app to sign in with: it takes about ten minutes,
 once, and the steps are under [Sign in](#sign-in).
 
@@ -280,7 +231,7 @@ Software says why. A new key only arrives in a release signed by the old one.
 To check a release by hand:
 
 ```
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v2.9.11
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v3.10.22
 ```
 
 Running your own fork? Put your own SSH key in `release-signers` and sign
@@ -338,7 +289,7 @@ Gmail and Google Calendar sign in through an OAuth client you make in the [Googl
 
 In the app, add an account, choose Google, and paste the client ID and secret (or the downloaded JSON file). An External app in Testing is signed out by Google every seven days; publish it to stay signed in, and pass the unverified-app warning once.
 
-Gmail labels show as folders. A message lives in one: the Inbox while it is there, its label once archived, Archive when it has none. Categories, rules, automatic replies, send later, contacts and who's free stay Microsoft-only for now.
+Gmail labels show as folders. A message lives in one: the Inbox while it is there, its label once archived, Archive when it has none. Categories, rules, automatic replies, contacts and who's free stay Microsoft-only for now. Send later works: Mailroom holds the message and sends it when the time comes, or the next time it is opened.
 
 ## How it was made
 

@@ -116,6 +116,10 @@ impl Tokens {
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct TokenFile {
     accounts: BTreeMap<String, Tokens>,
+    /// When this copy was saved, in milliseconds: with a copy in the keyring
+    /// and one in a file, the later one is the one to believe.
+    #[serde(default)]
+    saved: u64,
 }
 
 /// The signed-in accounts. Sign-ins that are saved but can't be read just
@@ -783,34 +787,216 @@ fn token_file() -> PathBuf {
 }
 
 fn forget_store() -> Result<(), String> {
-    let _ = keyring::Entry::new("mailroom", "microsoft-tokens")
-        .and_then(|entry| entry.delete_credential());
-    let path = token_file();
-    if path.exists() {
-        fs::remove_file(&path).map_err(|err| err.to_string())?;
-    }
-    Ok(())
+    forget_secret(&SecretService, TOKENS, &token_file(), "sign-in")
 }
 
 fn save_store(store: &TokenFile) -> Result<(), String> {
     if store.accounts.is_empty() {
         return forget_store();
     }
-    let json = serde_json::to_string(store).map_err(|err| err.to_string())?;
-    if keyring_stores(&json) {
-        let path = token_file();
-        if path.exists() {
-            let _ = fs::remove_file(path);
+    let stamped = TokenFile { saved: now_millis(), ..store.clone() };
+    let json = serde_json::to_string(&stamped).map_err(|err| err.to_string())?;
+    save_secret(&SecretService, TOKENS, &json, &token_file(), "sign-in")
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+// ---- The keyring -------------------------------------------------------------
+
+/// The keyring entry that holds every account's tokens. The name is from
+/// when there was only Microsoft, and stays so saved sign-ins are found.
+const TOKENS: &str = "microsoft-tokens";
+
+/// Why the keyring gave no answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Shut {
+    /// It is there but locked, as it can be just after login.
+    Locked,
+    /// It could not be reached: not started yet, restarting, or none here.
+    Away,
+}
+
+/// The keyring as Mailroom uses it, so a test can stand in for it.
+pub(crate) trait Vault {
+    fn get(&self, user: &str) -> Result<Option<String>, Shut>;
+    /// Save, and read back to be sure it was kept.
+    fn set(&self, user: &str, secret: &str) -> Result<(), Shut>;
+    fn delete(&self, user: &str) -> Result<(), Shut>;
+    /// Whether this machine's keyring has ever held one of Mailroom's
+    /// secrets. If it has, it not answering now is a wait, not a reason to
+    /// write the secret to a file.
+    fn used(&self) -> bool;
+    fn mark_used(&self);
+}
+
+/// The Secret Service. keyring 4's own `Entry::new` sets its store up once
+/// and remembers a failure for the life of the process, so a keyring that
+/// was not ready at login stayed "missing" until a restart. This keeps its
+/// own store, and makes a new one after any failure.
+pub(crate) struct SecretService;
+
+static KEYRING: Mutex<Option<Arc<keyring_core::api::CredentialStore>>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+fn new_keyring() -> keyring_core::Result<Arc<keyring_core::api::CredentialStore>> {
+    let store: Arc<keyring_core::api::CredentialStore> = zbus_secret_service_keyring_store::Store::new()?;
+    Ok(store)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn new_keyring() -> keyring_core::Result<Arc<keyring_core::api::CredentialStore>> {
+    Err(keyring_core::Error::NoDefaultStore)
+}
+
+fn keyring_store() -> keyring_core::Result<Arc<keyring_core::api::CredentialStore>> {
+    let mut slot = KEYRING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(store) = slot.as_ref() {
+        return Ok(store.clone());
+    }
+    let store = new_keyring()?;
+    *slot = Some(store.clone());
+    Ok(store)
+}
+
+fn drop_keyring_store() {
+    *KEYRING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+/// Do one thing with an entry. A store whose connection has gone (the
+/// keyring was restarted) is thrown away and made again, once.
+fn with_entry<T>(service: &str, user: &str, work: impl Fn(&keyring_core::Entry) -> keyring_core::Result<T>) -> keyring_core::Result<T> {
+    let mut again = true;
+    loop {
+        let store = keyring_store()?;
+        let done = keyring_core::Entry::new_in_store(&store, service, user).and_then(|entry| work(&entry));
+        match done {
+            Err(keyring_core::Error::PlatformFailure(_)) if again => {
+                drop_keyring_store();
+                again = false;
+            }
+            Err(err) => {
+                if matches!(err, keyring_core::Error::PlatformFailure(_)) {
+                    drop_keyring_store();
+                }
+                return Err(err);
+            }
+            Ok(value) => return Ok(value),
         }
-        return Ok(());
     }
-    if let Ok(entry) = keyring::Entry::new("mailroom", "microsoft-tokens") {
-        let _ = entry.delete_credential();
+}
+
+fn shut(err: keyring_core::Error) -> Shut {
+    match err {
+        keyring_core::Error::NoStorageAccess(_) => Shut::Locked,
+        _ => Shut::Away,
     }
-    let dir = config_dir();
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let path = token_file();
-    write_secret(&path, json.as_bytes())
+}
+
+fn keyring_get(service: &str, user: &str) -> Result<Option<String>, Shut> {
+    match with_entry(service, user, |entry| entry.get_password()) {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(err) => Err(shut(err)),
+    }
+}
+
+fn keyring_set(service: &str, user: &str, secret: &str) -> Result<(), Shut> {
+    with_entry(service, user, |entry| entry.set_password(secret)).map_err(shut)?;
+    // Some keyrings take a secret and do not keep it.
+    match keyring_get(service, user) {
+        Ok(Some(saved)) if saved == secret => Ok(()),
+        Err(Shut::Locked) => Err(Shut::Locked),
+        _ => {
+            let _ = keyring_delete(service, user);
+            Err(Shut::Away)
+        }
+    }
+}
+
+fn keyring_delete(service: &str, user: &str) -> Result<(), Shut> {
+    match with_entry(service, user, |entry| entry.delete_credential()) {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(err) => Err(shut(err)),
+    }
+}
+
+fn keyring_mark() -> PathBuf {
+    config_dir().join("keyring-used")
+}
+
+impl Vault for SecretService {
+    fn get(&self, user: &str) -> Result<Option<String>, Shut> {
+        keyring_get("mailroom", user)
+    }
+    fn set(&self, user: &str, secret: &str) -> Result<(), Shut> {
+        keyring_set("mailroom", user, secret)
+    }
+    fn delete(&self, user: &str) -> Result<(), Shut> {
+        keyring_delete("mailroom", user)
+    }
+    fn used(&self) -> bool {
+        keyring_mark().exists()
+    }
+    fn mark_used(&self) {
+        let path = keyring_mark();
+        if !path.exists() && fs::create_dir_all(config_dir()).is_ok() {
+            let _ = fs::write(path, "");
+        }
+    }
+}
+
+/// What to say when the keyring gave no answer. `doing` ends the clause:
+/// "the saved sign-in can't be read".
+pub(crate) fn shut_text(why: Shut, doing: &str) -> String {
+    match why {
+        Shut::Locked => format!("The keyring is locked, so {doing}. Unlock it and try again."),
+        Shut::Away => format!("The keyring is not answering, so {doing}. Try again in a moment."),
+    }
+}
+
+/// Whether a keyring that gave no answer is one to wait for: locked, or
+/// away on a machine where it has held Mailroom's secrets before. Away on a
+/// machine that has never had one means there is none, and a private file
+/// is used instead.
+pub(crate) fn wait_for(vault: &dyn Vault, why: Shut) -> bool {
+    why == Shut::Locked || vault.used()
+}
+
+/// Save a secret in the keyring. Only a machine with no keyring keeps it in
+/// a private file; a keyring that is locked or not answering is an error,
+/// so a token is never written to a file behind a working keyring's back.
+pub(crate) fn save_secret(vault: &dyn Vault, user: &str, secret: &str, path: &std::path::Path, what: &str) -> Result<(), String> {
+    match vault.set(user, secret) {
+        Ok(()) => {
+            vault.mark_used();
+            if path.exists() {
+                let _ = fs::remove_file(path);
+            }
+            Ok(())
+        }
+        Err(why) if wait_for(vault, why) => Err(shut_text(why, &format!("the {what} can't be saved"))),
+        Err(_) => {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+            }
+            write_secret(path, secret.as_bytes())
+        }
+    }
+}
+
+/// Remove a secret from the keyring and its file. A keyring copy that can't
+/// be removed now is said, or it would be back at the next start.
+pub(crate) fn forget_secret(vault: &dyn Vault, user: &str, path: &std::path::Path, what: &str) -> Result<(), String> {
+    let asked = vault.delete(user);
+    if path.exists() {
+        fs::remove_file(path).map_err(|err| err.to_string())?;
+    }
+    match asked {
+        Err(why) if wait_for(vault, why) => Err(shut_text(why, &format!("the {what} can't be removed"))),
+        _ => Ok(()),
+    }
 }
 
 /// Write a file only this user can read, before any secret is in it: a new
@@ -829,25 +1015,6 @@ pub(crate) fn write_secret(path: &std::path::Path, bytes: &[u8]) -> Result<(), S
     file.write_all(bytes).map_err(|err| err.to_string())
 }
 
-fn keyring_stores(json: &str) -> bool {
-    let Ok(entry) = keyring::Entry::new("mailroom", "microsoft-tokens") else {
-        return false;
-    };
-    if entry.set_password(json).is_err() {
-        return false;
-    }
-    let Ok(again) = keyring::Entry::new("mailroom", "microsoft-tokens") else {
-        return false;
-    };
-    match again.get_password() {
-        Ok(saved) if saved == json => true,
-        _ => {
-            let _ = entry.delete_credential();
-            false
-        }
-    }
-}
-
 /// What reading the saved store found.
 enum Saved {
     Store(TokenFile),
@@ -857,30 +1024,57 @@ enum Saved {
     Unreachable,
     /// There may be sign-ins, but they can't be read, with why.
     Unreadable(String),
-    /// The keyring is there but locked: the sign-ins are there, unread.
+    /// The keyring is there but locked or not answering yet: the sign-ins
+    /// are there, unread.
     Locked(String),
 }
 
 fn read_saved() -> Saved {
-    let from_keyring = match keyring::Entry::new("mailroom", "microsoft-tokens").and_then(|entry| entry.get_password()) {
-        Ok(json) => match parse_store(&json) {
-            Ok(store) if !store.accounts.is_empty() => return Saved::Store(store),
-            Ok(_) => Saved::Nothing,
-            Err(err) => Saved::Unreadable(err),
-        },
-        Err(keyring::Error::NoEntry) => Saved::Nothing,
-        // A keyring that is there but locked, as it can be just after login.
-        Err(keyring::Error::NoStorageAccess(_)) => Saved::Locked("The keyring is locked, so the saved sign-in can't be read. Unlock it and try again.".into()),
+    read_saved_with(&SecretService, &token_file())
+}
+
+/// Read the keyring's copy and the file's. With both, the later one wins
+/// and the other is cleared: a file is only ever written when the keyring
+/// could not be, so unless the keyring's copy is stamped later, the file is
+/// the newer. What the file held moves into the keyring once it answers.
+fn read_saved_with(vault: &dyn Vault, path: &std::path::Path) -> Saved {
+    let from_keyring = match vault.get(TOKENS) {
+        Ok(Some(json)) => {
+            vault.mark_used();
+            match parse_store(&json) {
+                Ok(store) if !store.accounts.is_empty() => Saved::Store(store),
+                Ok(_) => Saved::Nothing,
+                Err(err) => Saved::Unreadable(err),
+            }
+        }
+        Ok(None) => Saved::Nothing,
+        Err(why) if wait_for(vault, why) => Saved::Locked(shut_text(why, "the saved sign-in can't be read")),
         Err(_) => Saved::Unreachable,
     };
-    let path = token_file();
     if !path.exists() {
         return from_keyring;
     }
-    match fs::read_to_string(path).map_err(|err| err.to_string()).and_then(|json| parse_store(&json)) {
-        Ok(store) if !store.accounts.is_empty() => Saved::Store(store),
-        Ok(_) => from_keyring,
-        Err(err) => Saved::Unreadable(err),
+    let text = fs::read_to_string(path).map_err(|err| err.to_string());
+    let filed = match text.as_ref().map_err(|err| err.clone()).and_then(|json| parse_store(json)) {
+        Ok(store) if !store.accounts.is_empty() => store,
+        Ok(_) => return from_keyring,
+        Err(_) if matches!(from_keyring, Saved::Store(_)) => return from_keyring,
+        Err(err) => return Saved::Unreadable(err),
+    };
+    match from_keyring {
+        Saved::Store(kept) if kept.saved > filed.saved => {
+            let _ = fs::remove_file(path);
+            Saved::Store(kept)
+        }
+        // A keyring that answered takes the file's copy over its own.
+        Saved::Store(_) | Saved::Nothing | Saved::Unreadable(_) => {
+            if vault.set(TOKENS, text.as_deref().unwrap_or("")).is_ok() {
+                vault.mark_used();
+                let _ = fs::remove_file(path);
+            }
+            Saved::Store(filed)
+        }
+        Saved::Locked(_) | Saved::Unreachable => Saved::Store(filed),
     }
 }
 
@@ -1102,6 +1296,49 @@ fn unix_now() -> u64 {
 fn clip(text: &str) -> String {
     let flat = text.replace(['\n', '\r'], " ");
     flat.chars().take(280).collect()
+}
+
+/// A keyring in memory that can be locked, away, or holding something.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FakeVault {
+    pub held: std::cell::RefCell<BTreeMap<String, String>>,
+    pub down: std::cell::Cell<Option<Shut>>,
+    pub used: std::cell::Cell<bool>,
+}
+
+#[cfg(test)]
+impl Vault for FakeVault {
+    fn get(&self, user: &str) -> Result<Option<String>, Shut> {
+        match self.down.get() {
+            Some(why) => Err(why),
+            None => Ok(self.held.borrow().get(user).cloned()),
+        }
+    }
+    fn set(&self, user: &str, secret: &str) -> Result<(), Shut> {
+        match self.down.get() {
+            Some(why) => Err(why),
+            None => {
+                self.held.borrow_mut().insert(user.into(), secret.into());
+                Ok(())
+            }
+        }
+    }
+    fn delete(&self, user: &str) -> Result<(), Shut> {
+        match self.down.get() {
+            Some(why) => Err(why),
+            None => {
+                self.held.borrow_mut().remove(user);
+                Ok(())
+            }
+        }
+    }
+    fn used(&self) -> bool {
+        self.used.get()
+    }
+    fn mark_used(&self) {
+        self.used.set(true);
+    }
 }
 
 #[cfg(test)]
@@ -1365,19 +1602,128 @@ mod tests {
 
     #[test]
     fn keyring_keeps_a_secret_for_a_new_entry() {
-        // No Secret Service, as on CI. keyring 4 says so from Entry::new and
-        // remembers it. A locked or missing collection still fails on the write.
-        let Ok(entry) = keyring::Entry::new("mailroom-probe", "probe") else {
-            eprintln!("skipped: no keyring on this machine");
-            return;
-        };
-        if entry.set_password("probe").is_err() {
+        // No Secret Service, as on CI: the store cannot be made. A locked
+        // or missing collection fails on the write instead.
+        if keyring_set("mailroom-probe", "probe", "probe").is_err() {
             eprintln!("skipped: no keyring on this machine");
             return;
         }
-        let again = keyring::Entry::new("mailroom-probe", "probe").expect("again");
-        let got = again.get_password().expect("get");
-        let _ = entry.delete_credential();
-        assert_eq!(got, "probe");
+        let got = keyring_get("mailroom-probe", "probe");
+        let _ = keyring_delete("mailroom-probe", "probe");
+        assert_eq!(got, Ok(Some("probe".to_string())));
+        assert_eq!(keyring_get("mailroom-probe", "probe"), Ok(None));
+    }
+
+    #[test]
+    fn a_keyring_that_was_not_ready_is_asked_again() {
+        // A failed set-up is not remembered: nothing is kept to fail with.
+        drop_keyring_store();
+        if keyring_store().is_err() {
+            assert!(KEYRING.lock().unwrap().is_none());
+            assert_eq!(keyring_get("mailroom-probe", "probe"), Err(Shut::Away));
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mailroom-auth-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("tokens.json")
+    }
+
+    fn store_json(email: &str, saved: u64) -> String {
+        let mut store = TokenFile { saved, ..Default::default() };
+        upsert_account(&mut store, token_for(email, "Name")).unwrap();
+        serde_json::to_string(&store).unwrap()
+    }
+
+    #[test]
+    fn a_token_is_not_written_to_a_file_behind_a_keyring() {
+        let path = scratch("save");
+        let vault = FakeVault::default();
+        // A working keyring takes it, and is remembered as this machine's.
+        save_secret(&vault, TOKENS, "one", &path, "sign-in").unwrap();
+        assert!(vault.used() && !path.exists());
+        // Not answering later (restarting, or not up yet): said, no file.
+        vault.down.set(Some(Shut::Away));
+        let err = save_secret(&vault, TOKENS, "two", &path, "sign-in").unwrap_err();
+        assert!(err.contains("keyring is not answering") && err.contains("Try again"), "{err}");
+        assert!(!path.exists(), "a token went to a file behind the keyring");
+        // Sign out can't reach the keyring's copy either, and says so.
+        assert!(forget_secret(&vault, TOKENS, &path, "sign-in").is_err());
+        // And it is asked again: once back, the save goes through.
+        vault.down.set(None);
+        save_secret(&vault, TOKENS, "two", &path, "sign-in").unwrap();
+        assert_eq!(vault.held.borrow().get(TOKENS).map(String::as_str), Some("two"));
+        forget_secret(&vault, TOKENS, &path, "sign-in").unwrap();
+        assert!(vault.held.borrow().is_empty());
+
+        // Locked is never a reason for a file, used before or not.
+        let fresh = FakeVault::default();
+        fresh.down.set(Some(Shut::Locked));
+        let err = save_secret(&fresh, TOKENS, "one", &path, "sign-in").unwrap_err();
+        assert!(err.contains("keyring is locked"), "{err}");
+        assert!(!path.exists());
+        // A machine that has never had a keyring keeps a private file.
+        fresh.down.set(Some(Shut::Away));
+        save_secret(&fresh, TOKENS, "one", &path, "sign-in").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one");
+        forget_secret(&fresh, TOKENS, &path, "sign-in").unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_keyring_that_is_not_answering_is_not_signed_out() {
+        let path = scratch("read");
+        let vault = FakeVault::default();
+        // Never had a keyring and no file: signed out, asked again later.
+        vault.down.set(Some(Shut::Away));
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Unreachable));
+        // It has held the sign-ins before: they are there, unread.
+        vault.used.set(true);
+        match read_saved_with(&vault, &path) {
+            Saved::Locked(why) => assert!(why.contains("keyring is not answering"), "{why}"),
+            _ => panic!("read as signed out"),
+        }
+        vault.used.set(false);
+        vault.down.set(Some(Shut::Locked));
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Locked(_)));
+        // Back again: the same call reads it.
+        vault.down.set(None);
+        vault.held.borrow_mut().insert(TOKENS.into(), store_json("one@example.com", 5));
+        assert!(matches!(read_saved_with(&vault, &path), Saved::Store(_)));
+        assert!(vault.used(), "a keyring that holds the sign-ins is this machine's");
+    }
+
+    #[test]
+    fn the_newer_of_a_file_and_a_keyring_copy_wins() {
+        let accounts = |saved: Saved| match saved {
+            Saved::Store(store) => store.accounts.keys().cloned().collect::<Vec<_>>(),
+            _ => panic!("no store"),
+        };
+        // The file is newer: it wins, moves into the keyring, and goes.
+        let path = scratch("newer-file");
+        let vault = FakeVault::default();
+        vault.held.borrow_mut().insert(TOKENS.into(), store_json("old@example.com", 10));
+        fs::write(&path, store_json("new@example.com", 20)).unwrap();
+        assert_eq!(accounts(read_saved_with(&vault, &path)), vec!["new@example.com"]);
+        assert!(!path.exists(), "the file was left behind");
+        assert!(vault.held.borrow().get(TOKENS).unwrap().contains("new@example.com"));
+        // Copies from before the stamp: a file is only written when the
+        // keyring could not be, so it is the newer.
+        vault.held.borrow_mut().insert(TOKENS.into(), store_json("old@example.com", 0));
+        fs::write(&path, store_json("new@example.com", 0)).unwrap();
+        assert_eq!(accounts(read_saved_with(&vault, &path)), vec!["new@example.com"]);
+        // The keyring is newer: the stale file is removed.
+        vault.held.borrow_mut().insert(TOKENS.into(), store_json("kept@example.com", 30));
+        fs::write(&path, store_json("stale@example.com", 20)).unwrap();
+        assert_eq!(accounts(read_saved_with(&vault, &path)), vec!["kept@example.com"]);
+        assert!(!path.exists());
+        assert!(vault.held.borrow().get(TOKENS).unwrap().contains("kept@example.com"));
+        // A keyring that can't be asked: the file is used and kept.
+        fs::write(&path, store_json("new@example.com", 40)).unwrap();
+        vault.down.set(Some(Shut::Locked));
+        assert_eq!(accounts(read_saved_with(&vault, &path)), vec!["new@example.com"]);
+        assert!(path.exists());
     }
 }

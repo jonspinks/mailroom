@@ -392,8 +392,10 @@ function aiChannel(onText) {
   return { toJSON() { return "__CHANNEL__:" + id; } };
 }
 
-function cancelAi() {
-  const call = tauriInvoke("cancel_ai");
+// Stop the answer this button belongs to ("ask" or "assist"), not one that
+// happens to be running beside it.
+function cancelAi(what) {
+  const call = tauriInvoke("cancel_ai", { what: what || null });
   if (call && typeof call.catch === "function") call.catch(() => {});
 }
 
@@ -409,7 +411,7 @@ function stopAsk() {
   askSerial += 1;
   askBusy = false;
   askStatus = "";
-  cancelAi();
+  cancelAi("ask");
   if (view === "mail") render();
 }
 
@@ -468,7 +470,9 @@ async function askAboutMail() {
     if (pdfs.read) bits.push(pdfs.read + (pdfs.read === 1 ? " PDF" : " PDFs"));
     if (pdfs.unreadable) bits.push(pdfs.unreadable + " PDF" + (pdfs.unreadable === 1 ? "" : "s") + " couldn't be read (scanned or locked)");
     if (omitted) bits.push(omitted + " older matches not read (" + ASK_LIMIT + " at most)");
-    askAnswer = text ? text + "\n\nFrom " + bits.join(" · ") + "." : "";
+    // The connection dropped part way: what arrived is shown, and said to be part.
+    const part = result && result.incomplete ? "\n\nThe connection dropped before the answer finished. This is as far as it got." : "";
+    askAnswer = text ? text + part + "\n\nFrom " + bits.join(" · ") + "." : "";
     if (!askAnswer) toast("No answer came back.", { error: true });
   } catch (err) {
     if (serial !== askSerial) return;
@@ -617,13 +621,13 @@ async function focusAssistWindow() {
       const pending = tauriInvoke("pop_assist", { query });
       if (!pending || !pending.then) {
         try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-        toast("Could not pop out");
+        toast("Could not pop out", { error: true });
         return;
       }
       await pending;
     } catch (e) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
     }
     return;
   }
@@ -632,7 +636,7 @@ async function focusAssistWindow() {
   if (child) child.focus();
   else {
     try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-    toast("Could not pop out");
+    toast("Could not pop out", { error: true });
   }
 }
 
@@ -648,13 +652,13 @@ async function popAssist() {
       const pending = tauriInvoke("pop_assist", { query });
       if (!pending || !pending.then) {
         try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-        toast("Could not pop out");
+        toast("Could not pop out", { error: true });
         return;
       }
       await pending;
     } catch (e) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return;
     }
   } else {
@@ -662,7 +666,7 @@ async function popAssist() {
     const child = window.open(base + "?" + query, "mailroom-assist", "popup=yes,width=420,height=720");
     if (!child) {
       try { localStorage.removeItem("mailroom-assist-pop"); } catch (err) {}
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return;
     }
   }
@@ -725,7 +729,7 @@ function insertAssistText(text, quiet) {
     sel.removeAllRanges();
     sel.addRange(range);
   }
-  document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean) : plainToParagraphs(clean));
+  document.execCommand("insertHTML", false, looksLikeMarkdown(clean) ? markdownHtml(clean, false, true) : plainToParagraphs(clean));
   body.dispatchEvent(new Event("input", { bubbles: true }));
   if (!quiet) toast("Inserted into the message.");
   return true;
@@ -838,7 +842,7 @@ function stopAssist() {
   assistSerial += 1;
   assistBusy = false;
   assistLive = "";
-  cancelAi();
+  cancelAi("assist");
   if (partial) {
     assistTurns.push({ role: "assistant", text: partial });
     if (assistTurns.length > 24) assistTurns = assistTurns.slice(-24);
@@ -891,6 +895,7 @@ async function runAssist(serial, provider) {
       return;
     }
     assistTurns.push({ role: "assistant", text: reply });
+    if (result && result.incomplete) assistTurns.push({ role: "assistant", failed: true, text: "The connection dropped before the answer finished. This is as far as it got." });
     if (assistTurns.length > 24) assistTurns = assistTurns.slice(-24);
     saveAssistTurns();
   } catch (err) {
@@ -1030,7 +1035,7 @@ function bindAssistantKey(provider, label) {
       paintAssistantState();
       toast(label + " key removed");
     } catch (err) {
-      toast(String(err && (err.message || err) || "That key could not be removed."));
+      toast(String(err && (err.message || err) || "That key could not be removed."), { error: true });
     }
   };
 }

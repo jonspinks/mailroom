@@ -121,7 +121,7 @@ function renderSettings() {
   const body = document.getElementById("settings-body");
   const title = document.getElementById("settings-title");
   const accountTitle = accounts[settingsAccountId] ? accounts[settingsAccountId].name : "Account";
-  const titles = { accounts: "Accounts", "add-account": "Add an account", account: accountTitle, mail: "Mail", calendar: "Calendar", assistants: "Assistants", signatures: "Signatures", signature: settingsSigId ? "Edit signature" : "New signature", "safe-senders": "Safe senders", "auto-reply": "Automatic replies", rules: "Rules", software: "Software", templates: "Templates and Quick Parts", "quick-steps": "Quick Steps", omarchy: "Omarchy" };
+  const titles = { accounts: "Accounts", appearance: "Appearance", "add-account": "Add an account", account: accountTitle, mail: "Mail", calendar: "Calendar", assistants: "Assistants", signatures: "Signatures", signature: settingsSigId ? "Edit signature" : "New signature", "safe-senders": "Safe senders", "auto-reply": "Automatic replies", rules: "Rules", software: "Software", templates: "Templates and Quick Parts", "quick-steps": "Quick Steps", omarchy: "Omarchy" };
   if (title) title.textContent = titles[settingsPage] || "Accounts";
   if (settingsPage === "add-account") renderAddAccount(body);
   else if (settingsPage === "account") renderAccountSettings(body);
@@ -460,8 +460,11 @@ function renderSoftware(body) {
       statusBox.innerHTML = `<p class="software-new">An update is being built now. Mailroom restarts by itself when it is done.</p>`;
       return;
     }
+    // A newer release that failed its signature check was passed over. Say so:
+    // "You have the latest version" alone would hide it.
+    const refused = status.refused ? `<p class="form-error">A newer release was not accepted: ${esc(status.refused)}</p>` : "";
     if (!status.behind) {
-      statusBox.innerHTML = `<p class="software-ok">You have the latest version.</p>`;
+      statusBox.innerHTML = `<p class="software-ok">You have the latest version.</p>${refused}`;
       return;
     }
     statusBox.innerHTML = `
@@ -469,6 +472,7 @@ function renderSoftware(body) {
         ? `The update to Mailroom ${esc(status.latest)} didn't finish, so ${esc(status.current)} is still running. Update again to finish it.`
         : `Mailroom ${esc(status.latest)} is available${status.behind === 1 ? "" : " (" + status.behind + " changes)"}.`}</p>
       ${status.changes.length ? `<ul class="software-changes">${status.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+      ${refused}
       ${status.localChanges ? `<p class="form-error">The copy in ${esc(status.repo)} has changes of its own, so the update may stop. The log below will say.</p>` : ""}
       <p class="field-hint">Updating builds the new version, which takes about a minute, then restarts Mailroom. If the build fails, this version keeps running.</p>`;
   };

@@ -686,7 +686,7 @@ function showCommandBar() {
   if (sideWindow) return;
   const q = document.getElementById("q");
   if (!q) return;
-  // The header field is the command bar. Ctrl+K and / open it (#313).
+  // The header field is the command bar. Ctrl+K opens it (#313).
   commandKeys = true;
   q.focus();
   q.select();
@@ -833,7 +833,10 @@ function selectListedThread(thread) {
 function revealThread(thread) {
   if (!thread || typeof threadLines !== "function") return;
   const row = threadLines().find(el => el.dataset.thread === thread);
-  if (row) row.scrollIntoView({ block: "nearest" });
+  if (!row) return;
+  row.scrollIntoView({ block: "nearest" });
+  // The rows around it are drawn now, not a frame later.
+  if (typeof drawMoreList === "function") drawMoreList();
 }
 
 function serverMessage(message) {
@@ -879,8 +882,9 @@ function followMovedIds(moved) {
     const from = pair && pair.from;
     const to = pair && pair.to;
     if (!from || !to || from === to) return;
+    // Through the index, or the message is not found under its new id.
+    (messagesById.get(from) || []).slice().forEach(m => renameMessage(m, to));
     messages.forEach(m => {
-      if (m.id === from) m.id = to;
       // A reply or forward waiting to go still answers the moved message.
       if (m.replyTo === from) m.replyTo = to;
       if (m.replyServerId === from) m.replyServerId = to;

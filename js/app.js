@@ -603,6 +603,8 @@ function setAccountProfile(id, next) {
   if (!acct || (next !== "work" && next !== "personal") || accountProfile(id) === next) return;
   acct.profile = next;
   rememberAccount(id);
+  // Which accounts are in view has changed, and settling reads the list.
+  invalidateConversations();
   settleProfileSelection();
   const people = filteredContacts();
   if (!people.some(c => c.id === selectedContact)) selectedContact = (people[0] && people[0].id) || null;
@@ -1391,7 +1393,7 @@ const SHORTCUTS = [
   ["↓ or J", "Next conversation"], ["↑ or K", "Previous conversation"],
   ["Ctrl+A", "Select every conversation in the list"], ["Ctrl+Z", "Undo the last change"],
   ["Ctrl+= / Ctrl+-", "Make everything larger or smaller"], ["Ctrl+0", "Back to normal size"],
-  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search"], ["?", "This list"],
+  ["Escape", "Clear the selection"], ["F5", "Check for new mail"], ["/", "Search mail"], ["?", "This list"],
   ["Arrows, Page Up/Down", "Move around the calendar grid; Enter opens or creates"],
   ["Ctrl+C / Ctrl+X, Ctrl+V", "Copy or cut a calendar event, paste it at the grid's place"]
 ];
@@ -1489,6 +1491,42 @@ function selectWordForMenu(ev) {
 }
 document.addEventListener("contextmenu", selectWordForMenu, true);
 
+// "/" is Search: the header field, with what is typed searched for. It
+// opened the command bar (#313), where the first row is armed: "/", then
+// "delete" and Enter put the open conversation in Trash. Now Enter searches
+// mail, with that as the armed first row and the commands offered below it.
+// Ctrl+K is the command bar, commands first.
+let slashSearch = false;
+function searchFromSlash() {
+  const q = document.getElementById("q");
+  if (!q || sideWindow) return;
+  commandKeys = false;
+  slashSearch = true;
+  q.focus();
+  q.select();
+  paintSearchSuggest();
+}
+// After the list's own painting (message-list.js binds first): the Search
+// mail row goes to the top and is armed.
+function armSlashSearch() {
+  const box = document.getElementById("q-suggest");
+  if (!slashSearch || commandKeys || view !== "mail" || !box || box.hidden) return;
+  const row = [...box.querySelectorAll("[data-command]")].reverse().find(btn => /^Search mail for /.test(btn.textContent.trim()));
+  if (!row) return;
+  const head = row.previousElementSibling && row.previousElementSibling.matches(".suggest-head") ? row.previousElementSibling : null;
+  box.prepend(row);
+  if (head) box.prepend(head);
+  box.querySelectorAll("button").forEach(btn => { btn.classList.toggle("active", btn === row); btn.setAttribute("aria-selected", btn === row ? "true" : "false"); });
+  box.scrollTop = 0;
+}
+(() => {
+  const q = document.getElementById("q");
+  if (!q) return;
+  q.addEventListener("input", armSlashSearch);
+  q.addEventListener("blur", () => { slashSearch = false; });
+  q.addEventListener("pointerdown", () => { slashSearch = false; });
+})();
+
 document.addEventListener("keydown", (ev) => {
   // The PDF viewer owns the keyboard while it is open. Escape and Ctrl+A
   // are handled as it opens; everything else, including copy, stays with
@@ -1546,7 +1584,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (key === "?") { ev.preventDefault(); return showShortcuts(); }
-  if (key === "/") { ev.preventDefault(); return showCommandBar(); }
+  if (key === "/") { ev.preventDefault(); return searchFromSlash(); }
   if (ctrl && (key === "n" || key === "N")) {
     const btn = document.getElementById("compose");
     if (btn) { ev.preventDefault(); btn.click(); }
@@ -1962,6 +2000,64 @@ function nextMeetingToday() {
 
 function closePop() { closeFloatPicker(); popRoot.innerHTML = ""; }
 
+// Every dialog in the pop layer behaves as one: it takes the focus when it
+// opens, Tab stays inside it, and closing it puts the focus back where it
+// was. The questions built by chooseDialog hold their own focus (holdFocus);
+// this covers the rest (Move to, Go to folder, shortcuts, the event window).
+let popFocusBack = null;
+
+function popDialog() {
+  return popRoot.querySelector('.dialog, [role="dialog"]');
+}
+
+new MutationObserver(() => {
+  const dialog = popDialog();
+  if (!dialog) {
+    const back = popFocusBack;
+    popFocusBack = null;
+    const at = document.activeElement;
+    if (back && back.isConnected && (!at || at === document.body) && typeof back.focus === "function") back.focus();
+    return;
+  }
+  if (dialog._popHeld) return;
+  dialog._popHeld = true;
+  if (!popFocusBack && document.activeElement && document.activeElement !== document.body && !popRoot.contains(document.activeElement)) popFocusBack = document.activeElement;
+  if (!dialog.hasAttribute("role")) dialog.setAttribute("role", "dialog");
+  if (!dialog.hasAttribute("aria-modal")) dialog.setAttribute("aria-modal", "true");
+  // After the opener has run: most put the focus on their own first field.
+  setTimeout(() => {
+    if (!dialog.isConnected || popRoot.contains(document.activeElement)) return;
+    const first = focusables(dialog)[0];
+    if (first) return first.focus({ preventScroll: true });
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
+  }, 0);
+}).observe(popRoot, { childList: true, subtree: true });
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Tab" || ev.defaultPrevented) return;
+  const dialog = popDialog();
+  if (!dialog) return;
+  // A question on top of this dialog holds the focus itself.
+  if ([...document.querySelectorAll(".dialog")].some(other => !popRoot.contains(other))) return;
+  const at = document.activeElement;
+  // A date picker or a suggestion list the dialog opened is part of it.
+  if (at && at !== document.body && !dialog.contains(at) && !document.querySelector(".shell").contains(at) && !document.querySelector("header.top").contains(at)) return;
+  // The message being written is a stop too, though it is not a field.
+  const list = [...dialog.querySelectorAll('button, a[href], input, select, textarea, [contenteditable="true"], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && !el.closest("[hidden]") && el.offsetParent !== null);
+  if (!list.length) { ev.preventDefault(); return; }
+  const index = list.indexOf(at);
+  if (index < 0) {
+    if (dialog.contains(at)) return;
+    ev.preventDefault();
+    list[ev.shiftKey ? list.length - 1 : 0].focus();
+    return;
+  }
+  if (!ev.shiftKey && index === list.length - 1) { ev.preventDefault(); list[0].focus(); }
+  else if (ev.shiftKey && index === 0) { ev.preventDefault(); list[list.length - 1].focus(); }
+}, true);
+
 // Close a dialog now and let its save finish in the background (2026-12-08):
 // Microsoft or Google can take seconds, and a dialog waiting on them looks
 // as if Save did nothing. The dialog's own nodes are kept, not rebuilt, so a
@@ -1997,23 +2093,33 @@ async function saveInBackground(say, work, fail) {
 let undoStack = [];
 let lastMove = null;
 let undoing = false;
+let undoSerial = 0;
 
 function rememberUndo(move) {
   if (!move) return;
+  move.serial = ++undoSerial;
   undoStack.push(move);
   if (undoStack.length > 20) undoStack.shift();
   lastMove = move;
 }
 
+// A mark for collapseUndo: every move recorded after it is newer. Not the
+// stack's length, which stops growing once the stack is full.
 function undoDepth() {
-  return undoStack.length;
+  return undoSerial;
 }
 
 // One undo for several moves just recorded, such as a report across accounts.
 function collapseUndo(from, move) {
-  if (undoStack.length > from) undoStack.length = from;
+  undoStack = undoStack.filter(item => item.serial <= from);
   lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
   if (move) rememberUndo(move);
+}
+
+// A move in an account that has since been removed has nothing to put back.
+function dropUndoWithoutAccount() {
+  undoStack = undoStack.filter(move => move.items.some(item => accounts[item.message.account]));
+  lastMove = undoStack.length ? undoStack[undoStack.length - 1] : null;
 }
 
 // ---- Sweep (#60), after Outlook's ----
@@ -2080,6 +2186,7 @@ function toastMove(text) {
 }
 
 async function undoLastMove() {
+  dropUndoWithoutAccount();
   const move = undoStack[undoStack.length - 1];
   if (move) return undoMove(move);
 }
@@ -2527,7 +2634,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.22";
+const APP_VERSION = "3.10.23";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();

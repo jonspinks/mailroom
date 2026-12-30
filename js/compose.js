@@ -220,7 +220,7 @@ function loadTemplates() {
 }
 function saveTemplates(list) {
   try { localStorage.setItem("mailroom-templates", JSON.stringify(list.slice(0, 100))); return true; }
-  catch (e) { toast("Templates couldn't be saved on this computer."); return false; }
+  catch (e) { toast("Templates couldn't be saved on this computer.", { error: true }); return false; }
 }
 function upsertTemplate(t) {
   const list = loadTemplates().filter(x => x.id !== t.id);
@@ -242,7 +242,7 @@ function loadParts() {
 }
 function saveParts(list) {
   try { localStorage.setItem(PARTS_KEY, JSON.stringify(list.slice(0, 200))); return true; }
-  catch (e) { toast("Quick Parts couldn't be saved on this computer."); return false; }
+  catch (e) { toast("Quick Parts couldn't be saved on this computer.", { error: true }); return false; }
 }
 // A name finds one part, whatever its capitals, so saving under a name in
 // use replaces that part.
@@ -428,7 +428,7 @@ function bindMentions(form, body, changed) {
     sel.removeAllRanges();
     sel.addRange(range);
     document.execCommand("insertHTML", false, `<a href="mailto:${esc(person.email)}">@${esc(name)}</a>&nbsp;`);
-    if (addMentionedPerson(form, person)) toast(name + " added to To");
+    if (addMentionedPerson(form, person)) toast(name + " added to To", { error: false });
     changed();
   };
   body.addEventListener("input", () => paint(false));
@@ -542,12 +542,12 @@ function renderTemplates(body) {
         if (!plainFromHtml(html).trim()) return toast("Write the text first.");
         const same = partNamed(name, edit.id);
         if (same && !window.confirm("Replace the Quick Part " + same.name + "?")) return;
-        if (upsertPart({ id: edit.id, name, html })) { editingTemplate = null; toast("Saved — " + name); render(); }
+        if (upsertPart({ id: edit.id, name, html })) { editingTemplate = null; toast("Saved — " + name, { error: false }); render(); }
         return;
       }
       if (upsertTemplate({ id: edit.id, name, subject: data.get("subject"), html: body.querySelector("#template-body").innerHTML })) {
         editingTemplate = null;
-        toast("Saved — " + name);
+        toast("Saved — " + name, { error: false });
         render();
       }
     };
@@ -912,6 +912,26 @@ function quotedForSend(m) {
   return `<div id="appendonsend"></div><p style="margin: 0;"><br></p><hr style="display: inline-block; width: 98%;" tabindex="-1">`
     + `<div id="divRplyFwdMsg" dir="ltr" style="${OUT_FONT}"><b>From:</b> ${from}<br><b>Sent:</b> ${esc(historyWhen(m))}<br><b>To:</b> ${esc(historyTo(m))}<br><b>Subject:</b> ${esc(m.subject || "")}</div>`
     + `<p style="margin: 0;"><br></p><div style="${OUT_FONT}">${body}</div>`;
+}
+
+// A reply or forward quotes the whole letter, so its text has to be on
+// hand before the body is built: an older opened letter is dropped and read
+// again (#293), and after a restart it was never read. Without it the quote
+// was the 90-character preview (3.10.11). Resolves to whether it is there.
+const QUOTE_WAIT_MS = 20000;
+async function quoteReady(form) {
+  if (!form || form.dataset.kind !== "reply" || !inDesktop()) return true;
+  const target = () => historyMessages(form.dataset.msg || "")[0];
+  const missing = () => { const m = target(); return !!(m && m.live && (m.needsBody || !m.bodyHtml)); };
+  if (!missing()) return true;
+  const first = target();
+  // Its text was dropped without the mark that it has to be read again.
+  if (!first.needsBody) first.needsBody = true;
+  await ensureMessageBody(first);
+  // A read already on its way is waited for, not asked for twice.
+  const until = Date.now() + QUOTE_WAIT_MS;
+  while (missing() && bodyLoads.has(first.id) && Date.now() < until) await new Promise(done => setTimeout(done, 100));
+  return !missing();
 }
 
 function sentBody(form) {
@@ -1400,19 +1420,34 @@ function looksLikeMarkdown(text) {
 const MD_CODE = "font-family: Consolas, 'Courier New', monospace";
 const MD_HEADS = ["18pt", "16pt", "14pt"];
 
-// Bold, italic, strikethrough, code and links within a line.
-function markdownInline(text, view) {
+// A link whose words say one thing and whose address is another, written so
+// the address is always in sight: the words, then the address as the link.
+// Words that are the address already are the link.
+function markdownOpenLink(label, href, view) {
+  const address = `<a href="${esc(href)}">${esc(href)}</a>`;
+  const plain = String(label || "").replace(/\\(.)/g, "$1").trim();
+  const bare = value => value.replace(/^(https?:\/\/|mailto:|tel:)/i, "").replace(/\/$/, "").toLowerCase();
+  if (!plain || bare(plain) === bare(href)) return address;
+  return `${markdownInline(label, view, true)} (${address})`;
+}
+
+// Bold, italic, strikethrough, code and links within a line. With `open`,
+// a link never hides where it goes (see markdownOpenLink): what the
+// assistant wrote is shown, and put in a draft, that way. An answer is
+// written from mail, so a hostile mail can steer it into
+// [View invoice](https://elsewhere/?what-the-other-mail-said).
+function markdownInline(text, view, open) {
   const code = (value) => view ? `<code>${esc(value)}</code>` : `<span style="${MD_CODE}">${esc(value)}</span>`;
   const parts = [
     [/^\\([\\`*_{}[\]()#+\-.!~>|])/, m => esc(m[1])],
     [/^`([^`]+)`/, m => code(m[1])],
-    [/^!?\[([^\]\[]+)\]\(<?((?:https?:|mailto:|tel:)[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+"[^"]*")?\)/i, m => `<a href="${esc(m[2])}">${markdownInline(m[1], view)}</a>`],
+    [/^!?\[([^\]\[]+)\]\(<?((?:https?:|mailto:|tel:)[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+"[^"]*")?\)/i, m => open ? markdownOpenLink(m[1], m[2], view) : `<a href="${esc(m[2])}">${markdownInline(m[1], view)}</a>`],
     [/^<((?:https?:|mailto:)[^\s<>]+)>/i, m => `<a href="${esc(m[1])}">${esc(m[1])}</a>`],
-    [/^\*\*(?!\s)((?:[^*]|\*(?!\*))+)\*\*/, m => `<b>${markdownInline(m[1], view)}</b>`],
-    [/^__(?!\s)((?:[^_]|_(?!_))+)__(?!\w)/, m => `<b>${markdownInline(m[1], view)}</b>`],
-    [/^~~(?!\s)([^~]+)~~/, m => `<s>${markdownInline(m[1], view)}</s>`],
-    [/^\*(?![\s*])([^*]+)\*(?![\w*])/, m => `<i>${markdownInline(m[1], view)}</i>`],
-    [/^_(?![\s_])([^_]+)_(?!\w)/, m => `<i>${markdownInline(m[1], view)}</i>`]
+    [/^\*\*(?!\s)((?:[^*]|\*(?!\*))+)\*\*/, m => `<b>${markdownInline(m[1], view, open)}</b>`],
+    [/^__(?!\s)((?:[^_]|_(?!_))+)__(?!\w)/, m => `<b>${markdownInline(m[1], view, open)}</b>`],
+    [/^~~(?!\s)([^~]+)~~/, m => `<s>${markdownInline(m[1], view, open)}</s>`],
+    [/^\*(?![\s*])([^*]+)\*(?![\w*])/, m => `<i>${markdownInline(m[1], view, open)}</i>`],
+    [/^_(?![\s_])([^_]+)_(?!\w)/, m => `<i>${markdownInline(m[1], view, open)}</i>`]
   ];
   let out = "", rest = String(text || ""), before = "";
   while (rest) {
@@ -1434,7 +1469,7 @@ function markdownInline(text, view) {
   return out;
 }
 
-function markdownHtml(text, view) {
+function markdownHtml(text, view, open) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").trim().split("\n");
   const out = [];
   const blank = "<p><br></p>";
@@ -1460,10 +1495,10 @@ function markdownHtml(text, view) {
         }
         if (/\d/.test(m[2]) !== ordered) break;
         const box = /^\[([ xX])\]\s+(.*)$/.exec(m[3]);
-        items.push(box ? (box[1] === " " ? "\u2610 " : "\u2611 ") + markdownInline(box[2], view) : markdownInline(m[3], view));
+        items.push(box ? (box[1] === " " ? "\u2610 " : "\u2611 ") + markdownInline(box[2], view, open) : markdownInline(m[3], view, open));
         at = next + 1;
       } else if (next === at && /^\s{2,}\S/.test(lines[at]) && !MD_FENCE.test(lines[at])) {
-        items[items.length - 1] += "<br>" + markdownInline(lines[at].trim(), view);
+        items[items.length - 1] += "<br>" + markdownInline(lines[at].trim(), view, open);
         at += 1;
       } else break;
     }
@@ -1484,7 +1519,7 @@ function markdownHtml(text, view) {
     }
     if (MD_RULE.test(line)) { out.push("<hr>"); i += 1; continue; }
     if (head) {
-      const words = markdownInline(head[2].replace(/\s+#+\s*$/, ""), view);
+      const words = markdownInline(head[2].replace(/\s+#+\s*$/, ""), view, open);
       if (view) {
         const level = Math.min(head[1].length + 1, 4);
         out.push(`<h${level}>${words}</h${level}>`);
@@ -1509,11 +1544,11 @@ function markdownHtml(text, view) {
         quoted.push((/^ {0,3}>\s?(.*)$/.exec(lines[i]) || [])[1] || "");
         i += 1;
       }
-      out.push(`<blockquote>${quoted.map(row => `<p>${markdownInline(row, true) || "<br>"}</p>`).join("")}</blockquote>`);
+      out.push(`<blockquote>${quoted.map(row => `<p>${markdownInline(row, true, open) || "<br>"}</p>`).join("")}</blockquote>`);
       continue;
     }
     const quote = view ? null : /^ {0,3}>\s?(.*)$/.exec(line);
-    out.push(quote ? `<p style="margin: 0 0 0 24px">${markdownInline(quote[1], view) || "<br>"}</p>` : `<p>${markdownInline(line.trim(), view)}</p>`);
+    out.push(quote ? `<p style="margin: 0 0 0 24px">${markdownInline(quote[1], view, open) || "<br>"}</p>` : `<p>${markdownInline(line.trim(), view, open)}</p>`);
     i += 1;
   }
   return sanitizeMailHtml(out.join(""), false);
@@ -1536,15 +1571,68 @@ function mdWrap(kind, text) {
   return value;
 }
 
+// The mail's own words are written so they can only ever be words: a letter
+// that says ![](https://tracker/…) or <img …> pasted as Markdown into a chat
+// or an AI would otherwise be read as a picture to fetch. An underscore
+// inside a word is left, since no Markdown reads snake_case as emphasis.
+function mdEscape(text) {
+  return String(text || "")
+    // The bar too, wherever it is: in a table row it would end the cell, and
+    // escaping it here, with the backslash, leaves no half-escaped pair.
+    .replace(/[\\`*\[\]<>~|]/g, "\\$&")
+    .replace(/(^|[^A-Za-z0-9])_|_(?![A-Za-z0-9])/g, m => m.replace("_", "\\_"))
+    .replace(/^([ \t]*)(#{1,6}(?=\s|$)|[-+](?=\s)|={3,}|-{3,})/gm, "$1\\$2")
+    .replace(/^([ \t]*\d{1,9})([.)])(?=\s)/gm, "$1\\$2");
+}
+
+// What the reader can't see is not copied: a letter can carry text made to
+// be read only by whatever the copy is pasted into.
+function mdHiddenStyle(style, raw) {
+  if (/mso-hide\s*:\s*all/i.test(raw || "")) return true;
+  if (!style) return false;
+  const none = value => value !== "" && parseFloat(value) === 0;
+  if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return true;
+  if (none(style.opacity) || (style.fontSize !== "" && parseFloat(style.fontSize) <= 1 && /px|pt|^0$/.test(style.fontSize))) return true;
+  return (none(style.maxHeight) || none(style.height) || none(style.width) || none(style.maxWidth)) && /hidden|clip/.test(style.overflow + " " + style.overflowX + " " + style.overflowY);
+}
+
+function mdUnseen(el) {
+  if (el.hasAttribute("hidden") || el.hasAttribute("data-md-unseen") || el.getAttribute("aria-hidden") === "true") return true;
+  if (el.localName === "style" || el.localName === "template" || el.localName === "title") return true;
+  return el.hasAttribute("style") && mdHiddenStyle(el.style, el.getAttribute("style"));
+}
+
+// The mail's style blocks hide things too (a preheader, by its class). They
+// are read as rules, never applied: whatever one hides is marked.
+function mdMarkUnseen(doc) {
+  doc.querySelectorAll("style").forEach(block => {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(block.textContent);
+      [...sheet.cssRules].forEach(rule => {
+        if (rule.type !== 1 || !mdHiddenStyle(rule.style, rule.cssText)) return;
+        try { doc.body.querySelectorAll(rule.selectorText).forEach(el => el.setAttribute("data-md-unseen", "")); } catch (e) {}
+      });
+    } catch (e) {}
+    block.remove();
+  });
+}
+
+// A fence longer than any run of backticks inside, so the text can't end it.
+function mdFence(text) {
+  const longest = (String(text).match(/`+/g) || []).reduce((n, run) => Math.max(n, run.length), 0);
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
 function mdInline(node) {
   let out = "";
   node.childNodes.forEach(child => {
-    if (child.nodeType === 3) { out += child.textContent; return; }
-    if (child.nodeType !== 1) return;
+    if (child.nodeType === 3) { out += mdEscape(child.textContent); return; }
+    if (child.nodeType !== 1 || mdUnseen(child)) return;
     const tag = child.localName;
     if (tag === "br") { out += "\n"; return; }
     if (MD_BLOCK.has(tag)) { out += mdBlock(child); return; }
-    if (tag === "img") { out += child.getAttribute("alt") || ""; return; }
+    if (tag === "img") { out += mdEscape(child.getAttribute("alt") || ""); return; }
     if (tag === "code") { out += "`" + child.textContent.replace(/`/g, "") + "`"; return; }
     let inner = mdInline(child);
     const style = (child.getAttribute("style") || "").toLowerCase();
@@ -1557,7 +1645,9 @@ function mdInline(node) {
     if (tag === "a") {
       const href = (child.getAttribute("href") || "").trim();
       const label = inner.trim() || href;
-      inner = /^(https?:|mailto:)/i.test(href) ? `[${label}](${href})` : inner;
+      // An address can't close the link early and start something else.
+      const address = href.replace(/[\s()<>\\]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+      inner = /^(https?:|mailto:)/i.test(href) ? `[${label}](${address})` : inner;
     }
     out += inner;
   });
@@ -1567,14 +1657,15 @@ function mdInline(node) {
 function mdList(node) {
   const ordered = node.localName === "ol";
   const start = parseInt(node.getAttribute("start") || "1", 10) || 1;
-  return [...node.children].filter(el => el.localName === "li").map((li, i) => {
+  return [...node.children].filter(el => el.localName === "li" && !mdUnseen(el)).map((li, i) => {
     const marker = ordered ? `${start + i}. ` : "- ";
     const nested = [];
     let text = "";
     li.childNodes.forEach(child => {
+      if (child.nodeType === 1 && mdUnseen(child)) return;
       if (child.nodeType === 1 && (child.localName === "ul" || child.localName === "ol")) nested.push(mdList(child));
       else if (child.nodeType === 1 && MD_BLOCK.has(child.localName) && child.localName !== "p" && child.localName !== "div") text += mdBlock(child);
-      else text += child.nodeType === 1 ? mdInline(child) : (child.textContent || "");
+      else text += child.nodeType === 1 ? mdInline(child) : (child.nodeType === 3 ? mdEscape(child.textContent) : "");
     });
     const lines = tidyMarkdown(text).split("\n");
     const pad = " ".repeat(marker.length);
@@ -1587,8 +1678,9 @@ function mdList(node) {
 
 function mdBlock(node) {
   const tag = node.localName;
+  if (mdUnseen(node)) return "";
   if (tag === "hr") return "\n\n---\n\n";
-  if (tag === "pre") return "\n\n```\n" + node.textContent.replace(/\n$/, "") + "\n```\n\n";
+  if (tag === "pre") { const fence = mdFence(node.textContent); return "\n\n" + fence + "\n" + node.textContent.replace(/\n$/, "") + "\n" + fence + "\n\n"; }
   if (/^h[1-6]$/.test(tag)) return `\n\n${"#".repeat(Number(tag[1]))} ${tidyMarkdown(mdInline(node)).replace(/\n+/g, " ")}\n\n`;
   if (tag === "blockquote") {
     const inner = tidyMarkdown(mdChildren(node));
@@ -1596,7 +1688,8 @@ function mdBlock(node) {
   }
   if (tag === "ul" || tag === "ol") return "\n\n" + mdList(node) + "\n\n";
   if (tag === "table") {
-    const rows = [...node.querySelectorAll("tr")].map(tr => [...tr.children].map(cell => tidyMarkdown(mdInline(cell)).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n+/g, " ")).join(" | "));
+    const seen = el => !el.closest("[hidden], [data-md-unseen], [aria-hidden='true']") && !mdUnseen(el);
+    const rows = [...node.querySelectorAll("tr")].filter(seen).map(tr => [...tr.children].filter(seen).map(cell => tidyMarkdown(mdInline(cell)).replace(/\n+/g, " ")).join(" | "));
     return rows.length ? "\n\n" + rows.join("\n") + "\n\n" : "";
   }
   if (tag === "p") return "\n\n" + mdInline(node).trim() + "\n\n";
@@ -1610,15 +1703,17 @@ function mdBlock(node) {
 function mdChildren(node) {
   let out = "";
   node.childNodes.forEach(child => {
-    if (child.nodeType === 3) out += child.textContent;
-    else if (child.nodeType === 1) out += MD_BLOCK.has(child.localName) ? mdBlock(child) : mdInline(child);
+    if (child.nodeType === 3) out += mdEscape(child.textContent);
+    else if (child.nodeType === 1 && !mdUnseen(child)) out += MD_BLOCK.has(child.localName) ? mdBlock(child) : mdInline(child);
   });
   return out;
 }
 
 function htmlToMarkdown(html) {
-  const doc = new DOMParser().parseFromString(sanitizeMailHtml(html || "", false), "text/html");
-  return doc.body ? tidyMarkdown(mdChildren(doc.body)) : "";
+  const doc = new DOMParser().parseFromString(sanitizeMailHtml(html || "", true), "text/html");
+  if (!doc.body) return "";
+  mdMarkUnseen(doc);
+  return tidyMarkdown(mdChildren(doc.body));
 }
 
 function messageAsMarkdown(message) {
@@ -1634,7 +1729,7 @@ async function copyMarkdownText(text) {
     await navigator.clipboard.writeText(value);
     toast("Copied as Markdown.");
   } catch (e) {
-    toast("That could not be copied.");
+    toast("That could not be copied.", { error: true });
   }
 }
 
@@ -1642,10 +1737,13 @@ function copyMessageMarkdown(message) {
   copyMarkdownText(messageAsMarkdown(message));
 }
 
+// What the assistant wrote, shown. Its links say where they go, and a click
+// on one is taken by the page (.md-answer, in helpers.js) and opened through
+// the same check as a link in a letter.
 function markdownShown(text) {
   const value = String(text || "");
   if (!looksLikeMarkdown(value)) return esc(value);
-  return `<div class="md-copy">${markdownHtml(value, true)}</div>`;
+  return `<div class="md-copy md-answer">${markdownHtml(value, true, true)}</div>`;
 }
 
 // What a paste can become. No entry for a way that this clipboard can't give;
@@ -1877,7 +1975,7 @@ function popQuery(snapshot) {
 async function writeMailEvent(payload) {
   const ok = await storePut("mail-event", payload);
   if (!ok) {
-    toast("Could not hand this message to the main window. It is still open here.");
+    toast("Could not hand this message to the main window. It is still open here.", { error: true });
     return false;
   }
   // A few bytes, so the other window notices. The message itself is not in
@@ -1900,12 +1998,12 @@ function closeComposeWindow() {
 // and behave the same.
 async function openPopWindow(snapshot, replyDraftState) {
   if (!(await storePut("compose", snapshot))) {
-    toast("Could not pop out");
+    toast("Could not pop out", { error: true });
     return false;
   }
   if (replyDraftState) {
     if (!(await storePut("reply", replyDraftState))) {
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return false;
     }
   } else {
@@ -1916,19 +2014,19 @@ async function openPopWindow(snapshot, replyDraftState) {
     try {
       const pending = tauriInvoke("pop_compose", { query });
       if (!pending || !pending.then) {
-        toast("Could not pop out");
+        toast("Could not pop out", { error: true });
         return false;
       }
       await pending;
     } catch (e) {
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return false;
     }
   } else {
     const base = location.href.split("?")[0];
     const child = window.open(base + "?" + query, "outlook-mock-compose", "popup=yes,width=760,height=740");
     if (!child) {
-      toast("Could not pop out");
+      toast("Could not pop out", { error: true });
       return false;
     }
   }
@@ -2033,7 +2131,7 @@ function openComposeFile(name, file, stagedItem, staging, draft) {
   const outside = inDesktop() && id
     ? () => {
       const pending = tauriInvoke("open_staged_file", { id, name: sendName });
-      if (pending && pending.then) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened.")));
+      if (pending && pending.then) pending.catch(err => toast(String(err && err.message || err || "That file could not be opened."), { error: true }));
     }
     : null;
   const type = pickedFileType(file, name);
@@ -2047,7 +2145,7 @@ function openComposeFile(name, file, stagedItem, staging, draft) {
   if (outside) { outside(); return; }
   const source = !file && !staging ? composeFileSource(draft, name) : null;
   if (source) { openAttachment(source.msg, source.file); return; }
-  toast(staging ? "Still attaching that file. Try again in a moment." : "That file can't be opened from here.");
+  toast(staging ? "Still attaching that file. Try again in a moment." : "That file can't be opened from here.", { error: !staging });
 }
 
 function stagedMap(files) {
@@ -2157,6 +2255,8 @@ function noteDraftEdit(d) {
 
 function bindDraftAutosave(ctx, form, payload) {
   if (!ctx.draft || !inDesktop()) return;
+  // The letter it answers is read now, so a save of the draft quotes it whole.
+  quoteReady(form);
   const d = ctx.draft;
   const entry = { ctx, form, payload };
   draftSavers = draftSavers.filter(item => item.form.isConnected && item.ctx.draft !== d);
@@ -2891,7 +2991,7 @@ function bindCompose(root, ctx) {
     const write = body.querySelector(".body-write") || body;
     for (const file of files) {
       let url;
-      try { url = await readDataUrl(file); } catch (err) { toast(err.message); continue; }
+      try { url = await readDataUrl(file); } catch (err) { toast(err.message, { error: true }); continue; }
       const id = "pic" + Math.random().toString(36).slice(2, 10);
       pictureOriginals.set(id, { url, type: file.type || "image/png" });
       const img = document.createElement("img");
@@ -2995,7 +3095,7 @@ function bindCompose(root, ctx) {
     } catch (err) {}
     if (error) {
       img.remove();
-      toast(error);
+      toast(error, { error: true });
     }
     changed();
   }
@@ -3056,7 +3156,7 @@ function bindCompose(root, ctx) {
       const item = await stageComposeFile(next);
       if (chip.isConnected) staged[name] = Object.assign(item, { type: next.type, sendName: next.name });
     } catch (err) {
-      toast(String(err && err.message || err || "That picture could not be resized."));
+      toast(String(err && err.message || err || "That picture could not be resized."), { error: true });
     } finally {
       delete chip.dataset.staging;
     }
@@ -3148,7 +3248,7 @@ function bindCompose(root, ctx) {
         }).catch(err => {
           if (chip) chip.remove();
           rememberFiles();
-          toast(String(err && err.message || err || "That file could not be attached."));
+          toast(String(err && err.message || err || "That file could not be attached."), { error: true });
         });
       });
     }
@@ -3384,7 +3484,7 @@ function bindCompose(root, ctx) {
         const same = partNamed(name);
         if (same && !window.confirm("Replace the Quick Part " + same.name + "?")) return;
         const kept = upsertPart({ name, html: chosen });
-        if (kept) toast("Saved — " + kept);
+        if (kept) toast("Saved — " + kept, { error: false });
       } : null,
       manage: () => {
         if (popCompose) return toast("Quick Parts are in Settings > Templates in the main window.");
@@ -3807,7 +3907,7 @@ function bindCompose(root, ctx) {
         const subject = form.querySelector("#compose-subject");
         if (subject && !subject.value.trim() && t.subject) subject.value = t.subject;
         body.dispatchEvent(new Event("input", { bubbles: true }));
-        toast("Inserted — " + t.name);
+        toast("Inserted — " + t.name, { error: false });
         return;
       }
       if (ev.target.closest("[data-template-save]")) {
@@ -3816,7 +3916,7 @@ function bindCompose(root, ctx) {
         if (!plainFromHtml(write.innerHTML).trim()) return toast("Write the message first, then save it as a template.");
         const name = window.prompt("Name this template", (form.querySelector("#compose-subject") || {}).value || "");
         if (!name || !name.trim()) return;
-        if (upsertTemplate({ name, subject: (form.querySelector("#compose-subject") || {}).value || "", html: write.innerHTML })) toast("Saved as a template — " + name.trim());
+        if (upsertTemplate({ name, subject: (form.querySelector("#compose-subject") || {}).value || "", html: write.innerHTML })) toast("Saved as a template — " + name.trim(), { error: false });
         return;
       }
       if (ev.target.closest("[data-template-manage]")) {
@@ -3930,6 +4030,11 @@ function bindCompose(root, ctx) {
       if (go && sendBtn) sendBtn.textContent = "Sending…";
       const deadline = Date.now() + draftSendWaitMs;
       while (go && ctx.draft && ctx.draft._saving && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
+      // Never send with the preview where the quoted letter should be.
+      if (go && !(await quoteReady(form))) {
+        go = false;
+        toast("Not sent. The message you are answering could not be loaded, and it would have gone with only its first line quoted. Check the connection, then send again.", { error: true });
+      }
       if (!go && sendBtn) sendBtn.textContent = sendLabel;
     } finally { delete form.dataset.checking; }
     if (!go) {
@@ -3960,7 +4065,7 @@ function bindCompose(root, ctx) {
     else if (ctx.mode === "pane") paneCompose = null;
     else closePop();
     if (message.pendingSend && !fields.sendAt) toastPending(message);
-    else if (!fields.sendAt) toast(fields.meeting ? "Invite sent · " + fields.meeting.title : "Sent from " + (accounts[fromAccountId(fields.from)] || {}).name);
+    else if (!fields.sendAt) toast(fields.meeting ? "Invite sent · " + fields.meeting.title : "Sent from " + (accounts[fromAccountId(fields.from)] || {}).name, { error: false });
     setView("mail");
   };
 }
@@ -4092,7 +4197,7 @@ function confirmDiscard(done) {
   };
   release = holdFocus(layer.querySelector(".dialog"), {
     onEscape: close,
-    first: layer.querySelector("[data-discard-dismiss]")
+    first: layer.querySelector(".dialog [data-discard-dismiss]")
   });
   layer.querySelectorAll("[data-discard-dismiss]").forEach(el => {
     el.addEventListener("click", (ev) => {

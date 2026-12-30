@@ -102,9 +102,11 @@ function holdFocus(root, { onEscape, first }) {
 // place instead of remembering a row that is about to be replaced.
 let menuKeys = null;
 let menuBack = null;
+let menuOpen = null;
 
 function armMenu(menu) {
   if (menuKeys) menuKeys();
+  menuOpen = menu;
   const current = document.activeElement;
   if (!menuBack || !menuBack.isConnected || menu.contains(menuBack)) {
     if (current && current.isConnected && !menu.contains(current)) menuBack = current;
@@ -141,11 +143,17 @@ function armMenu(menu) {
   menuKeys = drop;
 }
 
+// Escape or a choice puts the focus back where it was. A click somewhere
+// else has already put it where the person wants it, and it stays there.
 function disarmMenu() {
   if (menuKeys) menuKeys();
   const back = menuBack;
+  const menu = menuOpen;
   menuBack = null;
-  if (back && back.isConnected && typeof back.focus === "function") back.focus();
+  menuOpen = null;
+  const at = document.activeElement;
+  const elsewhere = at && at !== document.body && at.isConnected && !(menu && menu.contains(at)) && at !== back;
+  if (!elsewhere && back && back.isConnected && typeof back.focus === "function") back.focus();
 }
 
 function label(key) {
@@ -222,7 +230,9 @@ function chooseDialog(title, note, choices) {
     };
     const release = holdFocus(layer.querySelector(".dialog"), {
       onEscape: () => done(null),
-      first: layer.querySelector("[data-choose-dismiss]")
+      // Cancel inside the dialog. The backdrop carries the same mark and
+      // comes first in the layer, so naming it left the focus on Delete.
+      first: layer.querySelector(".dialog [data-choose-dismiss]")
     });
     layer.addEventListener("click", ev => {
       const pick = ev.target.closest("[data-choose]");
@@ -326,7 +336,9 @@ function pickTime(title, note, presets, verb) {
     const done = value => { release(); layer.remove(); resolve(value); };
     const release = holdFocus(layer.querySelector(".dialog"), {
       onEscape: () => done(null),
-      first: layer.querySelector("[data-choose-dismiss]")
+      // Cancel inside the dialog. The backdrop carries the same mark and
+      // comes first in the layer, so naming it left the focus on Delete.
+      first: layer.querySelector(".dialog [data-choose-dismiss]")
     });
     layer.addEventListener("click", ev => {
       const preset = ev.target.closest("[data-preset]");
@@ -572,7 +584,9 @@ document.addEventListener("click", (ev) => {
   const path = ev.composedPath ? ev.composedPath() : [ev.target];
   const link = path.find(node => node && node.localName === "a" && node.hasAttribute && node.hasAttribute("href"));
   if (!link) return;
-  const inMail = path.some(node => node && node.classList && (node.classList.contains("letter") || node.classList.contains("history-body") || node.classList.contains("body-sig")));
+  // An assistant's answer too (.md-answer): left alone, the click fell to the
+  // window's own navigation guard, past this check.
+  const inMail = path.some(node => node && node.classList && (node.classList.contains("letter") || node.classList.contains("history-body") || node.classList.contains("body-sig") || node.classList.contains("md-answer")));
   if (!inMail) return;
   ev.preventDefault();
   if (path.some(node => node && node.id === "compose-body")) return;
@@ -620,11 +634,28 @@ function toastHost() {
   return host;
 }
 
+// Whether a notice is an error is the caller's to say: { error: true }, or
+// { error: false } for one that only reads like it. It used to be
+// guessed from the words, and a meeting called "Why the launch failed"
+// stayed on screen as an alert. The guess is still made for a caller that
+// says nothing, since most of them pass on what the server refused with, but
+// only over the app's own words: not a title in quotes, not what follows
+// " · " or " — ", and not a line that opens by saying what was done.
+const TOAST_DONE = /^(Made|Renamed|Added|Deleted|Saved|Moved|Pasted|Copied|Cut|Inserted|Unsubscribed|Marked|Flagged|Sorted|Turned|Sent|Scheduled|Forwarded|Declined|Accepted|Tentative|Downloaded|Mail from|Invite sent|Meeting cancelled|Offline)\b/;
 function toastIsError(text, action) {
-  if (action && action.error) return true;
+  if (action && typeof action.error === "boolean") return action.error;
   if (action && action.label) return false;
-  return /\b(could not|couldn't|cannot|can't|wasn't|was not|did not|didn't|failed|unable|no network)\b|already (a|been)|isn't (one|in)\b/i.test(String(text || ""));
+  const whole = String(text || "");
+  // A reminder is the meeting's title, then when: "Title · In 5 min".
+  if (/ · (In \d+ min|Now)$/.test(whole)) return false;
+  const own = whole.replace(/“[^”]*”|"[^"]*"|(^|\s)'[^']*'(?=\s|[.,:;!?]|$)/g, " ").split(/ · | — /)[0];
+  if (TOAST_DONE.test(own)) return false;
+  return /\b(could not|couldn't|cannot|can't|wasn't|was not|did not|didn't|failed|unable|no network)\b|already (a|been)|isn't (one|in)\b/i.test(own);
 }
+
+// Errors stay until dismissed, so they are kept few: the same one again is
+// counted on the one notice, and past TOAST_ERRORS_KEPT the oldest goes.
+const TOAST_ERRORS_KEPT = 4;
 
 // A notice with Undo, or an error, stays when the next one arrives (#286).
 function parkToast(el) {
@@ -653,6 +684,19 @@ function toast(text, action) {
   el.className = "toast" + (error ? " toast-error" : "");
   if (error) el.setAttribute("role", "alert");
   el.textContent = text;
+  el._text = String(text || "");
+  if (error) {
+    const again = [...host.querySelectorAll(".toast-error")].find(old => old._text === el._text);
+    el._count = again ? (again._count || 1) + 1 : 1;
+    if (again) again.remove();
+    if (el._count > 1) {
+      const count = document.createElement("span");
+      count.className = "toast-count";
+      count.setAttribute("aria-label", el._count + " times");
+      count.textContent = "×" + el._count;
+      el.appendChild(count);
+    }
+  }
   if (action && action.label) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -670,6 +714,10 @@ function toast(text, action) {
     el.appendChild(btn);
   }
   host.appendChild(el);
+  if (error) {
+    const kept = [...host.querySelectorAll(".toast-error")];
+    kept.slice(0, Math.max(0, kept.length - TOAST_ERRORS_KEPT)).forEach(old => old.remove());
+  }
   if (!error) {
     const words = String(text || "").length;
     const ms = action && action.label
@@ -733,7 +781,10 @@ function storePut(key, value) {
   }).catch(() => false);
 }
 
-function storeRead(key) {
+// With `strict`, a store that could not be read rejects, so "nothing kept"
+// and "could not look" are told apart: the Outbox must never be written
+// over on the strength of a failed read.
+function storeRead(key, strict) {
   const fromPage = () => {
     try { return localStorage.getItem("mailroom-store:" + key) || ""; } catch (e) { return ""; }
   };
@@ -743,15 +794,17 @@ function storeRead(key) {
     let old = "";
     try { old = legacy ? (localStorage.getItem(legacy) || "") : ""; } catch (e) { old = ""; }
     if (!old) return Promise.resolve("");
-    return storePut(key, old).then(() => {
-      try { localStorage.removeItem(legacy); } catch (e) {}
+    // The old copy goes only once the new one is kept: removed after a
+    // failed write, the message was nowhere but in memory.
+    return storePut(key, old).then(ok => {
+      if (ok) try { localStorage.removeItem(legacy); } catch (e) {}
       return old;
     });
   };
   if (!inDesktop()) return migrate(fromPage());
   const pending = tauriInvoke("read_store", { key });
   if (!pending || !pending.then) return migrate("");
-  return pending.then(text => migrate(text || "")).catch(() => migrate(""));
+  return pending.then(text => migrate(text || ""), err => { if (strict) throw err; return migrate(""); });
 }
 
 function storeTake(key) {

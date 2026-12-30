@@ -70,7 +70,7 @@ compares them with this list, and opens an issue for anything new.
 | Recipients as chips | ✅ drag between To, Cc and Bcc; Ctrl+A, Backspace and double-click to change |
 | MailTips | ✅ above To as you add people: automatic replies (with their text), people outside your organisation, big lists, full mailboxes, delivery limits and admin tips; the chip is marked (**M**) |
 | Send off with no recipients | ✅ Send and Send later stay off until To, Cc or Bcc has someone; Ctrl+Enter goes to To |
-| Copilot drafting | ✅ "Help me write" with your own Claude or Grok key |
+| Copilot drafting | ✅ "Help me write" with your own Claude or Grok key; the answer appears as it is written, Stop keeps what has arrived, and a link in an answer shows where it goes |
 | Copilot summarise / ask | ✅ "Ask across mail", including PDF attachments |
 | @mentions | ✅ when writing: @ and a few letters, then a person; the name goes in as a link and they are added to To. When reading (**M**): an @ on mail that mentions you, a Mentions me filter, and alerts for it |
 | Loop components | ➖ |
@@ -79,7 +79,7 @@ compares them with this list, and opens an issue for anything new.
 
 | Outlook | Mailroom |
 |---|---|
-| Archive, delete, move | ✅ with Undo |
+| Archive, delete, move | ✅ with Undo; Undo is a stack, so Ctrl+Z steps back through the last 20 |
 | Report junk, Not junk | ✅ blocks or unblocks the sender (Gmail: Spam label), with Undo |
 | Report phishing | **M** asks first, reports to Microsoft and moves to Junk; Undo moves it back (the report stays) |
 | Multi-select | ✅ |
@@ -147,6 +147,7 @@ compares them with this list, and opens an issue for anything new.
 | Always alert me for | ✅ chosen senders (address or @domain) and subject words always get their own notification, optional sound: in any folder (even one a rule moved it to), from Other, with general alerts off; right-click a message to add its sender |
 | Works offline | ✅ local cache; Outbox survives a restart; read, flag, archive, delete and move made offline wait (with a clock on the row) and reach the server in order when it can be reached, for up to seven days |
 | Keyboard shortcuts | ✅ Outlook's (Ctrl+R, Ctrl+Shift+R, Insert, Ctrl+Q…) |
+| Dialogs and menus by keyboard | ✅ a dialog takes the focus, Tab stays inside, Escape closes it and puts the focus back; a question that deletes opens on Cancel; a menu moves with the arrow keys |
 | Go to Folder (Ctrl+Y) | ✅ every folder in the profile, Favorites first, type to find |
 | Search or run a command (Ctrl+K) | ✅ commands with their shortcuts, folders, events, people, or a search of your mail, from one box |
 | Default mail app | ✅ mailto: links (Omarchy) |

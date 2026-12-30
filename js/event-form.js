@@ -39,12 +39,6 @@ function openEventForm(seed) {
   let endDay = day;
   const span = editing && seed.spanStart && seed.spanEnd && !seed.seriesMasterId ? eventSpan(seed) : null;
   if (span) ({ day, endDay, start, end } = Object.assign({ start, end }, span));
-  if (seed.scope === "all" && seed.series) {
-    const first = localFromUtc(seed.series.start, seed.series.allDay);
-    const last = localFromUtc(seed.series.end, seed.series.allDay);
-    if (first && dayFromIso(first.iso) != null) day = dayFromIso(first.iso);
-    if (first && last && !allDay) { start = first.minutes; end = last.minutes || 24 * 60; }
-  }
   // Someone else's meeting: only the answer can change here.
   const sharedReadOnly = !!(editing && calendarReadOnly(seed.calendar));
   const readOnly = sharedReadOnly || !!(editing && seed.live && seed.organizer && !seed.isOrganizer && !youOrganize(seed) && (seed.attendees || []).length);
@@ -127,8 +121,9 @@ function openEventForm(seed) {
       <div class="event-row notes-row">
         ${ico(`<rect x="3" y="2.2" width="10" height="11.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.2 5.4h5.6M5.2 8h5.6M5.2 10.6h3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>`)}
         <div class="event-notes-view" hidden></div>
-        <textarea class="event-notes" name="notes" placeholder="Add notes" aria-label="Notes">${esc(seed.notes || "")}</textarea>
+        <textarea class="event-notes" name="notes" placeholder="Add notes" aria-label="Notes"${editing && seed.notesLoaded === false ? " readonly" : ""}>${esc(seed.notes || "")}</textarea>
       </div>
+      ${editing && seed.notesLoaded === false ? `<p class="field-hint event-readonly" id="event-notes-lost">The notes could not be loaded, so only their start shows. They are left as they are when you save.</p>` : ""}
     </form>`;
   document.getElementById("backdrop").onclick = leaveEventForm;
   popRoot.querySelector("#cancel").onclick = leaveEventForm;
@@ -356,9 +351,14 @@ function openEventForm(seed) {
   bindRepeat(form, dateInput);
   if (seed.series && seed.series.recurrence) recurrenceToForm(form, seed.series.recurrence, dateInput.value);
   form.querySelector("[name=repeat]").dispatchEvent(new Event("change"));
-  // Repeat applies to new events and to whole series on the server.
+  // The repeat as it opened: a save to the whole series sends a repeat only
+  // when this was changed (see seriesChanges).
+  seed.repeatOpened = JSON.stringify(recurrenceFromForm(form, dateInput.value));
+  // Repeat applies to new events and to whole series on the server. A
+  // series that could not be read has no repeat to show: "Does not repeat"
+  // would be wrong.
   const paintRepeatRow = () => {
-    repeatRow.hidden = !serverCalendar(calSelect.value) || seed.scope === "this" || readOnly;
+    repeatRow.hidden = !serverCalendar(calSelect.value) || seed.scope === "this" || readOnly || (inRecurringSeries(seed) && !seed.series);
   };
   calSelect.addEventListener("change", paintRepeatRow);
   paintRepeatRow();

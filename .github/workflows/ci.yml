@@ -7,7 +7,8 @@ name: CI
 # A change that only touches words or pictures no test reads (README and
 # other Markdown, the landing page, the screenshots and the script that
 # takes them) still reports rust, scripts and browser, so those checks can
-# be required. The heavy steps are skipped. One code file runs everything.
+# be required. The heavy steps are skipped, all but the version check, which
+# reads the landing page. One code file runs everything.
 on:
   push:
     branches: [main]
@@ -48,7 +49,10 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only "$base" HEAD > /tmp/changed
+          # --no-renames: a moved file is listed under its old name as well
+          # as its new one. Otherwise moving a script or a test under docs/,
+          # or renaming it to .md, read as words only and skipped every test.
+          git diff --no-renames --name-only "$base" HEAD > /tmp/changed
           if grep -v -E '(\.md$|^docs/|^screenshots/|^e2e/screenshots\.mjs$)' /tmp/changed | grep -q .; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
@@ -121,7 +125,10 @@ jobs:
         if: needs.changes.outputs.code != 'true'
         run: echo "Words and pictures only."
       - uses: actions/checkout@v7
-        if: needs.changes.outputs.code == 'true'
+      # For every change: the landing page carries the version too, and a
+      # change to it alone is "words". It takes a second.
+      - name: One version everywhere
+        run: scripts/check-version
       - name: Tools
         if: needs.changes.outputs.code == 'true'
         run: command -v ssh-keygen >/dev/null && command -v flock >/dev/null
@@ -141,12 +148,23 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         working-directory: e2e
         run: npm ci
-      - name: One version everywhere
-        if: needs.changes.outputs.code == 'true'
-        run: scripts/check-version
+      # The page scripts are plain JavaScript, so tsc always has complaints
+      # and only the four about names count. A pipeline's status is grep's,
+      # though: with tsc missing or crashed there was nothing to match and
+      # this passed. So first see that tsc ran and read the page scripts.
       - name: JavaScript names
         if: needs.changes.outputs.code == 'true'
-        run: npx --prefix e2e tsc -p e2e/tsconfig.check.json | grep -E 'error TS(2304|2552|2554|2451)' && exit 1 || true
+        run: |
+          status=0
+          e2e/node_modules/.bin/tsc -p e2e/tsconfig.check.json > /tmp/tsc.out 2>&1 || status=$?
+          if [ "$status" -gt 2 ] || { [ "$status" -ne 0 ] && ! grep -qE '^js/[^(]+\([0-9]+,[0-9]+\): error TS[0-9]+' /tmp/tsc.out; }; then
+            cat /tmp/tsc.out
+            echo "tsc did not check the page scripts (exit $status)" >&2
+            exit 1
+          fi
+          if grep -E 'error TS(2304|2552|2554|2451)' /tmp/tsc.out; then
+            exit 1
+          fi
 
   browser:
     needs: changes
@@ -177,7 +195,8 @@ jobs:
         working-directory: e2e
         env:
           CHROME: /usr/bin/google-chrome
-          SHARD: ${{ matrix.shard }}/8
+          # The number of pieces is the number of jobs, so the two cannot drift apart.
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: node run.mjs
       - name: Vendored pdf.js
         if: needs.changes.outputs.code == 'true' && matrix.shard == 1

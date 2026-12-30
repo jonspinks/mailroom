@@ -1,6 +1,6 @@
 [package]
 name = "mailroom"
-version = "3.10.22"
+version = "3.10.23"
 description = "Mailroom: unified mail for Omarchy"
 edition = "2021"
 # Tauri needs 1.92. Resolver 3 keeps `cargo update` to libraries that build with
@@ -29,6 +29,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 base64 = "0.23"
 keyring = "4"
+keyring-core = "1"
 ksni = { version = "0.4", features = ["blocking"] }
 notify-rust = "4"
 rand = "0.10"
@@ -44,5 +45,6 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service = "4"
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 gtk = "0.19"
 webkit2gtk = "3.1"

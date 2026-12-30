@@ -88,8 +88,18 @@ const bodyOrder = [];
 
 function bodyOnScreen(m) {
   if (!m || m.draft || m.pendingSend) return true;
+  if (bodyQuoted(m)) return true;
   const open = selected && messageById(selected);
   return !!(open && open.account === m.account && (open.id === m.id || (open.thread && open.thread === m.thread)));
+}
+
+// A reply or forward quotes the letter it answers when it is sent, and its
+// draft is a thread of its own. So a letter that a draft, the open reply or
+// an Outbox row answers keeps its text however many others are opened: a
+// reply left in Drafts went out quoting only the preview (3.10.11).
+function bodyQuoted(m) {
+  if (replyDraft && replyDraft.msgId === m.id) return true;
+  return messages.some(other => (other.draft || other.pendingSend) && other.account === m.account && (other.replyTo === m.id || other.replyServerId === m.id));
 }
 
 function rememberOpenedBody(m) {
@@ -167,6 +177,8 @@ function mergeFolderMessages(accountId, boxKey, items, removed) {
       forgetMessage(prev);
       messages[at] = next;
       rememberMessage(next);
+      // Read or marked unread somewhere else: the bar's count moves too.
+      if (!!prev.unread !== !!next.unread) noteUnread();
       changed = true;
       return;
     }
@@ -1849,6 +1861,10 @@ async function pollMail() {
     if (changed) {
       renderFolders();
       if (view === "mail") renderList();
+    } else if (view === "mail" && (searchActive() || listDayTurned())) {
+      // Nothing new, but an open search is still asked again, and past
+      // midnight "Today" has to become "Yesterday".
+      renderList();
     }
     reportUnread(false);
     releaseQuietMail();
