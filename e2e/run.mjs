@@ -1949,6 +1949,7 @@ test("right-click on a picture or link in a message: Mailroom's own menu, and Sa
   same(saved.length, 1, "Save picked a folder and saved");
   same([saved[0].directory, saved[0].name], ["/home/jon/Downloads", "marking sample"], "into the picked folder, named from the picture");
   expect(saved[0].bytes > 20, "the picture's own bytes went to the app", saved[0].bytes);
+  same(await p.evaluate(() => window.__savedHead), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "and they are the PNG itself, from its signature on, not its base64 text");
   same(await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || ""), "Saved marking sample.png.", "and says where");
 
   await p.evaluate(() => { const img = document.querySelector("#reading img[alt='marking sample']"); const r = img.getBoundingClientRect(); img.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 5, clientY: r.top + 5 })); });
@@ -4366,6 +4367,194 @@ test("a dialog takes the focus, keeps Tab inside, and gives the focus back", { f
   await p.evaluate(() => closePop()); await wait(200);
   await p.evaluate(() => showShortcuts()); await wait(200);
   expect(await inside(), "the shortcuts list takes the focus as well");
+});
+
+// ---------------------------------------------------------------- changes that had no test (2.8 to 3.10, #398)
+
+test("a click on a message groups the list once a paint at most, not at all when nothing changed, and again after a push or a splice", { fake: true }, async ({ p }) => {
+  await wait(400);
+  await p.evaluate(() => {
+    window.__grouped = 0; window.__painted = 0;
+    const group = groupedConversations;
+    groupedConversations = function () { window.__grouped += 1; return group.apply(this, arguments); };
+    const paint = renderList;
+    renderList = function () { window.__painted += 1; return paint.apply(this, arguments); };
+  });
+  const counts = () => p.evaluate(() => { const got = { grouped: window.__grouped, painted: window.__painted }; window.__grouped = 0; window.__painted = 0; return got; });
+  // m1 is unread, so opening it marks it read: the list is painted for that
+  // and again when the server has it. Each paint groups once, however often
+  // the list and the letter ask (3.8.0).
+  await p.click('#rows .row[data-id="m1"]'); await wait(700);
+  same(await p.evaluate(() => [selected, messages.find(m => m.id === "m1").unread]), ["m1", false], "the click opened it and marked it read");
+  const read = await counts();
+  expect(read.painted >= 1 && read.grouped <= read.painted, "opening unread mail groups the list once for each paint, no more", read);
+  // Opening mail changes nothing when it is not marked read: no grouping at all.
+  await p.evaluate(() => { markReadWhen = "never"; });
+  await p.click('#rows .row[data-id="m3"]'); await wait(700);
+  const chose = await counts();
+  same([await p.evaluate(() => selected), chose.grouped], ["m3", 0], "choosing a message paints from the list it has");
+  expect(chose.painted >= 1, "though the list was painted", chose);
+  // The kept list is let go when a message is added or taken away, before any paint.
+  const kept = await p.evaluate(() => {
+    const id = Object.keys(accounts)[0];
+    const before = conversations().map(c => c.id);
+    window.__grouped = 0;
+    const again = conversations().length;
+    const reused = window.__grouped;
+    messages.push(liveMessage(id, { id: "late", thread: "conv-late", subject: "Late", fromName: "Ada", fromEmail: "ada@example.org", received: new Date().toISOString(), preview: "Late" }, "inbox"));
+    const added = conversations().map(c => c.id).filter(c => !before.includes(c));
+    messages.splice(messages.findIndex(m => m.id === "late"), 1);
+    return { same: again === before.length, reused, added, after: conversations().some(c => c.id === "conv-late") };
+  });
+  same(kept, { same: true, reused: 0, added: ["conv-late"], after: false }, "asked twice it is grouped once; a push or a splice groups it again");
+});
+
+// message-list.js keeps the grouped list and loads before app.js, which
+// declares `messages`. In 3.8.0 it wrapped messages.push as it loaded, and
+// the page never started. Every script before app.js has to load without it.
+test("the scripts before app.js load without the message array, and the list cache can be let go then", { fake: true }, async ({ p }) => {
+  const page = await p.browser().newPage();
+  try {
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.setRequestInterception(true);
+    page.on("request", r => (/\/js\/app\.js(\?|$)/.test(r.url()) ? r.abort() : r.continue()));
+    await page.goto(p.url().split(/[?#]/)[0], { waitUntil: "load" });
+    const got = await page.evaluate(() => {
+      let array = "there";
+      try { messages; } catch (e) { array = e.name; }
+      let cache = "ok";
+      try { invalidateConversations(); } catch (e) { cache = String(e); }
+      return { array, cache, loaded: typeof groupedConversations === "function" && typeof moveConversation === "function" };
+    });
+    same(got, { array: "ReferenceError", cache: "ok", loaded: true }, "no message array yet, the list cache is let go without it, and the later scripts ran");
+    same(errors, [], "no script threw as it loaded");
+  } finally {
+    await page.close();
+  }
+});
+
+test("a sent reply's draft leaves Drafts when the folder is read again, and a reply being written stays (3.10.22)", { fake: true, setup: () => {
+  // What this computer kept: the server's draft of a reply that has since been sent.
+  window.__sentDraft = { id: "srv-draft-sent", thread: "conv-m1", subject: "RE: Kiln schedule", fromName: "Jon", fromEmail: "jon@example.com", received: new Date().toISOString().replace(/\.\d+Z$/, "Z"), preview: "On it", bodyHtml: "", unread: false, flagged: false, hasAttachments: false, files: [], to: [{ name: "Ada Lovelace", email: "ada@example.org" }], cc: [], bcc: [] };
+  window.__cached = { drafts: [window.__sentDraft] };
+} }, async ({ p, calls }) => {
+  const inDrafts = () => p.evaluate(() => messages.filter(m => messageBox(m) === "drafts").map(m => m.id).sort());
+  const listed = () => p.evaluate(() => [...document.querySelectorAll("#rows .row[data-id]")].map(r => r.dataset.id).sort());
+  await wait(400);
+  expect((await calls("cached_folder")).some(a => a.boxKey === "drafts"), "Drafts is painted from the cache at startup");
+  expect((await calls("sync_folder")).some(a => a.folderId === "f-drafts"), "and then the server is asked what Drafts holds");
+  same(await inDrafts(), [], "the server no longer has the sent reply's draft, so it is gone");
+  await p.evaluate(() => { box = "drafts"; selected = null; render(); }); await wait(300);
+  same(await listed(), [], "and Drafts does not list it");
+  // A reply being written is only on this computer. Reading Drafts again keeps it.
+  await p.evaluate(() => { box = "inbox"; render(); });
+  await p.click('#rows .row[data-id="m2"]'); await wait(400);
+  await p.click("#reply"); await wait(400);
+  await p.evaluate(() => { const b = document.querySelector("#compose-body"); b.focus(); document.execCommand("insertText", false, "hello there"); });
+  await wait(1200);
+  const draft = await p.evaluate(async () => {
+    const id = Object.keys(accounts)[0];
+    const mine = messages.find(m => m.draft && !m.live);
+    // The cache can bring the sent one back, as it did at startup.
+    messages.push(liveMessage(id, window.__sentDraft, "drafts"));
+    await catchUpDrafts(id);
+    box = "drafts"; selected = null; render();
+    return mine.id;
+  });
+  await wait(300);
+  same(await inDrafts(), [draft], "the reply being written stays, and the sent one leaves again");
+  same(await listed(), [draft], "Drafts lists only that reply");
+});
+
+// ---- Layout that has slipped once already
+
+test("Send is the same height in a new message, an inline reply and the compose window, and no smaller than the buttons beside it (3.10.18)", { fake: true }, async ({ p }) => {
+  const bar = () => p.evaluate(() => {
+    const send = document.querySelector('#compose-form .compose-bar button[type="submit"]');
+    const icons = [...document.querySelectorAll("#compose-form .compose-bar .icon-btn")].filter(b => b.getBoundingClientRect().height > 0);
+    return { send: send.getBoundingClientRect().height, icon: Math.max(...icons.map(b => b.getBoundingClientRect().height)), icons: icons.length };
+  });
+  await p.click("#compose"); await wait(300);
+  const fresh = await bar();
+  await p.click("#cancel"); await wait(300);
+  await p.evaluate(() => { const b = [...document.querySelectorAll("form.dialog button.danger")].pop(); if (b) b.click(); }); await wait(300);
+  await p.click('#rows .row[data-id="m1"]'); await wait(300);
+  await p.click("#reply"); await wait(400);
+  expect(await p.$("#reading #compose-form"), "the reply is written in the reading pane");
+  const reply = await bar();
+  await p.goto(p.url().split(/[?#]/)[0] + "?compose=new", { waitUntil: "load" }); await wait(1500);
+  const popped = await bar();
+  expect(fresh.send > 0 && fresh.icons > 0 && reply.icons > 0 && popped.icons > 0, "each bar has Send and its buttons", { fresh, reply, popped });
+  same([reply.send, popped.send], [fresh.send, fresh.send], "Send is one height in all three");
+  expect([fresh, reply, popped].every(b => b.send >= b.icon), "and is never the small button on its bar", { fresh, reply, popped });
+});
+
+test("the open folder's row carries the open message's accent wash and bar (3.10.16)", { fake: true }, async ({ p }) => {
+  await p.click('#rows .row[data-id="m1"]'); await wait(400);
+  await p.mouse.move(1000, 700); await wait(250);
+  const look = await p.evaluate(() => {
+    // A computed colour is rgb(…) in 0–255 or color(srgb …) in 0–1.
+    const parts = (c) => { const m = c.match(/[\d.]+/g).map(Number); const scale = c.startsWith("color(") ? 255 : 1; return [m[0] * scale, m[1] * scale, m[2] * scale].map(Math.round); };
+    const probe = document.createElement("i");
+    document.body.appendChild(probe);
+    const named = (name) => { probe.style.color = "var(" + name + ")"; return parts(getComputedStyle(probe).color); };
+    const of = (el) => {
+      const cs = getComputedStyle(el);
+      const shadow = cs.boxShadow;
+      const colour = (shadow.match(/(rgba?|color)\([^)]*\)/) || [""])[0];
+      return { wash: parts(cs.backgroundColor), bar: colour ? parts(colour) : null, inset: /inset/.test(shadow), wide: parseFloat((shadow.replace(/(rgba?|color)\([^)]*\)/, "").match(/-?[\d.]+px/) || ["0"])[0]) };
+    };
+    const folder = document.querySelector('#folders .acct-item[aria-current="true"], #folders .nav-item[aria-current="true"]');
+    const row = document.querySelector('#rows .row[aria-current="true"]');
+    const out = { folder: folder && of(folder), name: folder && folder.textContent.trim().slice(0, 5), row: row && of(row), blue: named("--blue"), panel: named("--panel"), grey: named("--row-on") };
+    probe.remove();
+    return out;
+  });
+  expect(look.folder && look.row, "a folder row and a message row are open", look);
+  same(look.name, "Inbox", "the open folder is the Inbox");
+  same([look.folder.bar, look.folder.inset], [look.blue, true], "the folder row has the accent bar inside its left edge");
+  same([look.row.bar, look.row.inset], [look.blue, true], "as the open message has");
+  expect(look.folder.wide >= 3 && look.row.wide >= 3, "both bars are wide enough to see", [look.folder.wide, look.row.wide]);
+  // The wash is the accent over the panel: between the two, a little way in.
+  const toward = (wash) => wash.map((v, i) => (look.blue[i] === look.panel[i] ? 0 : (v - look.panel[i]) / (look.blue[i] - look.panel[i])));
+  const share = (wash) => { const t = toward(wash); return t.reduce((a, b) => a + b, 0) / t.length; };
+  expect(toward(look.folder.wash).every(t => t > 0.08 && t < 0.4), "the folder row is washed with the accent", { wash: look.folder.wash, toward: toward(look.folder.wash) });
+  expect(Math.abs(share(look.folder.wash) - share(look.row.wash)) < 0.06, "about as strongly as the open message", [share(look.folder.wash), share(look.row.wash)]);
+  expect(JSON.stringify(look.folder.wash) !== JSON.stringify(look.grey), "and not with the old grey", look.folder.wash);
+});
+
+test("the folder pane keeps its width between Mail, Calendar and People, narrow or wide (3.10.20)", { fake: true }, async ({ p }) => {
+  const pane = () => p.$eval("#folders", e => Math.round(e.getBoundingClientRect().width));
+  for (const width of [180, 220, 300]) {
+    await p.evaluate(w => applyFoldersWidth(w, false), width);
+    await p.click("#rail-mail"); await wait(200);
+    same(await pane(), width, "Mail at " + width);
+    await p.click("#rail-cal"); await wait(200);
+    same(await pane(), width, "Calendar at " + width);
+    await p.click("#rail-people"); await wait(200);
+    same(await pane(), width, "People at " + width);
+  }
+});
+
+test("Roomy: an attachment's chip sits below the preview, not over it, with one preview line or two", { fake: true }, async ({ p }) => {
+  for (const density of ["comfortable", "roomy"]) {
+    for (const lines of ["1", "2"]) {
+      const got = await p.evaluate((density, lines) => {
+        listDensity = density; document.body.dataset.listDensity = density;
+        document.body.dataset.listPreview = lines;
+        render();
+        const row = document.querySelector('#rows .row[data-id="m3"]');
+        const chip = row.closest(".row-wrap").querySelector(".row-files");
+        const preview = row.querySelector(".preview").getBoundingClientRect();
+        const c = chip.getBoundingClientRect(), r = row.getBoundingClientRect();
+        return { shown: c.height > 0 && preview.height > 0, below: Math.round(c.top - preview.bottom), inside: c.bottom <= r.bottom };
+      }, density, lines);
+      expect(got.shown, density + ", " + lines + " line: the row shows a preview and a chip", got);
+      expect(got.below >= 0, density + ", " + lines + " line: the chip starts below the preview", got);
+      expect(got.inside, density + ", " + lines + " line: and stays inside the row", got);
+    }
+  }
 });
 
 test("list times and previews keep 4.5:1 on a plain row and on the open one, light and dark", { fake: true }, async ({ p }) => {

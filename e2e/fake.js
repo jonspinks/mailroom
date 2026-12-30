@@ -54,7 +54,8 @@
         };
       });
     },
-    cached_folder: (a) => (a.boxKey === "inbox" ? window.__inbox : []),
+    // __cached: box key -> what this computer kept of a folder other than the Inbox.
+    cached_folder: (a) => (a.boxKey === "inbox" ? window.__inbox : (window.__cached || {})[a.boxKey] || []),
     search_cached: (a) => {
       const words = (a.words || []).map(word => String(word).toLowerCase()).filter(Boolean);
       const phrases = (a.phrases || []).map(word => String(word).toLowerCase()).filter(Boolean);
@@ -126,7 +127,8 @@
       return out.buffer;
     },
     pick_download_folder: () => window.__pickFolder === undefined ? "/home/jon/Downloads" : window.__pickFolder,
-    save_picture: () => "/home/jon/Downloads/marking sample.png",
+    // __savedHead: the first bytes that arrived, which say what kind of file it is.
+    save_picture: (a) => { window.__savedHead = Array.from(a.subarray(0, 8)); return "/home/jon/Downloads/marking sample.png"; },
     copy_picture: () => null,
     open_link: () => null,
     // The provider's sender checks: passed unless a test says otherwise.
