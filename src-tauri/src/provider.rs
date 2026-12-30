@@ -4,7 +4,7 @@
 //! the disk. A test supplies both, so the "delta gone, clear the link, fill
 //! the folder" path runs without either service (#309).
 
-use crate::graph::{LiveMessage, MailDelta, MessagePatch};
+use crate::graph::{DeltaFill, LiveMessage, MailDelta, MessagePatch};
 use crate::store::FolderSyncState;
 
 pub struct FolderCatchUp {
@@ -22,6 +22,13 @@ pub trait MailSource {
     fn confirm_removals(&self, email: &str, folder: &str, since: &str, removed: Vec<String>) -> Vec<String>;
     fn fetch_since(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String>;
     fn fetch_empty(&self, email: &str, folder: &str, since: &str) -> Result<Vec<LiveMessage>, String>;
+    /// Fill an empty folder. A server whose listing also ends in a sync
+    /// link (Graph's delta) returns it, and the folder is not walked a
+    /// second time for one. The link is empty when there is none: the
+    /// listing has no such link, or the walk stopped before its end.
+    fn fill_empty(&self, email: &str, folder: &str, since: &str) -> Result<DeltaFill, String> {
+        Ok(DeltaFill { messages: self.fetch_empty(email, folder, since)?, link: String::new() })
+    }
     fn extra_removed(&self, email: &str, folder: &str, since: &str) -> Vec<String>;
     fn anchor(&self, email: &str, folder: &str, since: &str);
     fn recount_replace(&self) -> bool;
@@ -31,6 +38,7 @@ pub trait MailSource {
 pub trait MailCache {
     fn load_link(&self, email: &str, folder: &str) -> Result<Option<String>, String>;
     fn clear_link(&self, email: &str, folder: &str) -> Result<(), String>;
+    fn save_link(&self, email: &str, folder: &str, link: &str) -> Result<(), String>;
     fn state(&self, email: &str, folder: &str) -> Result<FolderSyncState, String>;
     fn patch(&self, email: &str, folder: &str, patches: &[MessagePatch]) -> Result<Vec<LiveMessage>, String>;
     fn apply(&self, email: &str, folder: &str, removed: &[String], changed: &[LiveMessage], link: &str) -> Result<(), String>;
@@ -78,12 +86,18 @@ pub fn catch_up(
         return Ok(FolderCatchUp { removed, changed, replaced: false });
     }
     if state.messages == 0 {
-        let changed = source.fetch_empty(email, folder, full_since)?;
+        let fill = source.fill_empty(email, folder, full_since)?;
+        let changed = fill.messages;
         cache.replace(email, folder, &changed)?;
         if source.recount_replace() {
             cache.recount(email, folder)?;
         }
-        source.anchor(email, folder, full_since);
+        // One walk fills the folder and keeps the link. A second walk runs
+        // only when that walk did not reach a link, or it was not kept. (#300)
+        let kept = !fill.link.is_empty() && source.trusted(&fill.link) && cache.save_link(email, folder, &fill.link).is_ok();
+        if !kept {
+            source.anchor(email, folder, full_since);
+        }
         return Ok(FolderCatchUp { removed: Vec::new(), changed, replaced: true });
     }
     source.anchor(email, folder, full_since);
@@ -112,6 +126,10 @@ mod tests {
             *self.cleared.borrow_mut() = true;
             Ok(())
         }
+        fn save_link(&self, _: &str, _: &str, link: &str) -> Result<(), String> {
+            *self.link.borrow_mut() = Some(link.to_string());
+            Ok(())
+        }
         fn state(&self, _: &str, _: &str) -> Result<FolderSyncState, String> {
             Ok(self.state.clone())
         }
@@ -138,6 +156,64 @@ mod tests {
         pull: Result<MailDelta, String>,
         filled: Vec<LiveMessage>,
         anchored: RefCell<bool>,
+    }
+
+    /// A server whose fill walk ends in a link, as Graph's delta does.
+    struct Walked {
+        filled: Result<DeltaFill, String>,
+        listed: RefCell<bool>,
+        anchored: RefCell<bool>,
+    }
+
+    impl MailSource for Walked {
+        fn trusted(&self, link: &str) -> bool {
+            link.starts_with("https://graph.microsoft.com/")
+        }
+        fn pull(&self, _: &str, _: &str, _: &str) -> Result<MailDelta, String> {
+            Err("Graph refused the request (410 Gone).".into())
+        }
+        fn expired(&self, err: &str) -> bool {
+            crate::errors::refusal_status(err) == Some(410)
+        }
+        fn confirm_removals(&self, _: &str, _: &str, _: &str, removed: Vec<String>) -> Vec<String> {
+            removed
+        }
+        fn fetch_since(&self, _: &str, _: &str, _: &str) -> Result<Vec<LiveMessage>, String> {
+            Ok(Vec::new())
+        }
+        fn fetch_empty(&self, _: &str, _: &str, _: &str) -> Result<Vec<LiveMessage>, String> {
+            *self.listed.borrow_mut() = true;
+            Ok(Vec::new())
+        }
+        fn fill_empty(&self, _: &str, _: &str, _: &str) -> Result<DeltaFill, String> {
+            match &self.filled {
+                Ok(fill) => Ok(DeltaFill { messages: fill.messages.clone(), link: fill.link.clone() }),
+                Err(err) => Err(err.clone()),
+            }
+        }
+        fn extra_removed(&self, _: &str, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn anchor(&self, _: &str, _: &str, _: &str) {
+            *self.anchored.borrow_mut() = true;
+        }
+        fn recount_replace(&self) -> bool {
+            false
+        }
+    }
+
+    fn empty_cache(link: Option<&str>) -> Mem {
+        Mem {
+            link: RefCell::new(link.map(String::from)),
+            cleared: RefCell::new(false),
+            state: empty_state(),
+            applied: RefCell::new(None),
+            replaced: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn walked(filled: Result<DeltaFill, String>) -> Walked {
+        Walked { filled, listed: RefCell::new(false), anchored: RefCell::new(false) }
     }
 
     impl MailSource for Fake {
@@ -245,5 +321,54 @@ mod tests {
         assert!(err.contains("(502"));
         assert!(!*cache.cleared.borrow());
         assert!(cache.link.borrow().is_some());
+    }
+
+    const WALK_LINK: &str = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=new";
+
+    #[test]
+    fn an_empty_folder_is_filled_by_the_walk_that_finds_its_link() {
+        let cache = empty_cache(None);
+        let source = walked(Ok(DeltaFill { messages: vec![message("m1"), message("m2")], link: WALK_LINK.into() }));
+        let caught = catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).unwrap();
+        assert!(caught.replaced);
+        assert_eq!(cache.replaced.borrow().len(), 2);
+        assert_eq!(cache.link.borrow().as_deref(), Some(WALK_LINK));
+        // No second listing and no second walk.
+        assert!(!*source.listed.borrow());
+        assert!(!*source.anchored.borrow());
+    }
+
+    #[test]
+    fn a_walk_that_stopped_early_leaves_no_link() {
+        let cache = empty_cache(None);
+        let source = walked(Ok(DeltaFill { messages: vec![message("m1")], link: String::new() }));
+        catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).unwrap();
+        assert_eq!(cache.replaced.borrow().len(), 1);
+        assert!(cache.link.borrow().is_none());
+        assert!(*source.anchored.borrow());
+
+        // A link from somewhere else is not kept either.
+        let cache = empty_cache(None);
+        let source = walked(Ok(DeltaFill { messages: vec![message("m1")], link: "https://example.com/delta".into() }));
+        catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).unwrap();
+        assert!(cache.link.borrow().is_none());
+        assert!(*source.anchored.borrow());
+
+        // A walk that failed stores nothing and keeps no link.
+        let cache = empty_cache(None);
+        let source = walked(Err("Could not reach Microsoft Graph.".into()));
+        assert!(catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).is_err());
+        assert!(cache.replaced.borrow().is_empty());
+        assert!(cache.link.borrow().is_none());
+    }
+
+    #[test]
+    fn a_gone_link_is_cleared_before_the_walk_fills_the_folder() {
+        let cache = empty_cache(Some("https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=old"));
+        let source = walked(Ok(DeltaFill { messages: vec![message("m1")], link: WALK_LINK.into() }));
+        let caught = catch_up("ada@example.com", "inbox", "2026-07-01T00:00:00Z", &source, &cache).unwrap();
+        assert!(*cache.cleared.borrow());
+        assert!(caught.replaced);
+        assert_eq!(cache.link.borrow().as_deref(), Some(WALK_LINK));
     }
 }

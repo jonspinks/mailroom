@@ -56,9 +56,11 @@ impl Failure {
 
     /// The send itself got no clear answer: no reply, or any server error,
     /// so Microsoft may have sent the message. A 503 counts: Graph can answer
-    /// 503 after it accepted the send (#78). Only a 429 throttle is a clear no.
+    /// 503 after it accepted the send (#78). So does running out of time
+    /// (408): the request had gone up and only the answer was missing. Only
+    /// a 429 throttle is a clear no.
     fn maybe_sent(&self) -> bool {
-        self.step == "sending" && matches!(self.status, 0 | 500..=599)
+        self.step == "sending" && matches!(self.status, 0 | 408 | 500..=599)
     }
 
     /// Name the step that failed, for the error and the log.
@@ -125,12 +127,33 @@ fn call(
     url: &str,
     body: Option<&Value>,
 ) -> Result<Value, Failure> {
+    call_within(client, token, method, url, body, None)
+}
+
+/// How long a send step that carries or handles `bytes` may take: the same
+/// allowance an upload gets (#297), so the step is not cut at 45 seconds.
+fn step_timeout(bytes: u64) -> Option<std::time::Duration> {
+    Some(crate::graph::transfer_timeout(bytes))
+}
+
+/// `call`, with its own deadline when the shared client's is too short.
+fn call_within(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: Option<&Value>,
+    within: Option<std::time::Duration>,
+) -> Result<Value, Failure> {
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| Failure::new(0))?;
     let mut request = client
         .request(method, url)
         .bearer_auth(token)
         .header("Accept", "application/json")
         .header("Prefer", "outlook.timezone=\"UTC\"");
+    if let Some(within) = within {
+        request = request.timeout(within);
+    }
     request = match body {
         Some(body) => request.json(body),
         // Graph wants a length on an empty POST.
@@ -291,6 +314,12 @@ pub fn discard_draft(email: &str, draft_id: &str) -> Result<(), String> {
 
 fn send_message(failure: Failure) -> String {
     log_failure(&failure);
+    send_wording(&failure)
+}
+
+/// What the page is told about a failed send. The page offers Send again
+/// unless this says the message may have been sent.
+fn send_wording(failure: &Failure) -> String {
     let why = |base: &str| {
         let step = if failure.step.is_empty() { String::new() } else { format!(" while {}", failure.step) };
         if failure.detail.is_empty() { format!("{base}{step}.") } else { format!("{base}{step}: {}", failure.detail) }
@@ -302,11 +331,13 @@ fn send_message(failure: Failure) -> String {
         401 | 403 => SEND_AGAIN.into(),
         410 => "An attached file is missing. Attach it again.".into(),
         400 | 413 => why("Microsoft refused that message"),
-        408 => "The send ran out of time. The message is still in Outbox.".into(),
-        // The send may have gone through before the answer was lost.
+        // The send may have gone through before the answer was lost, or
+        // before the wait for it ran out.
         _ if failure.maybe_sent() => {
             "Microsoft did not answer, so the message may have been sent. Look in Sent Items before sending it again.".into()
         }
+        // Out of time before the send step: nothing went out yet.
+        408 => "The send ran out of time. The message is still in Outbox.".into(),
         // Before the send step (saving, attaching), nothing went out yet.
         429 | 503 => "Microsoft is busy. The message is still in Outbox.".into(),
         _ => why("The message could not be sent"),
@@ -355,7 +386,7 @@ fn upload_file(
     let content_type = if file.content_type.trim().is_empty() { "application/octet-stream" } else { file.content_type.trim() };
     if bytes.len() <= SMALL_FILE {
         use base64::Engine;
-        call(
+        call_within(
             client,
             token,
             "POST",
@@ -367,6 +398,7 @@ fn upload_file(
                 "contentBytes": base64::engine::general_purpose::STANDARD.encode(bytes),
                 "isInline": false
             })),
+            step_timeout(bytes.len() as u64 * 4 / 3),
         )?;
         return Ok(());
     }
@@ -497,8 +529,12 @@ pub fn send(
     } else {
         (saved.to_string(), false)
     };
+    // Microsoft handles the whole message on the last step, so that step
+    // waits as long as the uploads were given, not the shared 45 seconds.
+    let whole = body_html.len() as u64 + images.iter().map(|image| image.bytes_b64.len() as u64).sum::<u64>() + sizes.iter().sum::<u64>();
     let attempt = |id: &str| -> Result<(), Failure> {
-        call(&client, &token, "PATCH", &message_url(id), Some(&fields)).map_err(|f| f.at("saving the message"))?;
+        call_within(&client, &token, "PATCH", &message_url(id), Some(&fields), step_timeout(body_html.len() as u64))
+            .map_err(|f| f.at("saving the message"))?;
         let names: Vec<String> = images.iter().map(|image| image.name.clone()).collect();
         let prune_files = if mode == Mode::Forward { keep_files } else { None };
         let mut upload: Vec<&StagedRef> = files.iter().collect();
@@ -524,7 +560,7 @@ pub fn send(
             }
         }
         for image in &images {
-            call(
+            call_within(
                 &client,
                 &token,
                 "POST",
@@ -537,6 +573,7 @@ pub fn send(
                     "contentId": image.name,
                     "isInline": true
                 })),
+                step_timeout(image.bytes_b64.len() as u64),
             )
             .map_err(|f| f.at("adding a picture"))?;
         }
@@ -544,7 +581,8 @@ pub fn send(
             let bytes = attach::read(&file.id).map_err(|_| Failure::new(410))?;
             upload_file(&client, &token, id, file, &bytes).map_err(|f| f.at("attaching a file"))?;
         }
-        call(&client, &token, "POST", &format!("{}/send", message_url(id)), None).map_err(|f| f.at("sending"))?;
+        call_within(&client, &token, "POST", &format!("{}/send", message_url(id)), None, step_timeout(whole))
+            .map_err(|f| f.at("sending"))?;
         Ok(())
     };
     let sent = |result: Result<(), String>| {
@@ -1076,11 +1114,31 @@ mod tests {
             assert!(Failure::new(status).at("sending").maybe_sent(), "{status}");
         }
         // A throttle or a refusal means the send was not taken.
-        for status in [400, 404, 408, 429] {
+        for status in [400, 404, 429] {
             assert!(!Failure::new(status).at("sending").maybe_sent(), "{status}");
         }
         assert!(!Failure::new(0).at("attaching a file").maybe_sent());
         assert!(!Failure::new(500).at("saving the message").maybe_sent());
+    }
+
+    #[test]
+    fn a_send_that_ran_out_of_time_may_have_gone() {
+        // The body was up and only the answer was late: the draft is kept
+        // and the page is not told it is safe to send again.
+        let late = Failure::new(408).at("sending");
+        assert!(late.maybe_sent());
+        assert!(send_wording(&late).contains("may have been sent"));
+        // Out of time before the send step, nothing went out.
+        for step in ["starting the message", "saving the message", "adding a picture", "attaching a file"] {
+            let early = Failure::new(408).at(step);
+            assert!(!early.maybe_sent(), "{step}");
+            assert_eq!(send_wording(&early), "The send ran out of time. The message is still in Outbox.", "{step}");
+        }
+        // The step is named once: a file upload that timed out is not the send.
+        assert!(!Failure::new(408).at("attaching a file").at("sending").maybe_sent());
+        // The last step waits as long as an upload of the same size would.
+        assert_eq!(step_timeout(0).unwrap().as_secs(), 60);
+        assert!(step_timeout(30 * 1024 * 1024).unwrap().as_secs() > 600);
     }
 
     #[test]
