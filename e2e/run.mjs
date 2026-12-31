@@ -272,7 +272,9 @@ test("a notice is an error when its caller says so, the same error is counted on
   same(got.kept, ["Error 3", "Error 4", "Error 5", "Error 6"], "the oldest errors go past four");
 });
 
-test("a folder named like an error is made with an ordinary notice that goes away, and what the server refuses stays until dismissed (#392)", { fake: true }, async ({ p, calls }) => {
+// The sample meeting's reminder comes 5 seconds after the page loads and
+// would be counted among the notices this reads (CI 2026-12-31).
+test("a folder named like an error is made with an ordinary notice that goes away, and what the server refuses stays until dismissed (#392)", { fake: true, setup: () => { window.__noReminder = true; } }, async ({ p, calls }) => {
   await wait(400);
   const acct = await p.evaluate(() => Object.keys(accounts)[0]);
   const make = async name => {
