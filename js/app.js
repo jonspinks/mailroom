@@ -2384,6 +2384,11 @@ var foldersWanted = (() => {
 })();
 var foldersManual = null;
 var foldersNarrow = null;
+// Settings is the exception to the one choice: its pane is the list of its
+// pages, and the only way between them, so it stays open there (#393). The
+// burger still closes it while you are in Settings, without touching the
+// choice the other views share.
+var foldersInSettings = false;
 // Under about 1100px (at the default pane width) Mail folds the folders
 // away, so the reading pane keeps a usable line, as the 1.8 review asked.
 const READING_COMFORT = 600;
@@ -2392,7 +2397,7 @@ function foldersWantedNow() {
   return foldersWanted !== false;
 }
 function setFoldersOpen(open) {
-  if (foldersNarrow) foldersManual = open;
+  if (foldersNarrow || view === "settings") foldersManual = open;
   else {
     foldersWanted = !!open;
     try { localStorage.setItem("mailroom-folders-open", JSON.stringify({ open: foldersWanted })); } catch (e) {}
@@ -2408,8 +2413,9 @@ function foldersFit() {
 }
 function fitFolders() {
   const narrow = !foldersFit();
-  if (narrow !== foldersNarrow) { foldersNarrow = narrow; foldersManual = null; }
-  const open = foldersManual !== null ? foldersManual : (narrow ? false : foldersWantedNow());
+  const inSettings = view === "settings";
+  if (narrow !== foldersNarrow || inSettings !== foldersInSettings) { foldersNarrow = narrow; foldersInSettings = inSettings; foldersManual = null; }
+  const open = foldersManual !== null ? foldersManual : (narrow ? false : (inSettings || foldersWantedNow()));
   const changed = (document.body.dataset.folders === "open") !== open;
   showFolders(open);
   if (changed) applyListWidth(preferredListWidth, false);
@@ -2635,7 +2641,7 @@ const folderBusy = new Set();
 let syncNote = "";
 const folderRun = new Map();
 const bodyLoads = new Set();
-const APP_VERSION = "3.10.27";
+const APP_VERSION = "3.10.28";
 let appVersion = APP_VERSION;
 
 prepareDesktopAccounts();
