@@ -99,6 +99,7 @@ compares them with this list, and opens an issue for anything new.
 | Mail, Calendar and People | ✅ tabs at the top of the folder pane; a slim column when it is hidden |
 | Search folders | **M** |
 | Create, rename, delete folders | ✅ from the folder right-click menu, subfolders too; Outlook's own folders stay put (Gmail: labels) |
+| Mark all as read; empty Deleted Items or Junk | ✅ from the folder right-click menu. A big folder is worked through to the end: a notice counts as it goes and has Stop, and anything left is said (Gmail empties Trash and Spam by itself) |
 | Sort subfolders A to Z | ✅ from a parent folder's right-click menu, with Undo |
 | Collapse or expand all accounts | ✅ right-click an account heading, or Alt+click it |
 | Quick Steps | ✅ mark, flag, categorize (**M**) and file in one go, from the right-click menu, More, the toolbar, Ctrl+K or Ctrl+Shift+1 to 9; one Undo for all of it |

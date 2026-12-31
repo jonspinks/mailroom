@@ -1647,31 +1647,72 @@ async fn delete_contact(email: String, contact_id: String) -> Result<(), String>
     .await
 }
 
+/// What Mark all as read came to: how many were marked, how many are still
+/// unread, and why it ended early if it did.
+#[derive(serde::Serialize)]
+struct FolderMarked {
+    marked: usize,
+    left: usize,
+    stopped: bool,
+    error: String,
+}
+
+/// The same for emptying a folder.
+#[derive(serde::Serialize)]
+struct FolderEmptied {
+    deleted: usize,
+    left: usize,
+    stopped: bool,
+    error: String,
+}
+
 #[tauri::command]
-async fn mark_folder_read(email: String, folder_id: String) -> Result<usize, String> {
+async fn mark_folder_read(email: String, folder_id: String, on_progress: tauri::ipc::Channel<folders::Progress>) -> Result<FolderMarked, String> {
+    let job = folders::Job::begin(&email, &folder_id);
     in_background(move || {
-        let count = if auth::is_google(email.trim()) {
-            google::mark_folder_read(email.trim(), &folder_id)?
-        } else {
-            folders::mark_folder_read(email.trim(), &folder_id)?
-        };
-        let _ = store::folder_changed(&email, &folder_id, false);
-        Ok(count)
+        if auth::is_google(email.trim()) {
+            let marked = google::mark_folder_read(email.trim(), &folder_id)?;
+            let _ = store::folder_changed(&email, &folder_id, false);
+            return Ok(FolderMarked { marked, left: 0, stopped: false, error: String::new() });
+        }
+        let out = folders::mark_folder_read(email.trim(), &folder_id, &job, &|done, total| {
+            let _ = on_progress.send(folders::Progress { done, total });
+        })?;
+        // Some left: the cache keeps what it has, and the page reads the
+        // folder again.
+        if out.left == 0 {
+            let _ = store::folder_changed(&email, &folder_id, false);
+        }
+        Ok(FolderMarked { marked: out.ids.len(), left: out.left, stopped: out.stopped, error: errors::friendly(&out.error) })
     })
     .await
 }
 
 #[tauri::command]
-async fn empty_folder(email: String, folder_id: String) -> Result<usize, String> {
+async fn empty_folder(email: String, folder_id: String, on_progress: tauri::ipc::Channel<folders::Progress>) -> Result<FolderEmptied, String> {
+    let job = folders::Job::begin(&email, &folder_id);
     in_background(move || {
         if auth::is_google(email.trim()) {
             return Err("Gmail empties Trash and Spam by itself after 30 days.".into());
         }
-        let count = folders::empty_folder(email.trim(), &folder_id)?;
-        let _ = store::folder_changed(&email, &folder_id, true);
-        Ok(count)
+        let out = folders::empty_folder(email.trim(), &folder_id, &job, &|done, total| {
+            let _ = on_progress.send(folders::Progress { done, total });
+        })?;
+        // Only what the server deleted leaves the cache.
+        if out.left == 0 {
+            let _ = store::folder_changed(&email, &folder_id, true);
+        } else {
+            let _ = store::forget_messages(email.trim(), &out.ids);
+        }
+        Ok(FolderEmptied { deleted: out.ids.len(), left: out.left, stopped: out.stopped, error: errors::friendly(&out.error) })
     })
     .await
+}
+
+/// Stop Mark all as read or Empty on one folder. What is done stays done.
+#[tauri::command]
+async fn cancel_folder_job(email: String, folder_id: String) {
+    folders::stop_job(&email, &folder_id);
 }
 
 #[tauri::command]
@@ -3262,6 +3303,7 @@ pub fn run() {
             delete_contact,
             mark_folder_read,
             empty_folder,
+            cancel_folder_job,
             mail_categories,
             create_category,
             recent_mail,

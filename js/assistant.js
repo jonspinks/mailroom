@@ -372,34 +372,10 @@ async function refreshAiKeys() {
 }
 
 function aiChannel(onText) {
-  const internals = window.__TAURI_INTERNALS__;
-  if (!internals || !internals.transformCallback) return null;
-  let next = 0;
-  const waiting = {};
-  let ended = null;
-  const id = internals.transformCallback((event) => {
-    if (!event || typeof event.index !== "number") return;
-    if (Object.prototype.hasOwnProperty.call(event, "end")) {
-      ended = event.index;
-      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
-      return;
-    }
-    const give = (message) => {
-      const text = message && message.text;
-      if (typeof text === "string") onText(text);
-    };
-    if (event.index === next) {
-      give(event.message);
-      next += 1;
-      while (Object.prototype.hasOwnProperty.call(waiting, next)) {
-        give(waiting[next]);
-        delete waiting[next];
-        next += 1;
-      }
-      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
-    } else waiting[event.index] = event.message;
+  return tauriChannel((message) => {
+    const text = message && message.text;
+    if (typeof text === "string") onText(text);
   });
-  return { toJSON() { return "__CHANNEL__:" + id; } };
 }
 
 // Stop the answer this button belongs to ("ask" or "assist"), not one that

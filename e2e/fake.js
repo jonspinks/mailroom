@@ -24,6 +24,50 @@
   ];
   window.__calls = [];
   window.__draftSerial = 0;
+  // What a command sends down a channel while it runs (helpers.js,
+  // tauriChannel), in order, as the app does.
+  const channels = new Map();
+  const channelSend = (channel, message) => {
+    const id = Number(String(channel && channel.toJSON ? channel.toJSON() : channel).split(":")[1]);
+    const to = channels.get(id);
+    if (to) to.fn({ index: to.sent++, message });
+  };
+  // Mark all as read and Empty. With no __folderJob they finish at once.
+  // __folderJob = { total, step, ms, keep, failAt }: the folder holds `total`,
+  // `step` are done every `ms` with progress after each, `keep` of them
+  // cannot be changed, and the call fails once `failAt` are done. Stop ends
+  // it between steps. The first ones in __cached and __folderMail for the
+  // folder (__inbox for the Inbox) are the ones done: deleted from them, or
+  // marked read.
+  const folderStops = new Set();
+  const folderJob = (a, word, quick) => {
+    const job = window.__folderJob;
+    if (!job) return { [word]: quick, left: 0, stopped: false, error: "" };
+    folderStops.delete(a.folderId);
+    const key = (folders.find(f => f.id === a.folderId) || {}).key;
+    const goal = job.total - (job.keep || 0);
+    let done = 0;
+    return new Promise(finish => {
+      const end = (stopped, error) => {
+        const kept = key === "inbox" ? window.__inbox : (window.__cached || {})[key];
+        if (kept && word === "deleted") window.__cached[key] = kept.slice(done);
+        const next = (window.__folderMail || {})[a.folderId];
+        if (next && word === "deleted") window.__folderMail[a.folderId] = next.slice(done);
+        if (kept && word === "marked") kept.slice(0, done).forEach(m => { m.unread = false; });
+        finish({ [word]: done, left: job.total - done, stopped, error });
+      };
+      const step = () => {
+        if (folderStops.has(a.folderId)) return end(true, "");
+        if (job.failAt != null && done >= job.failAt) return end(false, "Microsoft did not finish. Try again.");
+        if (done >= goal) return end(false, "");
+        done = Math.min(goal, done + (job.step || 1));
+        channelSend(a.onProgress, { done, total: job.total });
+        setTimeout(step, job.ms || 20);
+      };
+      channelSend(a.onProgress, { done: 0, total: job.total });
+      setTimeout(step, job.ms || 20);
+    });
+  };
   const answers = {
     account_status: () => window.__fresh && !window.__signedIn ? { configured: !!window.__clientId, googleConfigured: !!window.__googleClient, signedIn: false, email: "", name: "", accounts: [] } : ({ configured: true, googleConfigured: !!window.__google, signedIn: true, email: "jon@example.com", name: "Jon", accounts: [{ email: "jon@example.com", name: "Jon", provider: window.__google ? "google" : "microsoft" }] }),
     google_client_id: () => window.__googleClient || "",
@@ -149,7 +193,8 @@
     conversation_mail: (a) => ({ messages: (window.__thread || []).filter(m => m.thread === a.conversationId), nextLink: "" }),
     sync_contacts: () => [{ id: "c1", name: "Ada Lovelace", email: "ada@example.org", phone: "", title: "", company: "" }],
     update_contact: (a) => ({ id: a.contactId, name: a.name, email: a.address, phone: a.phone, title: a.title, company: a.company }), delete_contact: () => null,
-    mark_folder_read: () => 3, empty_folder: () => 2,
+    mark_folder_read: (a) => folderJob(a, "marked", 3), empty_folder: (a) => folderJob(a, "deleted", 2),
+    cancel_folder_job: (a) => { folderStops.add(a.folderId); return null; },
     mail_categories: () => [{ name: "Jobs", color: "preset4" }, { name: "Urgent", color: "preset0" }], set_categories: () => null,
     // __categoryTaken: a name the server already has (409).
     create_category: (a) => (a.name === window.__categoryTaken ? Promise.reject("There is already a category called " + a.name + ".") : { name: a.name, color: a.color }),
@@ -308,7 +353,7 @@
       if (late && value && typeof value.catch === "function") value.catch(() => {});
       return late ? new Promise(ok => setTimeout(() => ok(value), late)) : Promise.resolve(value);
     },
-    transformCallback: () => 0
+    transformCallback: (fn) => { const id = channels.size + 1; channels.set(id, { fn, sent: 0 }); return id; }
   };
   try {
     localStorage.setItem("mailroom-send-delay", "0");

@@ -137,6 +137,7 @@ fn main() {
             "delete_contact",
             "mark_folder_read",
             "empty_folder",
+            "cancel_folder_job",
             "mail_categories",
             "create_category",
             "recent_mail",

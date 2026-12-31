@@ -747,21 +747,72 @@ function liveFolderId(acct, folder) {
   return found ? found.id : "";
 }
 
+// Mark all as read and Empty work through a whole folder on the server,
+// which takes a while on a big one (#13). One job per folder at a time.
+const folderJobs = new Set();
+
+// Runs one of them with a notice that stays up, counts, and can Stop.
+// Returns what the command said, or null when it refused (already told).
+async function runFolderJob(cmd, acct, folder, doing) {
+  const mark = folderMark(acct, folder);
+  if (folderJobs.has(mark)) return null;
+  folderJobs.add(mark);
+  const args = { email: accounts[acct].email, folderId: liveFolderId(acct, folder) };
+  // Gmail does it in one step, which cannot be stopped.
+  const stop = isGoogleAccount(acct) ? null : () => {
+    const call = tauriInvoke("cancel_folder_job", args);
+    if (call && typeof call.catch === "function") call.catch(() => {});
+  };
+  const notice = toastJob(doing, stop);
+  const onProgress = tauriChannel((progress) => {
+    if (!progress || typeof progress.done !== "number") return;
+    notice.say(progress.total ? doing + " · " + countText(progress.done) + " of " + countText(progress.total) : doing + " · " + countText(progress.done));
+  });
+  try {
+    return await tauriInvoke(cmd, Object.assign({ onProgress }, args));
+  } catch (err) {
+    toast(String(err && err.message || err), { error: true });
+    return null;
+  } finally {
+    notice.end();
+    folderJobs.delete(mark);
+  }
+}
+
+// The folder as the server has it now, after a job that did only part.
+function rereadFolder(acct, folder) {
+  if (folder === "inbox") return pollMail();
+  if (isSearchBox(folder) || isCategoryBox(folder) || isTaskBox(folder)) return;
+  loadedLiveFolders.delete(folderMark(acct, folder));
+  ensureFolderMessages(acct, folder);
+}
+
+// What a job that did not finish says: how far it got and what is left.
+function folderJobShort(did, left, label, result) {
+  const text = did + "." + (left ? " " + countText(left) + (left === 1 ? " is" : " are") + " still " + label + "." : "");
+  if (result.stopped && !result.error) return toast("Stopped. " + text, { error: false });
+  toast(text + (result.error ? " " + result.error : ""), { error: true });
+}
+
 async function markFolderRead(acct, folder) {
-  const local = messages.filter(m => m.account === acct && messageBox(m) === folder && m.unread);
+  const local = () => messages.filter(m => m.account === acct && messageBox(m) === folder && m.unread);
+  const label = boxLabel(folder, acct);
   if (inDesktop() && accounts[acct] && accounts[acct].signedIn && liveFolderId(acct, folder)) {
-    try {
-      await tauriInvoke("mark_folder_read", { email: accounts[acct].email, folderId: liveFolderId(acct, folder) });
-    } catch (err) {
-      return toast(String(err && err.message || err), { error: true });
+    const result = await runFolderJob("mark_folder_read", acct, folder, "Marking all as read · " + label);
+    if (!result) return;
+    const left = Number(result.left) || 0;
+    if (left || result.error) {
+      // Only what the server marked is read: the folder says which.
+      rereadFolder(acct, folder);
+      return folderJobShort("Marked " + countText(result.marked) + " as read", left, "unread in " + label, result);
     }
     const live = (accounts[acct].liveFolders || []).find(item => item.key === folder);
     if (live) live.unread = 0;
   }
-  local.forEach(m => { m.unread = false; });
+  local().forEach(m => { m.unread = false; });
   noteUnread();
   render();
-  toast("Marked all as read · " + boxLabel(folder, acct), { error: false });
+  toast("Marked all as read · " + label, { error: false });
 }
 
 async function emptyFolder(acct, folder) {
@@ -769,12 +820,18 @@ async function emptyFolder(acct, folder) {
   const sure = await chooseDialog("Empty " + label + "?", "Everything in " + label + " is deleted for good.", [{ value: "yes", label: "Empty", danger: true }]);
   if (sure !== "yes") return;
   if (inDesktop() && accounts[acct] && accounts[acct].signedIn && liveFolderId(acct, folder)) {
-    try {
-      await tauriInvoke("empty_folder", { email: accounts[acct].email, folderId: liveFolderId(acct, folder) });
-    } catch (err) {
-      return toast(String(err && err.message || err), { error: true });
-    }
+    const result = await runFolderJob("empty_folder", acct, folder, "Emptying " + label);
+    if (!result) return;
+    const left = Number(result.left) || 0;
     const live = (accounts[acct].liveFolders || []).find(item => item.key === folder);
+    if (left || result.error) {
+      // Only what the server deleted goes from the list: the folder is
+      // read again, and the rest stays.
+      if (live && left) { live.total = left; live.unread = Math.min(live.unread || 0, left); }
+      rereadFolder(acct, folder);
+      renderFolders();
+      return folderJobShort("Deleted " + countText(result.deleted), left, "in " + label, result);
+    }
     if (live) { live.unread = 0; live.total = 0; }
   }
   for (let i = messages.length - 1; i >= 0; i--) {

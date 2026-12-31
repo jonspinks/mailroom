@@ -713,6 +713,71 @@ function toast(text, action) {
   }
 }
 
+// A notice for a long job: it stays up while the job runs, says how far
+// it has got, and has a Stop button when the job can be stopped. `say`
+// changes the words; `end` takes it down.
+function toastJob(text, onStop) {
+  parkToast(document.getElementById("toast"));
+  const el = document.createElement("div");
+  el.className = "toast toast-job";
+  const label = document.createElement("span");
+  label.className = "toast-job-text";
+  label.textContent = text;
+  el.appendChild(label);
+  let stop = null;
+  if (onStop) {
+    stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "toast-action";
+    stop.textContent = "Stop";
+    stop.onclick = () => {
+      stop.disabled = true;
+      label.textContent = "Stopping…";
+      onStop();
+    };
+    el.appendChild(stop);
+  }
+  toastHost().appendChild(el);
+  return {
+    say(next) { if (!stop || !stop.disabled) label.textContent = next; },
+    end() { el.remove(); }
+  };
+}
+
+// 1234 as "1,234", for a count in a notice.
+function countText(n) {
+  return Number(n || 0).toLocaleString("en-US");
+}
+
+// A channel a command sends messages down while it runs (an answer being
+// written, a folder being emptied). They are handed over in the order sent.
+function tauriChannel(onMessage) {
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals || !internals.transformCallback) return null;
+  let next = 0;
+  const waiting = {};
+  let ended = null;
+  const id = internals.transformCallback((event) => {
+    if (!event || typeof event.index !== "number") return;
+    if (Object.prototype.hasOwnProperty.call(event, "end")) {
+      ended = event.index;
+      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
+      return;
+    }
+    if (event.index === next) {
+      onMessage(event.message);
+      next += 1;
+      while (Object.prototype.hasOwnProperty.call(waiting, next)) {
+        onMessage(waiting[next]);
+        delete waiting[next];
+        next += 1;
+      }
+      if (next === ended && internals.unregisterCallback) internals.unregisterCallback(id);
+    } else waiting[event.index] = event.message;
+  });
+  return { toJSON() { return "__CHANNEL__:" + id; } };
+}
+
 function tauriInvoke(cmd, args, options) {
   const internals = window.__TAURI_INTERNALS__;
   if (!internals || !internals.invoke) return null;
