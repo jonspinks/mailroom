@@ -90,6 +90,7 @@
     "allow-delete-contact",
     "allow-mark-folder-read",
     "allow-empty-folder",
+    "allow-cancel-folder-job",
     "allow-mail-categories",
     "allow-create-category",
     "allow-recent-mail",

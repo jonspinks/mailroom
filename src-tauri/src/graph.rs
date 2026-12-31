@@ -2038,6 +2038,8 @@ pub struct FoundMessages {
 /// throttled, which may go again after `wait` seconds.
 struct BatchRound<T = MailSearchHit> {
     found: Vec<(usize, T)>,
+    /// Places Graph says are not there (404).
+    gone: Vec<usize>,
     again: Vec<usize>,
     wait: Option<u64>,
     refused: Vec<usize>,
@@ -2048,26 +2050,29 @@ struct BatchRound<T = MailSearchHit> {
 /// rest 429 inside a 200, each with its own Retry-After. Those go again;
 /// the rows that did arrive are kept. A 404 or 400 has gone since. Any
 /// other refusal is not asked again. `asked` maps a request's number in
-/// this round to its place in the chunk.
+/// this round to its place in the chunk. A change answers 200 or 204, so
+/// any 2xx is an answer.
+#[cfg(test)]
 fn sort_batch(asked: &[usize], reply: &serde_json::Value) -> BatchRound {
     sort_batch_as(asked, reply, |body| hit_from(body.clone()))
 }
 
 /// The same sorting for any read: `read` turns a 200's body into the row.
 fn sort_batch_as<T>(asked: &[usize], reply: &serde_json::Value, read: impl Fn(&serde_json::Value) -> Option<T>) -> BatchRound<T> {
-    let mut round = BatchRound { found: Vec::new(), again: Vec::new(), wait: None, refused: Vec::new(), error: String::new() };
+    let mut round = BatchRound { found: Vec::new(), gone: Vec::new(), again: Vec::new(), wait: None, refused: Vec::new(), error: String::new() };
     for item in reply["responses"].as_array().into_iter().flatten() {
         let Some(place) = item["id"].as_str().and_then(|id| id.parse::<usize>().ok()).and_then(|n| asked.get(n).copied()) else {
             continue;
         };
         let status = item["status"].as_u64().unwrap_or(0);
         match status {
-            200 => {
+            200..=299 => {
                 if let Some(row) = read(&item["body"]) {
                     round.found.push((place, row));
                 }
             }
-            404 | 400 => {}
+            404 => round.gone.push(place),
+            400 => {}
             429 | 503 => {
                 round.again.push(place);
                 let wait = item["headers"]
@@ -2091,6 +2096,64 @@ fn sort_batch_as<T>(asked: &[usize], reply: &serde_json::Value, read: impl Fn(&s
 /// Times one chunk of twenty is asked: four at once clears it in five.
 const BATCH_TRIES: usize = 5;
 
+/// What one chunk of a `$batch` came to after its tries. `found` is by
+/// place in the chunk. `gone` are the places Graph says are not there.
+/// `refused` counts the ones refused, or still throttled at the end.
+/// `failed` is why a whole call failed, when one did: the rest was not
+/// asked again.
+pub(crate) struct BatchTried<T> {
+    pub found: Vec<Option<T>>,
+    pub gone: Vec<usize>,
+    pub refused: usize,
+    pub failed: Option<String>,
+}
+
+/// Ask one chunk of up to twenty, and ask again for the ones Graph
+/// throttled (429 or 503 inside the batch), up to BATCH_TRIES times. `post`
+/// sends the requests for these places in the chunk and returns the reply.
+/// `wait` sleeps the seconds Graph asked for; false from it ends the tries.
+/// The first reason for a refusal is left in `error`.
+pub(crate) fn try_batch<T>(
+    count: usize,
+    error: &mut String,
+    mut post: impl FnMut(&[usize]) -> Result<serde_json::Value, String>,
+    read: impl Fn(&serde_json::Value) -> Option<T>,
+    wait: impl Fn(u64) -> bool,
+) -> BatchTried<T> {
+    let mut out = BatchTried { found: (0..count).map(|_| None).collect(), gone: Vec::new(), refused: 0, failed: None };
+    let mut pending: Vec<usize> = (0..count).collect();
+    for attempt in 0..BATCH_TRIES {
+        let reply = match post(&pending) {
+            Ok(reply) => reply,
+            Err(err) => {
+                if error.is_empty() {
+                    *error = err.clone();
+                }
+                out.failed = Some(err);
+                break;
+            }
+        };
+        let round = sort_batch_as(&pending, &reply, &read);
+        for (place, row) in round.found {
+            out.found[place] = Some(row);
+        }
+        out.gone.extend(round.gone);
+        if !round.error.is_empty() && (error.is_empty() || !round.refused.is_empty()) {
+            *error = round.error;
+        }
+        out.refused += round.refused.len();
+        pending = round.again;
+        if pending.is_empty() {
+            break;
+        }
+        if attempt + 1 < BATCH_TRIES && !wait(round.wait.unwrap_or(1 << attempt.min(3)).min(10)) {
+            break;
+        }
+    }
+    out.refused += pending.len();
+    out
+}
+
 /// List rows for these ids, with the folder each is in. One that has gone
 /// since is left out. Twenty at a time: one $batch instead of one GET each
 /// (#296). A throttled read goes again; the rows that came are never thrown
@@ -2103,37 +2166,23 @@ pub fn messages_by_id(email: &str, ids: &[String]) -> Result<FoundMessages, Stri
     let token = auth::access_token_for(email)?;
     let client = http_client()?;
     for chunk in ids.chunks(20) {
-        let mut found: Vec<Option<MailSearchHit>> = vec![None; chunk.len()];
-        let mut pending: Vec<usize> = (0..chunk.len()).collect();
-        for attempt in 0..BATCH_TRIES {
-            let asking: Vec<String> = pending.iter().map(|place| chunk[*place].clone()).collect();
-            let reply = match graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &message_batch(&asking)?) {
-                Ok(reply) => reply,
-                Err(err) => {
-                    if out.error.is_empty() {
-                        out.error = err;
-                    }
-                    break;
-                }
-            };
-            let round = sort_batch(&pending, &reply);
-            for (place, hit) in round.found {
-                found[place] = Some(hit);
-            }
-            if !round.error.is_empty() && (out.error.is_empty() || !round.refused.is_empty()) {
-                out.error = round.error;
-            }
-            out.refused += round.refused.len();
-            pending = round.again;
-            if pending.is_empty() {
-                break;
-            }
-            if attempt + 1 < BATCH_TRIES {
-                std::thread::sleep(Duration::from_secs(round.wait.unwrap_or(1 << attempt.min(3)).min(10)));
-            }
-        }
-        out.refused += pending.len();
-        out.hits.extend(found.into_iter().flatten());
+        // A blank id is refused here, before anything is asked.
+        message_batch(chunk)?;
+        let tried = try_batch(
+            chunk.len(),
+            &mut out.error,
+            |pending| {
+                let asking: Vec<String> = pending.iter().map(|place| chunk[*place].clone()).collect();
+                graph_post(&client, &token, "https://graph.microsoft.com/v1.0/$batch", &message_batch(&asking)?)
+            },
+            |body| hit_from(body.clone()),
+            |secs| {
+                std::thread::sleep(Duration::from_secs(secs));
+                true
+            },
+        );
+        out.refused += tried.refused;
+        out.hits.extend(tried.found.into_iter().flatten());
     }
     if out.refused == 0 {
         out.error.clear();

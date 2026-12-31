@@ -4175,6 +4175,90 @@ test("contacts edit and delete; folders mark read and empty", { fake: true }, as
   same((await calls("empty_folder")).map(a => a.folderId), ["f-bin"], "Deleted Items emptied");
 });
 
+// Emptying a big folder takes a while and can stop short (#13). Five
+// messages wait in Deleted Items; __folderJob says how the server takes it.
+const binSetup = () => {
+  const at = n => new Date(Date.now() - n * 3600000).toISOString().replace(/\.\d+Z$/, "Z");
+  const five = [1, 2, 3, 4, 5].map(n => ({ id: "bin-" + n, thread: "conv-bin-" + n, subject: "Old mail " + n, fromName: "Ada", fromEmail: "ada@example.org", received: at(n), preview: "Old", bodyHtml: "", unread: false, flagged: false, hasAttachments: false, files: [], to: [], cc: [], bcc: [] }));
+  window.__cached = { trash: five };
+  window.__folderMail = { "f-bin": five.slice() };
+};
+const binTools = ({ p, rightClick }) => {
+  const bin = '#folder-nav [data-acct]:not([data-acct="all"])[data-box="trash"]';
+  return {
+    open: async () => { await p.click(bin); await wait(500); },
+    empty: async () => { await rightClick(bin); await p.click('#row-menu [data-act="empty"]'); await wait(200); await p.click('#choose-layer [data-choose="yes"]'); },
+    listed: () => p.$$eval("#rows .row[data-id]", rows => rows.map(r => r.dataset.id).sort()),
+    working: () => p.$$eval(".toast-job", els => els.map(el => el.querySelector(".toast-job-text").textContent)),
+    errors: () => p.$$eval(".toast-error", els => els.map(el => el.textContent))
+  };
+};
+
+test("emptying Deleted Items shows how far it has got, and Stop ends it", { fake: true, setup: binSetup }, async (t) => {
+  const { p, calls, toast } = t;
+  const { open, empty, listed, working, errors } = binTools(t);
+  await open();
+  same((await listed()).length, 5, "five in Deleted Items");
+  await p.evaluate(() => { window.__folderJob = { total: 5, step: 1, ms: 300 }; });
+  await empty(); await wait(450);
+  const said = await working();
+  expect(said.length === 1 && /^Emptying Deleted Items · [12] of 5$/.test(said[0]), "a notice says how far it has got", said);
+  same((await listed()).length, 5, "nothing leaves the list while it works");
+  same(await p.$eval(".toast-job .toast-action", b => b.textContent), "Stop", "and it has a Stop button");
+  // Another notice does not take it down.
+  await p.evaluate(() => toast("Something else", { error: false })); await wait(100);
+  same((await working()).length, 1, "the notice stays while it works");
+  await p.click(".toast-job .toast-action"); await wait(900);
+  same((await calls("cancel_folder_job")).map(a => a.folderId), ["f-bin"], "Stop reaches the server");
+  same(await working(), [], "the notice goes when it ends");
+  const end = await toast();
+  const got = /^Stopped\. Deleted (\d)\. (\d) are still in Deleted Items\.$/.exec(end);
+  expect(got && Number(got[1]) + Number(got[2]) === 5 && Number(got[1]) < 5, "it says what was deleted and what is left", end);
+  same(await errors(), [], "stopping is not an error");
+  same(await listed(), ["bin-1", "bin-2", "bin-3", "bin-4", "bin-5"].slice(Number(got[1])), "only what was deleted leaves the list");
+  same((await calls("empty_folder")).length, 1, "one run");
+});
+
+test("emptying Deleted Items: what could not be deleted stays in the list, and it says so", { fake: true, setup: binSetup }, async (t) => {
+  const { p, calls, clear } = t;
+  const { open, empty, listed, working, errors } = binTools(t);
+  await open();
+  // Two of the five cannot be deleted.
+  await p.evaluate(() => { window.__folderJob = { total: 5, step: 1, ms: 20, keep: 2 }; });
+  await clear();
+  await empty(); await wait(900);
+  same(await working(), [], "the notice has gone");
+  same(await errors(), ["Deleted 3. 2 are still in Deleted Items."], "it says some are left, as an error");
+  same(await listed(), ["bin-4", "bin-5"], "the two that are left stay in the list");
+  expect((await calls("sync_folder")).some(a => a.folderId === "f-bin"), "and the folder is read again");
+  // The server gives up part-way through the rest.
+  await p.evaluate(() => { document.querySelectorAll(".toast-error .toast-dismiss").forEach(b => b.click()); window.__folderJob = { total: 2, step: 1, ms: 20, failAt: 1 }; });
+  await empty(); await wait(900);
+  same(await errors(), ["Deleted 1. 1 is still in Deleted Items. Microsoft did not finish. Try again."], "a failure part-way says what was done and why it ended");
+  same(await listed(), ["bin-5"], "and keeps what was not deleted");
+});
+
+test("emptying Deleted Items empties the list when all of it went; Mark all as read counts too", { fake: true, setup: binSetup }, async (t) => {
+  const { p, toast } = t;
+  const { open, empty, listed, working, errors } = binTools(t);
+  await open();
+  await p.evaluate(() => { window.__folderJob = { total: 5, step: 2, ms: 20 }; });
+  await empty(); await wait(700);
+  same([await listed(), await toast(), await errors(), await working()], [[], "Deleted Items is empty", [], []], "all of it went, and the list is empty");
+  // Mark all as read on the Inbox: the same notice, then all read.
+  const unread = () => p.evaluate(() => messages.filter(m => messageBox(m) === "inbox" && m.unread).map(m => m.id).sort());
+  await p.evaluate(() => { box = "inbox"; render(); window.__folderJob = { total: 3, step: 1, ms: 250 }; markFolderRead(Object.keys(accounts)[0], "inbox"); }); await wait(400);
+  const said = await working();
+  expect(said.length === 1 && /^Marking all as read · Inbox · [12] of 3$/.test(said[0]), "Mark all as read says how far it has got", said);
+  same((await unread()).length, 3, "nothing is marked on screen while it works");
+  await wait(900);
+  same([await unread(), await toast(), await working()], [[], "Marked all as read · Inbox", []], "then all of it is read");
+  // One could not be marked: it stays unread, and it says so.
+  await p.evaluate(() => { messages.filter(m => messageBox(m) === "inbox").forEach(m => { m.unread = true; }); window.__inbox.forEach(m => { m.unread = true; }); window.__folderJob = { total: 3, step: 1, ms: 20, keep: 1 }; return markFolderRead(Object.keys(accounts)[0], "inbox"); }); await wait(900);
+  same(await errors(), ["Marked 2 as read. 1 is still unread in Inbox."], "what is still unread is said as an error");
+  same((await unread()).length, 1, "and only what the server marked is read");
+});
+
 test("categories, snooze and automatic replies", { fake: true }, async ({ p, calls, clear, rightClick }) => {
   await clear();
   await rightClick('.row[data-id="m1"]');
