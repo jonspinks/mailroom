@@ -2587,6 +2587,25 @@ test("the rest of the 1.8 review: Reply all leads, one place per action, recipie
   await p.click("#rail-mail"); await wait(300);
   same(await p.evaluate(() => document.body.dataset.folders), "closed", "Mail stays closed");
   same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-folders-open")).open), false, "and it is saved");
+  // Settings is the exception: its pane lists its pages, so it opens there
+  // and every page can be reached without the burger (#393).
+  await p.click("#rail-settings"); await wait(300);
+  same(await p.evaluate(() => document.body.dataset.folders), "open", "Settings opens its page list");
+  const pages = await p.$$eval("#folders button.nav-item[id^=settings-]", bs => bs.filter(b => b.getBoundingClientRect().width > 80).map(b => b.textContent.trim()));
+  expect(pages.length >= 10 && pages.includes("Appearance") && pages.includes("Software"), "every page is listed and wide enough to read", pages);
+  // The burger still closes it there, for as long as you stay.
+  await p.click("#hide-folders"); await wait(200);
+  same(await p.evaluate(() => document.body.dataset.folders), "closed", "closed by hand in Settings");
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-folders-open")).open), false, "the shared choice is untouched");
+  await p.click("#rail-mail"); await wait(300);
+  same(await p.evaluate(() => document.body.dataset.folders), "closed", "Mail is still closed");
+  await p.click("#rail-settings"); await wait(300);
+  same(await p.evaluate(() => document.body.dataset.folders), "open", "and Settings opens again");
+  await p.click("#hide-folders"); await wait(200);
+  await p.click("#hide-folders"); await wait(200);
+  same(await p.evaluate(() => JSON.parse(localStorage.getItem("mailroom-folders-open")).open), false, "opening it in Settings does not open Mail's");
+  await p.click("#rail-mail"); await wait(300);
+  same(await p.evaluate(() => document.body.dataset.folders), "closed", "Mail closed after all that");
   // Under about 1100px Mail folds the folders away by itself.
   await p.evaluate(() => setFoldersOpen(true)); await wait(100);
   await p.setViewport({ width: 1050, height: 800 }); await wait(400);
