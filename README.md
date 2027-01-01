@@ -5,7 +5,7 @@ desktop window that looks like the rest of your Omarchy desktop. With the
 calendar, the Join button and the keyboard shortcuts you already know from
 Outlook.
 
-![Mailroom in Omarchy's Tokyo Night theme: a work inbox, a meeting invite and the conversation it belongs to](screenshots/1-mail.png)
+![Mailroom in Omarchy's Tokyo Night theme: a work inbox, a meeting invite and the conversation it belongs to](screenshots/inbox.png)
 
 ## What you get
 
@@ -21,6 +21,8 @@ Omarchy theme. Mail, Calendar and People are tabs at the top of the folder
 pane. The main actions on a message carry a word, the rest sit under More,
 and you choose which go where. Ctrl+K is one search for mail, people,
 events, folders and commands.
+
+![One search box: typing "launch" offers the two meetings that match and a search of the mail](screenshots/search.png)
 
 **All your accounts, one window.** Sign in to as many Microsoft 365,
 Outlook.com and Gmail accounts as you have. Group them into Work and
@@ -45,7 +47,8 @@ rows.
 you are, builds a row again only when it changed, and finds a message by
 its id, so thousands of conversations scroll and open without a pause.
 Sync asks each server only for what changed, for mail and for the
-calendar. What you archive, flag or delete while offline waits and reaches
+calendar. A folder opened for the first time shows its attachment names
+at once. What you archive, flag or delete while offline waits and reaches
 the server when it can.
 
 **A calendar you can live in.** Day, work week, week and month, every
@@ -54,11 +57,14 @@ your day shown beside it. Drag a meeting to move it (Escape puts it back),
 duplicate, copy and paste events, and edit one occurrence or the whole
 series, which asks only when you save or delete. See who's free and when
 (Microsoft), join Teams, Zoom, Google Meet or Webex from the reminder or
-from the event ten minutes before it starts, and search the server as well
+from the event ten minutes before it starts, even when the link is only in
+the invitation's notes, and search the server as well
 as this computer, so an event next spring is found. Arrow keys move
 through the grid. A Microsoft account can add a calendar.
 
-![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/2-calendar.png)
+![The work week: work and personal calendars together, with the morning stand-up and Thursday's launch review](screenshots/calendar.png)
+
+![The month: the same calendars, each in its own colour, with the days that hold more saying how many](screenshots/month.png)
 
 **An assistant that knows your mail.** Add your own Claude or Grok API key
 in Settings > Assistants and Mailroom gains three helpers:
@@ -82,9 +88,9 @@ Anthropic or xAI, carrying only the conversation you're working on, the
 results you asked about or the message you're translating. The assistant
 has no tools, so it can't send, move or delete anything.
 
-![Help me write with Claude: a request, a draft, "Shorter", and a shorter draft beside the reply, each ready to insert](screenshots/7-write.png)
+![Help me write with Claude: a request, a draft, "Shorter", and a shorter draft beside the reply, each ready to insert](screenshots/write.png)
 
-![An answer drawn from the conversation and its attachment](screenshots/3-ask.png)
+![An answer drawn from the conversation and its attachment](screenshots/ask.png)
 
 **Writing that behaves.** Undo send, send later, server drafts saved as you
 type, templates, Quick Parts, per-account signatures (pasted Outlook
@@ -96,12 +102,16 @@ To about an automatic reply or a full mailbox (Microsoft). Reply-all builds
 To and Cc the way Outlook does. Send stays off until there is someone to
 send to, and Enter never sends. Contact lists from Outlook work in To.
 
-![Replying inline to everyone, with the original under it](screenshots/4-reply.png)
+![Replying inline to everyone, with the original under it](screenshots/reply.png)
 
 **Organised your way.** Archive, move, pin, snooze, or flag with a due date,
 a note, Mark complete, and "remind me if nobody answers". A late flag turns
 red. Select several conversations and act on all of them. Undo is a stack,
-so a later notice does not eat it, and an error stays until you dismiss it.
+so a later notice does not eat it. A notice that reports a failure stays
+until you dismiss it; one that only tells you something goes away by
+itself. Emptying Deleted Items or Junk, or marking a whole folder read,
+shows its count as it goes, has a Stop button, and says what is left if it
+ends early (Microsoft).
 Quick Steps do several things at once, and one Undo puts them back
 (Ctrl+Shift+1 to 9). Sweep clears a sender's mail from a folder.
 Categories, rules, automatic replies and search folders on Microsoft
@@ -109,6 +119,8 @@ accounts. Quiet hours keep the night silent, while chosen senders and
 subject words can always alert you, with a sound. Report phishing on a
 Microsoft account. An expired sign-in asks you to sign in again. Search
 understands "3 march".
+
+![Flagged, across every account: each message with its due day and its note, and Mark complete beside it](screenshots/flagged.png)
 
 **Keyboard first.** Outlook's shortcuts, with a list under `?`.
 A question focuses Cancel, not the button that deletes. Tab stays inside a
@@ -121,13 +133,21 @@ Super+Shift+E opens it, and an envelope with your unread count sits in the
 bar. It still runs on any Linux desktop; the Omarchy parts only appear on
 Omarchy.
 
-![The same inbox twice: Mailroom's own Outlook-like light look on the left, following Omarchy's Tokyo Night on the right](screenshots/6-looks.png)
+![The same inbox twice: Mailroom's own Outlook-like light look on the left, following Omarchy's Tokyo Night on the right](screenshots/looks.png)
 
-![Settings: following Tokyo Night, the mail-app keys and the bar widget](screenshots/5-omarchy.png)
+![Settings: following Tokyo Night, the mail-app keys and the bar widget](screenshots/omarchy.png)
+
+**Settings in one place.** Every page is listed beside the one you have
+open, and stays listed when you have the folder pane collapsed everywhere
+else.
+
+![Settings > Appearance: the theme, how many folders show, how roomy the list is and the size of reading text](screenshots/settings.png)
 
 **Private by design.** Mailroom talks straight from your machine to
 Microsoft, Google and (only if you add a key) your AI provider. There is no
-Mailroom server. Sign-in tokens live in the system keyring, and the mail
+Mailroom server. Sign-in tokens live in the system keyring. A keyring that
+is locked is waited for, and said so, not bypassed; only a computer with no
+keyring at all keeps them in a private file. The mail
 cache is a private SQLite file in your home folder; one that will not open
 is set aside and filled again from the server. A popped-out message, a
 compose window and the assistant can only do their own jobs: signing out
@@ -231,7 +251,7 @@ Software says why. A new key only arrives in a release signed by the old one.
 To check a release by hand:
 
 ```
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v3.10.22
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v3.10.29
 ```
 
 Running your own fork? Put your own SSH key in `release-signers` and sign

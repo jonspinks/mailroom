@@ -118,23 +118,23 @@ const shoot = async (name, fn) => {
   console.log("wrote screenshots/" + name + ".png");
 };
 
-await shoot("1-mail");
+await shoot("inbox");
 // The same inbox in Mailroom's own Outlook-like look, beside Omarchy's.
 await shoot("default-look", () => { setView("mail"); selected = "launch-2"; setTheme("light"); render(); });
 await page.evaluate(() => { setTheme("omarchy"); render(); });
-await shoot("2-calendar", () => { setView("calendar"); calView = "work"; calendarBoth = true; render(); calTopHour = 8; calendarPinHour = 8; applyHourScale(); });
-await shoot("3-ask", () => {
+await shoot("calendar", () => { setView("calendar"); calView = "work"; calendarBoth = true; render(); calTopHour = 8; calendarPinHour = 8; applyHourScale(); });
+await shoot("ask", () => {
   setView("mail");
   selected = "launch-2"; askAnswer = "The launch review is now Thursday 15 October at 10:00 in the Studio, on Teams (Priya moved it from 11:00 because Tom has a clash). The agenda is the timeline, then the two open risks. Priya asked everyone to bring the site photos; Tom sent the roof photos this morning (Hartley-roof.pdf)."; render();
 });
-await shoot("4-reply", () => {
+await shoot("reply", () => {
   askAnswer = ""; setView("mail"); selected = "launch-2"; render();
   startReply(messages.find(m => m.id === "launch-2"), true);
   const body = document.querySelector("#compose-body");
   if (body) body.innerHTML = "<p>10:00 works. I'll bring the roof photos and the revised timeline.</p><p>Sam</p>";
 });
 // Help me write, beside the reply above: one request, one draft to insert.
-await shoot("7-write", () => {
+await shoot("write", () => {
   aiProvider = "claude";
   assistTurns = [
     { role: "user", text: "Tell Priya 10:00 works and I'll bring the roof photos. Friendly, short." },
@@ -148,7 +148,7 @@ await shoot("7-write", () => {
 });
 // Settings on its own: the assistant above is closed, and the page is
 // scrolled so the bar widget's section shows whole.
-await shoot("5-omarchy", () => {
+await shoot("omarchy", () => {
   closeAssist();
   setView("settings"); settingsPage = "omarchy"; render();
   // After the page has settled: it redraws once the bar's state is known.
@@ -157,13 +157,31 @@ await shoot("5-omarchy", () => {
     if (bar) bar.closest(".omarchy-card").scrollIntoView({ block: "end" });
   }, 250);
 });
+// Settings lists its pages beside the one that is open (3.10.28).
+await shoot("settings", () => { setView("settings"); settingsPage = "appearance"; render(); });
+// The month, with every calendar in its own colour.
+await shoot("month", () => { setView("calendar"); calView = "month"; calendarBoth = true; render(); });
+// Flagged spans every account, each with its due day and note.
+await page.evaluate(() => { setView("mail"); render(); });
+await wait(300);
+await page.evaluate(() => { const b = [...document.querySelectorAll("#folders button")].find(el => /^\s*Flagged/.test(el.textContent)); if (b) b.click(); });
+await wait(600);
+await shoot("flagged");
+// One box finds mail, people, events, folders and commands.
+await page.evaluate(() => { const b = [...document.querySelectorAll("#folders button")].find(el => /^\s*Inbox/.test(el.textContent)); if (b) b.click(); });
+await wait(400);
+await page.click("#q");
+await page.type("#q", "launch", { delay: 30 });
+await wait(900);
+await shoot("search");
+await page.evaluate(() => { const q = document.getElementById("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.blur(); });
 execFileSync("magick", [
   path.join(out, "default-look.png"), "-bordercolor", "white", "-border", "0x0",
   "(", "-size", "48x1720", "xc:none", ")",
-  path.join(out, "1-mail.png"), "+append", "-resize", "2880x", path.join(out, "6-looks.png")
+  path.join(out, "inbox.png"), "+append", "-resize", "2880x", path.join(out, "looks.png")
 ]);
 fs.unlinkSync(path.join(out, "default-look.png"));
-console.log("wrote screenshots/6-looks.png");
+console.log("wrote screenshots/looks.png");
 
 await browser.close();
 server.close();
