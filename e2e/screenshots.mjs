@@ -119,6 +119,15 @@ const shoot = async (name, fn) => {
 };
 
 await shoot("inbox");
+// One box finds mail, people, events, folders and commands. Taken first,
+// over the plain inbox, before a reply is open behind it.
+await page.evaluate(() => { const b = [...document.querySelectorAll("#folders button")].find(el => /^\s*Inbox/.test(el.textContent)); if (b) b.click(); });
+await page.click("#q");
+await page.type("#q", "launch", { delay: 30 });
+await wait(900);
+await shoot("search");
+await page.evaluate(() => { const q = document.getElementById("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.blur(); query = ""; render(); });
+await wait(400);
 // The same inbox in Mailroom's own Outlook-like look, beside Omarchy's.
 await shoot("default-look", () => { setView("mail"); selected = "launch-2"; setTheme("light"); render(); });
 await page.evaluate(() => { setTheme("omarchy"); render(); });
@@ -167,14 +176,6 @@ await wait(300);
 await page.evaluate(() => { const b = [...document.querySelectorAll("#folders button")].find(el => /^\s*Flagged/.test(el.textContent)); if (b) b.click(); });
 await wait(600);
 await shoot("flagged");
-// One box finds mail, people, events, folders and commands.
-await page.evaluate(() => { const b = [...document.querySelectorAll("#folders button")].find(el => /^\s*Inbox/.test(el.textContent)); if (b) b.click(); });
-await wait(400);
-await page.click("#q");
-await page.type("#q", "launch", { delay: 30 });
-await wait(900);
-await shoot("search");
-await page.evaluate(() => { const q = document.getElementById("q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); q.blur(); });
 execFileSync("magick", [
   path.join(out, "default-look.png"), "-bordercolor", "white", "-border", "0x0",
   "(", "-size", "48x1720", "xc:none", ")",
