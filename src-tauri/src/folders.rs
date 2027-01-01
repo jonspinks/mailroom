@@ -205,6 +205,12 @@ fn work_through(
     out
 }
 
+/// The next page of a listing. The token goes with it, so only a Graph
+/// address is followed, as every other listing does.
+fn next_page(page: &Value) -> Option<String> {
+    page["@odata.nextLink"].as_str().filter(|next| next.starts_with("https://graph.microsoft.com/")).map(String::from)
+}
+
 fn refusal(status: u16) -> String {
     if status == 401 || status == 403 {
         "Sign in again to change this folder.".into()
@@ -245,7 +251,7 @@ fn run(email: &str, folder_id: &str, unread_only: bool, method: &str, body: Opti
         let page = call(&client, &token.borrow(), "GET", next.unwrap_or(&first), None).map_err(|(status, _)| refusal(status))?;
         Ok(Page {
             ids: page["value"].as_array().into_iter().flatten().filter_map(|item| item["id"].as_str().map(String::from)).collect(),
-            next: page["@odata.nextLink"].as_str().map(String::from),
+            next: next_page(&page),
         })
     };
     let mut change = |chunk: &[String]| {
@@ -309,6 +315,15 @@ pub fn empty_folder(email: &str, folder_id: &str, job: &Job, on_progress: &dyn F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_graph_next_page_is_followed() {
+        let graph = "https://graph.microsoft.com/v1.0/me/mailFolders/x/messages?$skiptoken=a";
+        assert_eq!(next_page(&json!({ "@odata.nextLink": graph })).as_deref(), Some(graph));
+        assert_eq!(next_page(&json!({ "@odata.nextLink": "https://example.com/next" })), None);
+        assert_eq!(next_page(&json!({ "@odata.nextLink": "https://graph.microsoft.com.example.com/next" })), None);
+        assert_eq!(next_page(&json!({ "value": [] })), None);
+    }
 
     #[test]
     fn changes_go_in_batches_of_twenty() {
