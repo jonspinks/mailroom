@@ -251,7 +251,7 @@ Software says why. A new key only arrives in a release signed by the old one.
 To check a release by hand:
 
 ```
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v3.10.29
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=release-signers verify-tag v3.10.30
 ```
 
 Running your own fork? Put your own SSH key in `release-signers` and sign
