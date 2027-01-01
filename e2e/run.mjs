@@ -92,8 +92,11 @@ test("calendar: All events in the series keeps the series' own first day; an unr
   same(await saveAs("all", () => p.select("[name=repeat]", "daily")),
     [["ser-1", "2026-10-01T11:00:00", "2026-10-01T11:30:00", [undefined, "2026-10-01"]]], "a new repeat still starts on the series' first day");
   // This and following is a new series from the one that was opened.
+  // The sample series repeats on Thursdays whatever day this runs, and the
+  // repeat was not touched, so Thursday is what is saved (CI 2027-01-01:
+  // this asked for tomorrow's weekday, and passed only on a Wednesday).
   same(await saveAs("following", () => p.$eval("[name=title]", e => { e.value = "From here"; })),
-    [[null, tomorrow + "T11:00:00", tomorrow + "T11:30:00", [[["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][new Date(tomorrow + "T12:00:00").getDay()]], tomorrow]]], "this and following starts at this one");
+    [[null, tomorrow + "T11:00:00", tomorrow + "T11:30:00", [["thursday"], tomorrow]]], "this and following starts at this one, on the series' own day");
   same((await calls("end_series_before")).map(a => a.masterId), ["ser-1"], "and the old series ends before it");
   // The series can't be read: the form shows no repeat, and only this event is offered.
   await p.evaluate(() => { window.__fail = { event_series: "Graph is busy (429)" }; });
